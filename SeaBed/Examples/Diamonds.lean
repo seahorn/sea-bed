@@ -71,7 +71,7 @@ Each join's region yields 3 VCs: its assert, and one edge into the next
 join from each arm; the region of `^join_1` has only its assert. The
 entry's region yields 2. Proving the chain of `k` diamonds therefore
 takes `3k` VCs in `k + 1` proofs, where the
-inlined proof takes `2^(k+1) - 2` VCs (one per assert per path), for
+inlined proof takes `2^(k+1) - 2` VCs (one per assert on each branch of the unrolled tree of paths), for
 example 510 at `k = 8`.
 -/
 

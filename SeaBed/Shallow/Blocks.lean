@@ -28,10 +28,10 @@ establish `pre` for the arguments it passes.
 
 The blocks of a program split into *regions*: a region starts at the
 entry or at a join and contains every block reachable from there without
-entering another join. Blocks other than joins have a single predecessor,
+entering another join. Blocks other than joins and the entry have a single predecessor,
 so each belongs to exactly one region, and the paths inside a region are
 at most as many as its blocks. A region's proof generates one VC per
-assert and memory access in the region and one VC per edge into a join.
+assert, assume and memory access in the region and one VC per edge into a join.
 Each block is in one region, so the total is linear in the program.
 
 ## What a generator emits
@@ -39,9 +39,16 @@ Each block is in one region, so the total is linear in the program.
 For a program without loops, in an order where every block comes after
 the blocks it branches to (a reverse topological order):
 
+The generated file starts with `set_option experimental.vcgen true` and
+`open Std.WP Lean.Order`.
+
 1. Every block as a `def` returning `Sea Unit`. Its parameters are the
    block's arguments, then the values it uses from blocks that dominate
    it. A branch is a tail call; `sea.cond_br` is an `if`.
+   The contract's postcondition is `True`, so it says nothing about what
+   follows the call: a join called in non-tail position, or a block that
+   returns a value its caller uses, makes the proof fail (it cannot make it
+   unsound).
 2. For every join block `J`, right after `J` itself, its contract:
 
    ```
@@ -60,7 +67,7 @@ joins at its edges, so the generator can write them from the CFG alone.
 
 The default precondition `pre` of a join `J` needs no invariant from a
 person. It is the condition that `J`'s own leading checks put on its
-arguments: read `J` from the top while each op is a pure computation, a
+arguments: read `J` from the top while each op is a pure computation that cannot fail or block, a
 `sea.assume` or a `sea.assert`, and stop at the first other op (a nondet,
 a memory op, the terminator). The precondition is the weakest
 precondition of that prefix for the postcondition `True`:
@@ -93,7 +100,7 @@ argument is in bounds.
 A contract can also be the join's weakest precondition itself,
 `Sea.wpSafe (J args)`: then `Sea.safeFrom_wpSafe` proves it for free, and
 the region proofs still generate linearly many VCs. But the VCs now ask
-for `Sea.wpSafe (J a)` at concrete arguments, and the only way to prove
+for `Sea.wpSafe (J args)` at concrete arguments, and the only way to prove
 that is to unfold the join, which is the path-by-path inlining again: on
 the diamond chain the VCs double at each unfolded join. It is kept as an
 explicit way to inline a single join on purpose.

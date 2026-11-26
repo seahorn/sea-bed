@@ -107,7 +107,7 @@ theorem entry_safe : Sea.Safe entry := by
 /-! ## The weakest precondition as the contract
 
 `Sea.safeFrom_wpSafe` gives `^join` a contract for free. The entry's
-proof then asks for `Sea.wpSafe (join a)` at the argument each
+proof then asks for `Sea.wpSafe (join v)` at the argument each
 predecessor passes, and proving that means unfolding `join` there: the
 join is verified once per predecessor, as if it had been inlined. -/
 
