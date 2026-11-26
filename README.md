@@ -61,13 +61,43 @@ Status: experimental.
   baseline script (sea-vc, z3 intblast, `bv_decide`); see
   `bench/arith/README.md`.
 
-Not yet: `sea.free`, the other memory ops, loops, pointers stored in memory,
-word layouts, placement, the parser and the deep embedding.
+- `SeaBed/Shallow/Memory.lean` also stores pointers: a cell holds its bits
+  and, for a stored pointer, which piece of which pointer
+  (`Sea.storePtr`, `Sea.loadPtr`), with sea-run's rules for loading
+  pointers and integers from such cells.
+- `SeaBed/Shallow/Ops.lean` and `SeaBed/Shallow/MemOps.lean`: the other
+  ops the vcc benchmarks use: `ptr.dereferenceable`, ordered `ptr.cmp`,
+  `global`, `func_addr`, `ptr.nondet`, `ptr.to_int`, `ptr.from_int`,
+  `umin`/`umax`, `bswap`; `memset`, `memmove`, `memhavoc`, and modification
+  tracking (`tracked`, `mem.is_modified`, `mem.reset_modified`).
+- `SeaBed/Deep`: a parser of MLIR's generic form into a small generic AST
+  (`Syntax.lean`, `Parse.lean`), and the generator `sea-bed-gen`
+  (`Gen.lean`, `SeaBedGen.lean`), which writes a sea program as a shallow
+  Lean file in the style of the examples: one `def` per block, the
+  contract of each join stated with its default precondition (not
+  proved), and an `#eval` on the all-zero oracle.
+- `bench/conform/run.py`: generates, elaborates and runs every program of
+  a benchmark family and compares the outcome with sea-run's, on the
+  all-zero oracle and on the inputs of a sea-run fuzzing corpus.
+
+Not yet: `sea.free`, loops, word layouts, placement, structs, proofs of
+generated programs, and the denotation of the deep AST.
 
 ## Build
 
 ```sh
 lake build
+lake build sea-bed-gen
+```
+
+## Generating and checking programs
+
+```sh
+sea-opt --sea-apply-tracking --mlir-print-op-generic prog.mlir -o prog.generic.mlir
+.lake/build/bin/sea-bed-gen prog.generic.mlir Prog.lean
+lake env lean Prog.lean        # prints `status: ...` on the all-zero oracle
+
+SEA_BIN=<dir with sea-opt and sea-run> bench/conform/run.py <family-dir> --fuzz 3000
 ```
 
 Lean 4.35, no dependencies.
