@@ -1,5 +1,6 @@
 import SeaBed.Deep.Parse
 import SeaBed.Deep.Gen
+import SeaBed.Shallow.Blocks
 
 /-!
 # Parser and generator checks
@@ -193,5 +194,76 @@ def split2Src : String :=
 
 #guard (split2Src.splitOn "def bb0_part3 (v0 : BitVec 8) (v1 : BitVec 8) (v5 : BitVec 8) (v6 : BitVec 8) : Sea Unit := do\n  let v7").length == 2
 #guard (split2Src.splitOn "let v8 : BitVec 8 := v7 + v0\n  bb1 v6 v5\n").length == 2
+-- With `tailClosure`, a def that ends in a call builds the call first,
+-- as a function of the values it defines and passes on, and ends by
+-- applying it: a branch (`^bb1`), a conditional branch (`^bb0`), the
+-- call of the next part of a split block; a def that ends in `halt`
+-- is as before.
+def joinTc : String :=
+  match parsePrograms joinText with
+  | .ok #[p] => (genProgram p "join" (tailClosure := true)).source.getD ""
+  | _ => ""
+
+#guard (joinTc.splitOn "def bb1 (v0 : BitVec 8) (v1 : BitVec 8) : Sea Unit := do
+  let k := Sea.cont fun (v4 : BitVec 8) =>
+    bb3 v4 v1
+  let v3 : BitVec 8 := 1#8
+  let v4 : BitVec 8 := v0 + v3
+  k v4
+").length == 2
+#guard (joinTc.splitOn "def bb0 : Sea Unit := do
+  let k := Sea.cont fun (v2 : Bool) (v0 : BitVec 8) (v1 : BitVec 8) =>
+    if v2 then
+      bb1 v0 v1
+    else
+      bb2 v0 v1
+  let v0 : BitVec 8 ← Sea.nondet 8 0
+").length == 2
+#guard (joinTc.splitOn "  Sea.check 0 v9\n  pure ()\n").length == 2
+-- the join's default precondition reads the statements, not `k`
+#guard (joinTc.splitOn "def bb3_pre (v8 : BitVec 8) (v1 : BitVec 8) : Prop :=\n  let v9 : Bool := v8.ule v1\n  v9 = true\n").length == 2
+#guard ((match parsePrograms splitText with
+  | .ok #[p] => (genProgram p "split" (split := 2) (tailClosure := true)).source.getD ""
+  | _ => "").splitOn "  let k := Sea.cont fun (v3 : BitVec 8) =>\n    bb0_part3 v0 v3\n").length == 2
+-- without it, the output is as before
+#guard (match parsePrograms joinText with
+  | .ok #[p] => (genProgram p "join" (tailClosure := false)).source.getD ""
+  | _ => "") == joinSrc
+
+/-! The shape `tailClosure` writes is the same program: `^bb0` of the
+join above, as the generator writes it with and without it, is the same
+function. -/
+
+section TailClosure
+open SeaBed
+
+def tcBb1 (v0 v1 : BitVec 8) : Sea Unit := do
+  Sea.check 0 (v0.ule v1)
+def tcBb2 (v0 v1 : BitVec 8) : Sea Unit := do
+  Sea.assume (v0 == v1)
+
+def tcBb0 : Sea Unit := do
+  let v0 : BitVec 8 ← Sea.nondet 8 0
+  let v1 : BitVec 8 := 100#8
+  let v2 : Bool := v0.ult v1
+  if v2 then
+    tcBb1 v0 v1
+  else
+    tcBb2 v0 v1
+
+def tcBb0' : Sea Unit := do
+  let k := Sea.cont fun (v2 : Bool) (v0 : BitVec 8) (v1 : BitVec 8) =>
+    if v2 then
+      tcBb1 v0 v1
+    else
+      tcBb2 v0 v1
+  let v0 : BitVec 8 ← Sea.nondet 8 0
+  let v1 : BitVec 8 := 100#8
+  let v2 : Bool := v0.ult v1
+  k v2 v0 v1
+
+example : tcBb0' = tcBb0 := rfl
+
+end TailClosure
 
 end SeaBed.Tests.Gen

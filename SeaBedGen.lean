@@ -4,7 +4,7 @@ import SeaBed.Deep.Gen
 /-!
 # `sea-bed-gen`: sea MLIR (generic form) to shallow Lean
 
-    sea-bed-gen [--trace] [--split N] <input.mlir> <output.lean> [<module-name>]
+    sea-bed-gen [--trace] [--split N] [--tail-closure] <input.mlir> <output.lean> [<module-name>]
 
 Reads a module in MLIR's generic form (`sea-opt --mlir-print-op-generic`)
 with one `sea.program`, and writes the program as a Lean file over the
@@ -20,6 +20,11 @@ With `--split N`, a block of more than `N` statements is written as a
 chain of defs of at most `N` statements each (`SeaBed.Deep.splitBlock`),
 which bounds the time Lean takes per def; `--split 0` splits nothing.
 The default is `defaultSplit`.
+
+With `--tail-closure`, a def that ends in a call builds the call first,
+as a closure of the values it passes on (`SeaBed.Deep.genProgram`,
+`tailClosure`): the same program, which Lean compiles much faster when
+a block passes many values on to its successors. The default is off.
 
 It prints one line, `gen: ok blocks=<n> joins=<n>`, or
 `gen: unsupported` followed by one line per problem; then it exits with
@@ -48,6 +53,8 @@ def splitArg : List String → Except String (Option Nat × List String)
 def main (args : List String) : IO UInt32 := do
   let trace := args.contains "--trace"
   let args := args.filter (· != "--trace")
+  let tailClosure := args.contains "--tail-closure"
+  let args := args.filter (· != "--tail-closure")
   let (split, args) ← match splitArg args with
     | .ok (k, r) => pure (k.getD defaultSplit, r)
     | .error e => do IO.eprintln s!"sea-bed-gen: {e}"; return 1
@@ -66,7 +73,7 @@ def main (args : List String) : IO UInt32 := do
       if ps.size > 1 then
         IO.println s!"gen: unsupported\n  {ps.size} programs in one module"
         return 2
-      let r := genProgram p (modIdent name) trace split
+      let r := genProgram p (modIdent name) trace split tailClosure
       match r.source with
       | some src =>
         IO.FS.writeFile out src
@@ -81,5 +88,5 @@ def main (args : List String) : IO UInt32 := do
           IO.println (s!"  {m}" ++ (if k > 1 then s!" (x{k})" else ""))
         return 2
   | _ =>
-    IO.eprintln "usage: sea-bed-gen [--trace] [--split N] <input.mlir> <output.lean> [<module-name>]"
+    IO.eprintln "usage: sea-bed-gen [--trace] [--split N] [--tail-closure] <input.mlir> <output.lean> [<module-name>]"
     return 1

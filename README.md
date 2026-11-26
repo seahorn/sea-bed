@@ -130,4 +130,15 @@ chain of defs of at most `N` statements each. Lean's time on one long
 minutes and gigabytes, the same block in parts of 250 well under a
 minute. The default is no split; `run.py` passes `--split 250`.
 
+`sea-bed-gen --tail-closure` makes each def that ends in a branch (or in
+the call of its next part) build that call first, as a closure
+`let k := Sea.cont fun <values> => <branch>`, and end with `k <values>`.
+`Sea.cont` is the identity, so the program is the same. It is for Lean's
+compiler, which turns each statement of a `do` block into a closure of
+the values still needed after it: a block that passes hundreds of values
+on to its successor (the unrolled array loops of the crafted family)
+captured all of them at every statement, and compiling cost minutes.
+Built first, they are captured once. The default is off; `run.py`
+passes it (`--no-tail-closure` to leave it out).
+
 Lean 4.35, no dependencies.

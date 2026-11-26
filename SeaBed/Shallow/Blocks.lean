@@ -134,4 +134,19 @@ theorem Sea.safeFrom_iff_wpSafe (pre : Oracle → ObjTable → Prop) (x : Sea α
     Sea.SafeFrom pre x ↔ ∀ o t, pre o t → Sea.wpSafe x o t :=
   ⟨fun h o t hp => h.le_wp o t hp, fun h => ⟨fun o t hp => h o t hp⟩⟩
 
+/-- The identity, kept opaque to the compiler. A generated block may
+build its terminator first, as a function of the values the block
+defines (`let k := Sea.cont fun x y => bbN x y a b`), and end with
+`k x y`: the same program, by `Sea.cont_eq`. It exists for the compiler,
+which turns each statement of a `do` block into a closure that captures
+every value still needed after it; a value the block only passes on to
+its successor is needed until the end, so a block that passes on `m`
+values with `n` statements costs about `n * m` captures. Built first
+into `k`, such values are captured once. Without `@[noinline]` the
+compiler inlines `k` back into the tail, and the captures with it. See
+`SeaBed.Deep.genProgram`, `tailClosure`. -/
+@[noinline] def Sea.cont {α : Sort u} (x : α) : α := x
+
+@[simp] theorem Sea.cont_eq {α : Sort u} (x : α) : Sea.cont x = x := rfl
+
 end SeaBed

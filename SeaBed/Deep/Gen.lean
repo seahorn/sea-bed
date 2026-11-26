@@ -591,9 +591,29 @@ Without `trace` the output is as before.
 
 With `split = n > 0`, a block of more than `n` statements is written as
 a chain of defs of at most `n` statements each (`splitBlock`); with
-`split = 0` (the default) no block is split. -/
-def genProgram (p : Program) (modName : String) (trace : Bool := false) (split : Nat := 0) :
-    GenResult := Id.run do
+`split = 0` (the default) no block is split.
+
+With `tailClosure`, a def (a block or a part) that has statements and
+ends in a call (a branch, or the call of the next part) builds that call
+first, as a function of the values the def defines and the call passes:
+
+    def bb7 (v1 : Ptr) ... (v900 : Mem) : Sea Unit := do
+      let k := Sea.cont fun (v12 : Bool) =>
+        if v12 then
+          bb8 v1 ... v900
+        else
+          bb9 v1 ... v900
+      let v12 : Bool ← ...
+      k v12
+
+It is the same program (`Sea.cont` is the identity), shaped for Lean's
+compiler, whose cost on a `do` block is about its length times the
+number of values that stay live across it: the values the def only
+passes on (`v1 ... v900` above) are then captured once, by `k`, and no
+longer by the closure of every statement (see `Sea.cont`). The default
+is off; the join contracts read the block's statements, not `k`. -/
+def genProgram (p : Program) (modName : String) (trace : Bool := false) (split : Nat := 0)
+    (tailClosure : Bool := false) : GenResult := Id.run do
   let act : GenM (Option String × Nat × Nat) := do
     let mut infos : Std.HashMap String BlockInfo := {}
     for b in p.blocks do
@@ -660,19 +680,43 @@ def genProgram (p : Program) (modName : String) (trace : Bool := false) (split :
     let call (indent : String) (l : String) (args : Array String) : String :=
       let all := args.map valName ++ (free.getD l #[]).map valName
       wrapWords (indent ++ blockName l) all (indent ++ "    ")
+    -- `tailClosure`: the statements `ss` of a def (or a part) whose tail
+    -- `e` (written at indentation 4) is a call, with the tail built first
+    -- as `k`, a function of the values among `needs` that `ss` defines
+    -- (`defs`), and the def ending in `k` applied to them
+    let tailFirst (ss : Array Stmt) (defs needs : Array String) (e : String) : Array Stmt :=
+      Id.run do
+        let defSet := Std.HashSet.ofArray defs
+        let mut seen : Std.HashSet String := {}
+        let mut bs : Array String := #[]
+        for v in needs do
+          if defSet.contains v && !seen.contains v then
+            seen := seen.insert v
+            bs := bs.push v
+        let items := if bs.isEmpty then #["()"] else bs.map fun v => s!"({valName v} : {tyStr v})"
+        let head := (wrapWords "  let k := Sea.cont fun" items "      " " =>").drop 2 |>.toString
+        let tail := if bs.isEmpty then "k ()"
+          else (wrapWords "  k" (bs.map valName) "      ").drop 2 |>.toString
+        return (#[Stmt.eff (head ++ "\n    " ++ e)] ++ ss).push (.term tail)
     let mut out : Array String := #[]
     let mut joins := 0
     for l in order do
       let bi := infos.get! l
       let term := bi.block.ops.back!
-      let termExpr := match term.name, bi.succs with
-        | "sea.br", #[(s, as)] => (call "  " s as).drop 2 |>.toString
+      -- the terminator as the last expression of a `do` block indented by
+      -- `ind`: its first line without the indentation, the others with it;
+      -- `none` for a terminator that is not a branch
+      let branchAt (ind : String) : Option String := match term.name, bi.succs with
+        | "sea.br", #[(s, as)] => some ((call ind s as).drop ind.length |>.toString)
         | "sea.cond_br", #[(s, as), (f, bs)] =>
-          s!"if {valName (term.operands[0]?.getD "?")} then\n{call "    " s as}\n  else\n{call "    " f bs}"
-        | "sea.unreachable", _ =>
+          some s!"if {valName (term.operands[0]?.getD "?")} then\n{call (ind ++ "  ") s as}\n{ind}else\n{call (ind ++ "  ") f bs}"
+        | _, _ => none
+      let termExpr := match branchAt "  ", term.name with
+        | some e, _ => e
+        | none, "sea.unreachable" =>
           if trace then s!"Sea.step {repr (locText term.loc)} Sea.unreachable"
           else "Sea.unreachable"
-        | _, _ => if trace then s!"Sea.step {repr (locText term.loc)} (pure ())" else "pure ()"
+        | none, _ => if trace then s!"Sea.step {repr (locText term.loc)} (pure ())" else "pure ()"
       let monad := if trace then " : SeaTr Unit := do" else " : Sea Unit := do"
       let ps := params l
       let argText := if bi.block.args.isEmpty then "" else
@@ -680,22 +724,35 @@ def genProgram (p : Program) (modName : String) (trace : Bool := false) (split :
       -- the values the terminator needs: its operands and the free values
       -- of its successors
       let termUses := term.operands ++ bi.succs.flatMap fun (s, _) => free.getD s #[]
-      let chunks := splitBlock split (stmts.getD l #[]) (vals.getD l #[]) termUses
+      let allVals := vals.getD l #[]
+      let chunks := splitBlock split (stmts.getD l #[]) allVals termUses
+      -- The statements of part `k` and its tail: a call of the next part,
+      -- or the terminator. With `tailClosure`, a tail that is a call is
+      -- built first (`tailFirst`).
+      let body (k : Nat) : Array Stmt :=
+        let ss := chunks[k]!.2
+        let tailAt (ind : String) : Option String :=
+          if k + 1 < chunks.size then
+            some (chunkCall ind l (k + 1) (chunks[k + 1]!.1) |>.drop ind.length |>.toString)
+          else branchAt ind
+        let needs := if k + 1 < chunks.size then chunks[k + 1]!.1 else termUses
+        let start := if chunks.size > 1 then k * split else 0
+        let defs := (allVals.extract start (start + ss.size)).flatMap (·.2)
+        match tailClosure && !ss.isEmpty, tailAt "    " with
+        | true, some e => tailFirst ss defs needs e
+        | _, _ => ss.push (.term ((tailAt "  ").getD termExpr))
       -- the chunks after the first, last first, so that each def only
       -- refers to earlier ones
       for k in (List.range chunks.size).reverse do
         if k == 0 then continue
-        let (live, ss) := chunks[k]!
-        let ss := ss.push (.term (if k + 1 < chunks.size then
-          chunkCall "  " l (k + 1) (chunks[k + 1]!.1) |>.drop 2 |>.toString else termExpr))
+        let live := chunks[k]!.1
         out := out.push s!"/-- Part {k + 1} of `^{l}`. -/"
         out := out.push (wrapWords s!"def {chunkName l k}"
           (live.map fun v => s!"({valName v} : {tyStr v})") "    " monad)
-        for s in ss do
+        for s in body k do
           out := out.push ("  " ++ s.line)
         out := out.push ""
-      let ss := (chunks[0]?.map (·.2)).getD #[] |>.push (.term (if chunks.size > 1 then
-        chunkCall "  " l 1 (chunks[1]!.1) |>.drop 2 |>.toString else termExpr))
+      let ss := body 0
       let head := wrapWords s!"def {blockName l}" ps "    " monad
       out := out.push s!"/-- `^{l}{argText}`. -/"
       out := out.push head
