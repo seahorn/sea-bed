@@ -51,8 +51,28 @@ column is `-`, since nothing is split. An unsupported program is still
 fuzzed by sea-run first, which only costs time.
 The default engine, `gen`, is the generated shallow program.
 
+Every sea-run run of the comparison also reports which checks (sea.assume,
+sea.assert) it reaches (--reach-targets); the summary counts the checks
+reached by some compared run. The programs of the benchmark families end
+in `assert(false); halt` behind an assume of the negated property, so no
+run of them halts and only a counterexample reaches the assert: a run that
+reaches the last assume has computed the whole program.
+
+With --reach, the inputs are chosen to reach those checks
+(bench/conform/reach.py): the fuzzing run also writes, for each check it
+reaches, the input of the first trial that reached it, and for each check
+no input other than the zero oracle reaches yet, and for each assert that
+no input fails, sea-vc --lower --reach=checks --reach-failures finds a
+model; its
+input, written for the lowered program, is translated to the program's
+sites and objects and kept if sea-run confirms that it reaches the check.
+DIR/reach.tsv lists the checks the fuzzer missed with the solver's
+answer: reachable (`input` when a translated input reaches it),
+unreachable, unknown, or missing (the lowering removed the check).
+Duplicate inputs (the same assignments) are compared once.
+
 Environment:
-  SEA_BIN       directory with sea-opt and sea-run (required)
+  SEA_BIN       directory with sea-opt, sea-run and sea-vc (required)
   SEA_BED_GEN   the generator (default: .lake/build/bin/sea-bed-gen; build
                 it with `lake build sea-bed-gen`)
   SEA_BED_RUN   the evaluator of --engine deep (default:
@@ -64,6 +84,7 @@ Usage: bench/conform/run.py <family-dir> [--out DIR] [--jobs 4] [--fuzz N]
                             [--values] [--tier smoke,quick] [--only a,b]
                             [--timeout 2400] [--split 250] [--no-tail-closure]
                             [--engine gen|deep]
+                            [--reach] [--reach-rlimit N] [--reach-timeout 300]
 --timeout is the elaboration limit per program in seconds; the largest
 programs need about 25 minutes and about 30 GB each, so run them with
 --jobs 1.
@@ -75,9 +96,10 @@ sea-bed-gen also gets --tail-closure, unless --no-tail-closure is given:
 each def that ends in a call builds the call first, which keeps the
 compile time of blocks that pass many values on in check; it does not
 change what the program computes either.
-Writes DIR/results.tsv (one row per program), DIR/fuzz.tsv (one row per
-fuzz input), with --values DIR/values.tsv (one row per run), and prints
-the summary.
+Writes DIR/results.tsv (one row per program, with its checks and those
+reached), DIR/fuzz.tsv (one row per input, with its source: corpus,
+fuzz-reach or solver), with --values DIR/values.tsv (one row per run),
+with --reach DIR/reach.tsv, and prints the summary.
 A program with a value mismatch on the zero oracle or on any unflagged
 fuzz input is `mismatch` in results.tsv and in the per-program table, not
 `match`. The exit code is 1 when any unflagged program or run mismatches,
@@ -105,6 +127,8 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import reach  # noqa: E402
 ROOT = HERE.parent.parent
 FLAG_WARNINGS = [
     "interp.load-earlier-version",
@@ -270,7 +294,8 @@ def manifest_jobs(family_dir):
 def one(name, src, cfg):
     out = cfg["out"]
     row = {"name": name, "stage": "", "sea_run": "", "lean": "", "verdict": "",
-           "flags": "", "elab_s": "", "detail": "", "fuzz": [], "values": []}
+           "flags": "", "elab_s": "", "detail": "", "fuzz": [], "values": [],
+           "checks": "", "reached": "", "unreached": "", "reach": [], "reach_error": ""}
     values = cfg["values"]
     trace = ["--trace"] if values else []
     generic = out / f"{name}.mlir"
@@ -279,8 +304,11 @@ def one(name, src, cfg):
     if rc != 0:
         row.update(stage="sea-opt", verdict="error", detail=se.strip().splitlines()[-1:])
         return row
-    rc, so, se, _ = run([cfg["sea_run"], "--missing=zero"] + trace + [str(generic)], 300)
+    rc, so, se, _ = run([cfg["sea_run"], "--missing=zero", "--reach-targets"] + trace
+                        + [str(generic)], 300)
     row["sea_run"] = status_of(so) or f"rc={rc}"
+    checks = reach.targets_of(so)  # the program's checks (sea-run --reach-targets)
+    hit = reach.reached(so)  # the checks the compared runs reach
     sea_runs = {"zero": (sea_trace(so), row["sea_run"])}
     row["flags"] = ",".join(w for w in FLAG_WARNINGS if w in so + se)
     lean_file = out / f"{name}.lean"
@@ -312,18 +340,44 @@ def one(name, src, cfg):
     env = dict(os.environ)
     env.setdefault("LEAN_NUM_THREADS", "1")
     fuzz = {}  # input path -> (sea-run status, flags)
+    inputs = []  # (input path, source): corpus, fuzz-reach, solver
     if cfg["fuzz"]:
         fdir = out / f"{name}.fuzz"
         shutil.rmtree(fdir, ignore_errors=True)
         fdir.mkdir()
-        run([cfg["sea_run"], f"--fuzz={cfg['fuzz']}", f"--fuzz-out={fdir}", "--seed=1",
-             str(generic)], 600)
-        for f in sorted(fdir.glob("*.txt")):
-            rc, so, se, _ = run([cfg["sea_run"], "--missing=zero", f"--input-file={f}"]
-                                + trace + [str(generic)], 300)
-            fuzz[str(f)] = (status_of(so) or f"rc={rc}",
-                            ",".join(w for w in FLAG_WARNINGS if w in so + se))
-            sea_runs[str(f)] = (sea_trace(so), fuzz[str(f)][0])
+        rdir = out / f"{name}.reach-fuzz"
+        shutil.rmtree(rdir, ignore_errors=True)
+        extra = (reach.fuzz_args(rdir) + ["--keep-going"]) if cfg["reach"] else []
+        rc, so, se, _ = run([cfg["sea_run"], f"--fuzz={cfg['fuzz']}", f"--fuzz-out={fdir}",
+                             "--seed=1"] + extra + [str(generic)], 600)
+        inputs = [(f, "corpus") for f in sorted(fdir.glob("*.txt"))]
+        if cfg["reach"]:
+            inputs += [(f, "fuzz-reach") for f in sorted(rdir.glob("*.txt"))]
+    if cfg["reach"]:
+        known = set()  # not the zero oracle's checks: its all-zero values are a degenerate run
+        for f, _ in inputs:
+            rc, so, se, _ = run([cfg["sea_run"], "--missing=zero", f"--input-file={f}",
+                                 "--reach-targets", str(generic)], 300)
+            known |= reach.reached(so)
+        paths, row["reach"], err = reach.solver_inputs(cfg, name, generic, out, known, checks)
+        if err:
+            row["reach_error"] = err
+        inputs += [(f, "solver") for f in paths]
+    seen = set()
+    for f, source in inputs:
+        body = tuple(l for l in f.read_text().splitlines() if l.strip() and not l.startswith("#"))
+        if body in seen:
+            continue  # the same input as an earlier file
+        seen.add(body)
+        rc, so, se, _ = run([cfg["sea_run"], "--missing=zero", f"--input-file={f}",
+                             "--reach-targets"] + trace + [str(generic)], 300)
+        fuzz[str(f)] = (status_of(so) or f"rc={rc}",
+                        ",".join(w for w in FLAG_WARNINGS if w in so + se), source)
+        sea_runs[str(f)] = (sea_trace(so), fuzz[str(f)][0])
+        hit |= reach.reached(so)
+    row["checks"], row["reached"] = len(checks), len(hit & set(checks))
+    row["unreached"] = ",".join(sorted(set(checks) - hit))
+    if fuzz:
         env["SEA_BED_INPUTS"] = "\n".join(fuzz)
     if deep:
         # one call: parse, check and run (exit 1: parse error, 2: unsupported)
@@ -349,6 +403,7 @@ def one(name, src, cfg):
         runs = lean_traces(so)
         for key, ((sv, sat), sst) in sea_runs.items():
             flags = row["flags"] if key == "zero" else fuzz[key][1]
+            source = "zero" if key == "zero" else fuzz[key][2]
             lean = runs.get(key)
             if lean is None or lean["status"] is None:
                 res = ("mismatch", "missing", "", "", "", 0)
@@ -356,6 +411,7 @@ def one(name, src, cfg):
                 res = compare_values(sv, sat, sst, lean)
             row["values"].append({
                 "name": name, "run": "zero" if key == "zero" else Path(key).name,
+                "source": source,
                 "verdict": res[0], "kind": res[1], "where": res[2], "sea_run": res[3],
                 "lean": res[4], "flags": flags, "sea_n": len(sv),
                 "lean_n": len(lean["vals"]) if lean else 0,
@@ -373,11 +429,11 @@ def one(name, src, cfg):
     row["verdict"] = "match" if row["lean"] == row["sea_run"] else "mismatch"
     if values and any(v["verdict"] == "mismatch" and not v["flags"] for v in row["values"]):
         row["verdict"] = "mismatch"  # a value mismatch on the zero oracle or a fuzz input
-    for path, (sr, flags) in fuzz.items():
+    for path, (sr, flags, source) in fuzz.items():
         ls, detail = lean_in.get(path, ("missing", ""))
         ls = lean_status(ls, detail)
         row["fuzz"].append({"name": name, "input": Path(path).name, "sea_run": sr, "lean": ls,
-                            "flags": flags, "detail": detail,
+                            "flags": flags, "detail": detail, "source": source,
                             "verdict": "match" if sr == ls else "mismatch"})
     return row
 
@@ -400,12 +456,21 @@ def main():
     ap.add_argument("--engine", choices=["gen", "deep"], default="gen",
                     help="gen: generate and elaborate shallow Lean; deep: run the "
                          "denotation with the compiled sea-bed-run")
+    ap.add_argument("--reach", action="store_true",
+                    help="add inputs that reach the program's checks: the fuzzer's witness per "
+                         "check, then sea-vc --reach models for the checks it misses "
+                         "(bench/conform/reach.py)")
+    ap.add_argument("--reach-rlimit", type=int, default=20000000,
+                    help="z3 resource limit per sea-vc reach query (--reach)")
+    ap.add_argument("--reach-timeout", type=int, default=300,
+                    help="seconds for the sea-vc reach run of one program (--reach)")
     args = ap.parse_args()
 
     sea_bin = os.environ.get("SEA_BIN") or die("set SEA_BIN to the directory with sea-opt and sea-run")
     cfg = {
         "sea_opt": str(Path(sea_bin) / "sea-opt"),
         "sea_run": str(Path(sea_bin) / "sea-run"),
+        "sea_vc": str(Path(sea_bin) / "sea-vc"),
         "gen": os.environ.get("SEA_BED_GEN") or str(ROOT / ".lake/build/bin/sea-bed-gen"),
         "lake": os.environ.get("LAKE") or shutil.which("lake")
                 or ("" if args.engine == "deep" else die("lake not found: set LAKE")),
@@ -416,6 +481,9 @@ def main():
         "tail_closure": not args.no_tail_closure,
         "engine": args.engine,
         "run": os.environ.get("SEA_BED_RUN") or str(ROOT / ".lake/build/bin/sea-bed-run"),
+        "reach": args.reach,
+        "reach_rlimit": args.reach_rlimit,
+        "reach_timeout": args.reach_timeout,
     }
     if args.engine == "gen" and not Path(cfg["gen"]).exists():
         die(f"{cfg['gen']} not found: run `lake build sea-bed-gen` or set SEA_BED_GEN")
@@ -447,7 +515,7 @@ def main():
                   f"lean={r['lean']:15} {r['elab_s']:>7} {r['flags']}", flush=True)
     rows.sort(key=lambda r: r["name"])
     cols = ["name", "stage", "verdict", "sea_run", "lean", "flags", "elab_s", "detail", "split",
-            "engine"]
+            "engine", "checks", "reached", "unreached"]
     words = WORDS[args.engine]
     split = "-" if args.engine == "deep" else args.split
     for r in rows:
@@ -460,7 +528,7 @@ def main():
 
     fz = [f for r in rows for f in r["fuzz"]]
     with open(out / "fuzz.tsv", "w") as f:
-        fcols = ["name", "input", "verdict", "sea_run", "lean", "flags", "detail"]
+        fcols = ["name", "input", "source", "verdict", "sea_run", "lean", "flags", "detail"]
         f.write("\t".join(fcols) + "\n")
         for x in fz:
             f.write("\t".join(str(x[c]) for c in fcols) + "\n")
@@ -494,13 +562,18 @@ def main():
               f"flagged {len(fflag)} (matching {sum(x['verdict'] == 'match' for x in fflag)})")
         print("  sea-run statuses: " + ", ".join(f"{k} {v}" for k, v in
                                                Counter(x["sea_run"] for x in fz).most_common()))
+        if args.reach:
+            for src in ("corpus", "fuzz-reach", "solver"):
+                sel = [x for x in fz if x["source"] == src]
+                print(f"  {src} inputs {len(sel)}: " + ", ".join(
+                    f"{k} {v}" for k, v in Counter(x["sea_run"] for x in sel).most_common()))
         for x in fclean:
             if x["verdict"] == "mismatch":
                 print(f"  fuzz mismatch {x['name']} {x['input']}: sea-run {x['sea_run']}, "
                       f"lean {x['lean']} ({x['detail']})")
     vs = [v for r in rows for v in r["values"]]
     if args.values:
-        vcols = ["name", "run", "verdict", "kind", "where", "sea_run", "lean", "flags",
+        vcols = ["name", "run", "source", "verdict", "kind", "where", "sea_run", "lean", "flags",
                  "sea_n", "lean_n", "compared"]
         with open(out / "values.tsv", "w") as f:
             f.write("\t".join(vcols) + "\n")
@@ -525,6 +598,31 @@ def main():
             if v["verdict"] == "mismatch" and not v["flags"]:
                 print(f"  value mismatch {v['name']} {v['run']}: {v['kind']} {v['where']}: "
                       f"sea-run {v['sea_run']!r}, lean {v['lean']!r}")
+    # the checks (sea.assume, sea.assert) the compared runs reach, as sea-run
+    # --reach-targets counts them: the run is about to execute the check
+    ran = [r for r in rows if r["checks"] != ""]
+    if ran:
+        tot = sum(r["checks"] for r in ran)
+        got = sum(r["reached"] for r in ran)
+        print(f"checks {tot} in {len(ran)} programs: reached by a compared run {got}")
+    if args.reach:
+        from collections import Counter
+        with open(out / "reach.tsv", "w") as f:
+            f.write("name\tcheck\tsolver\tnote\n")
+            for r in rows:
+                for tid, ans, note in r["reach"]:
+                    f.write(f"{r['name']}\t{tid}\t{ans}\t{note.strip()}\n")
+        ans = Counter((a, n.split(" ")[0] if a == "reachable" else "")
+                      for r in rows for _, a, n in r["reach"])
+        print("  checks the fuzzer missed, by the solver's answer: " + ", ".join(
+            f"{a}{'/' + n if n else ''} {c}" for (a, n), c in ans.most_common()))
+        open_ = [r for r in ran if any(t in r["unreached"].split(",") for t, a, _ in r["reach"]
+                                       if a != "unreachable")]
+        print(f"  programs with every check reached that the solver does not prove "
+              f"unreachable: {len(ran) - len(open_)} of {len(ran)}")
+        for r in rows:
+            if r["reach_error"]:
+                print(f"  reach error {r['name']}: {r['reach_error']}")
     unsupported = {}
     for r in rows:
         if r["verdict"] == "unsupported":

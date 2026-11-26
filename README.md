@@ -259,4 +259,30 @@ With the call built first, they are captured once, by `k`. The
 default is off; `run.py` passes it (`--no-tail-closure` to leave it
 out).
 
+### Inputs that reach the checks
+
+The programs of the vcc, stellar, firedancer and crafted families end in
+`assume(not property); assert(false); halt`: no run halts, and a run that
+is blocked at that last assume has computed the whole program. Random
+fuzz inputs mostly stop earlier, at the harness's assumes: bounds on
+sizes, relations between lengths and capacities, conditions on values
+loaded from memory. `run.py` counts, for each program, the checks
+(`sea.assume`, `sea.assert`) that some compared run reaches (sea-run
+`--reach-targets`).
+
+`run.py --reach` adds inputs that reach the checks the fuzz corpus does
+not (`bench/conform/reach.py`): sea-run's fuzzer writes the input of the
+first trial that reached each check, and `sea-vc --lower --reach=checks
+--reach-failures` finds a model for each check (and each assert failure)
+still missing. sea-vc writes the model's inputs for the lowered program,
+whose objects are placed at addresses; `reach.py` maps them back to sites
+and `<object>+<offset>` cells, using the placement (`--place-out`) and
+the cells sea-run reads, and keeps an input only if sea-run confirms that
+it reaches its check. `reach.tsv` lists the checks the fuzzer missed with
+the solver's answer. The zero oracle does not count as reaching a check.
+
+```sh
+SEA_BIN=<dir with sea-opt, sea-run, sea-vc> bench/conform/run.py <family-dir> --fuzz 3000 --values --reach
+```
+
 Lean 4.35, no dependencies.
