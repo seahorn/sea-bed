@@ -1,0 +1,5 @@
+name = "sea-bed"
+defaultTargets = ["SeaBed"]
+
+[[lean_lib]]
+name = "SeaBed"
