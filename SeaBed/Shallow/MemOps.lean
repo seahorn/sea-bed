@@ -146,7 +146,7 @@ oracle's values for `site`.
   sea-run's default `--memhavoc-null=noop`, which sea-mlir names an open
   semantics decision. null plus an offset is a `null` error.
 * More than 2^20 cells is a `limit` error.
-* sea-run checks only the first and the last cell (I:1745-1750); so does
+* sea-run checks only the first and the last cell (I:1743-1749); so does
   this definition.
 
 With `tracked`, a memhavoc that is not a no-op marks the object of `p`. -/

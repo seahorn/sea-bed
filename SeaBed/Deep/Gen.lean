@@ -23,7 +23,9 @@ written as `do` code over the shallow embedding, following the recipe of
 * Every join (a block with several predecessors) gets its contract as a
   statement, `bbN_spec : Prop`, with the default precondition `bbN_pre`
   of the recipe. The statement is not proved here.
-* The file ends with `#eval` of the entry block on the all-zero oracle.
+* The file ends with `#eval` of the entry block on the all-zero oracle,
+  and on the sea-run input files named by `$SEA_BED_INPUTS`
+  (`SeaBed.Deep.Inputs`).
 
 ## Values from dominating blocks
 
@@ -40,6 +42,17 @@ every path to `B` continues to `S`, so `D` dominates `B` too or is `B`.
 The value is therefore available in `B`, defined there or free there,
 and `B` can pass it on. The entry block has no free values in a
 well-formed program; the generator checks that.
+
+## Attributes that are dropped
+
+Attributes that only make sea-run warn, and never change a value or an
+outcome, are not carried over (sea-mlir e15adaa, `I:`
+lib/Interp/Interpreter.cpp, `S:` lib/Dialect/Sea/Semantics.cpp):
+`nsw` and `nuw` (S:191-228), the `align` and `src_align` of accesses
+(`checkAlign`, I:1150), and the `inbounds`, `nusw` and `nuw` promises of
+`sea.ptr.index` (I:1838-1865). An update without `inplace` is reported
+as unsupported: sea-run refuses it (I:1576-1580), so there is nothing to
+compare with.
 
 ## Types
 
@@ -521,7 +534,10 @@ def genProgram (p : Program) (modName : String) : GenResult := Id.run do
       problem s!"the entry block uses undefined values {free.getD entry.label #[]}"
     -- statements, in program order so that asserts are numbered in order
     let mut stmts : Std.HashMap String (Array Stmt) := {}
-    let reach : Std.HashSet String := Std.HashSet.ofArray order
+    -- after a loop, `order` is empty: translate every block, so that all
+    -- the problems are reported at once
+    let reach : Std.HashSet String :=
+      Std.HashSet.ofArray (if order.isEmpty then p.blocks.map (·.label) else order)
     for b in p.blocks do
       if !reach.contains b.label then continue
       let mut ss := #[]
@@ -581,6 +597,7 @@ def genProgram (p : Program) (modName : String) : GenResult := Id.run do
       "import SeaBed.Shallow.Blocks",
       "import SeaBed.Shallow.Ops",
       "import SeaBed.Shallow.MemOps",
+      "import SeaBed.Deep.Inputs",
       "",
       "set_option maxRecDepth 100000",
       "set_option maxHeartbeats 0",
@@ -593,6 +610,8 @@ def genProgram (p : Program) (modName : String) : GenResult := Id.run do
     let footer := #[
       "-- The run on the all-zero oracle (sea-run's `--missing=zero`).",
       s!"#eval IO.println (Sea.report {blockName entry.label} Oracle.zero)",
+      "-- The runs on the sea-run input files named by $SEA_BED_INPUTS, if set.",
+      s!"#eval Sea.reportInputs {blockName entry.label}",
       "",
       s!"end SeaBed.Gen.{modName}",
       ""]
