@@ -1,6 +1,9 @@
 import SeaBed.Shallow.Monad
 import SeaBed.Shallow.Memory
+import SeaBed.Shallow.Blocks
 import SeaBed.Examples.StoreLoad
+import SeaBed.Examples.Join
+import SeaBed.Examples.Diamonds
 
 /-! # SeaBed
 
