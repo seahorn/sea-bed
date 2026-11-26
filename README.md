@@ -66,9 +66,10 @@ Status: experimental.
   (`Sea.storePtr`, `Sea.loadPtr`), with sea-run's rules for loading
   pointers and integers from such cells.
 - `SeaBed/Shallow/Ops.lean` and `SeaBed/Shallow/MemOps.lean`: the other
-  ops the vcc benchmarks use: `ptr.dereferenceable`, ordered `ptr.cmp`,
-  `global`, `func_addr`, `ptr.nondet`, `ptr.to_int`, `ptr.from_int`,
-  `umin`/`umax`, `bswap`; `memset`, `memmove`, `memhavoc`, and modification
+  ops the vcc, stellar and firedancer benchmarks use:
+  `ptr.dereferenceable`, ordered `ptr.cmp`, `global`, `func_addr`,
+  `ptr.nondet`, `ptr.to_int`, `ptr.from_int`, `umin`/`umax`, `bswap`,
+  the funnel shifts `fshl`/`fshr`; `memset`, `memmove`, `memhavoc`, and modification
   tracking (`tracked`, `mem.is_modified`, `mem.reset_modified`).
 - `SeaBed/Deep`: a parser of MLIR's generic form into a small generic AST
   (`Syntax.lean`, `Parse.lean`), and the generator `sea-bed-gen`
@@ -121,5 +122,11 @@ SEA_BIN=<dir with sea-opt and sea-run> bench/conform/run.py <family-dir> --fuzz 
 program; `lake env lean Prog.lean` then prints `value: <line>:<col> =
 <value>` lines, `status:` and `at:` for each run, comparable with
 `sea-run --trace --missing=zero prog.generic.mlir`.
+
+`sea-bed-gen --split N` writes a block of more than `N` statements as a
+chain of defs of at most `N` statements each. Lean's time on one long
+`do` block grows faster than its length: a block of 10000 ops takes
+minutes and gigabytes, the same block in parts of 250 well under a
+minute. The default is no split; `run.py` passes `--split 250`.
 
 Lean 4.35, no dependencies.
