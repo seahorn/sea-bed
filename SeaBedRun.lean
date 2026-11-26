@@ -22,7 +22,9 @@ elaborates it, so a conformance driver reads either:
   `value:` lines, `status:` and `at:` (`Sea.reportTraces`).
 
 With `--check` it only resolves and checks the program, and prints
-`run: ok blocks=<n>`.
+`run: ok blocks=<n>`. `bench/conform/run.py --engine deep` does not use
+it: one call without it parses, checks and runs, and its exit code
+tells a parse error or an unsupported program from a run.
 
 It exits with 0 after the runs, with 1 on a parse error, and with 2,
 after a line `run: unsupported` and one line per problem, when the

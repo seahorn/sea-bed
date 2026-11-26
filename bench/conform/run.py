@@ -37,11 +37,18 @@ reports the first divergence: the location, sea-run's value and Lean's.
 The locations are those of the generic file both sides read: line and
 column of the op's name, or of a block argument's `%`.
 
-With --engine deep, steps 3 and 4 are replaced by the compiled
-evaluator `sea-bed-run` (SeaBedRun.lean): it parses and checks the generic
-form, and runs the program's denotation (SeaBed/Deep/Denote.lean) on the
-same oracles, printing what the generated file prints. Nothing is
-generated or elaborated, so the time column is the evaluator's run time.
+With --engine deep, steps 3 and 4 are replaced by one call of the
+compiled evaluator `sea-bed-run` (SeaBedRun.lean), after the fuzz runs:
+it parses and checks the generic form, and runs the program's denotation
+(SeaBed/Deep/Denote.lean) on the same oracles, printing what the
+generated file prints. Nothing is generated or elaborated, and the
+words follow: the stages are `check` (a program outside the slice is
+`unsupported` there), `checked` and `ran`; the verdicts `run-timeout`
+and `run-error` replace `elab-timeout` and `elab-error`; the `elab_s`
+column of results.tsv and the time column hold the evaluator's run time
+(its parse and check included), printed as `run seconds`; the `split`
+column is `-`, since nothing is split. An unsupported program is still
+fuzzed by sea-run first, which only costs time.
 The default engine, `gen`, is the generated shallow program.
 
 Environment:
@@ -116,6 +123,18 @@ LIMIT_MESSAGES = [
     "ptr.from_int",
     "ordered ptr.cmp",
 ]
+
+
+# the words of each engine: the stage where a program is found unsupported,
+# the stage after it, the stage after the run, the verdicts of a run that
+# times out or fails, and the name of the time column in the summary
+WORDS = {
+    "gen": {"check": "generate", "checked": "generated", "ran": "elaborated",
+            "timeout": "elab-timeout", "error": "elab-error",
+            "seconds": "elaboration seconds"},
+    "deep": {"check": "check", "checked": "checked", "ran": "ran",
+             "timeout": "run-timeout", "error": "run-error", "seconds": "run seconds"},
+}
 
 
 def die(msg):
@@ -268,21 +287,28 @@ def one(name, src, cfg):
     if values:
         lean_file = out / f"{name}.trace.lean"
     deep = cfg["engine"] == "deep"
-    if deep:
-        rc, so, se, _ = run([cfg["run"], "--check", str(generic)], 600)
-    else:
+    words = WORDS[cfg["engine"]]
+
+    def front_end(rc, so, se):
+        """Classify the exit of sea-bed-gen, or of sea-bed-run before it
+        runs: True when the program goes on."""
+        first = so.strip().splitlines()[0] if so.strip() else se.strip()
+        if rc == 1:
+            row.update(stage="parse", verdict="parse-error", detail=first)
+            return False
+        if rc == 2 or (not deep and rc != 0):
+            row.update(stage=words["check"], verdict="unsupported",
+                       detail="; ".join(l.strip() for l in so.strip().splitlines()[1:]))
+            return False
+        return True
+
+    if not deep:
         rc, so, se, _ = run([cfg["gen"]] + trace + ["--split", str(cfg["split"])]
                             + (["--tail-closure"] if cfg["tail_closure"] else [])
                             + [str(generic), str(lean_file), name], 120)
-    first = so.strip().splitlines()[0] if so.strip() else se.strip()
-    if rc == 1:
-        row.update(stage="parse", verdict="parse-error", detail=first)
-        return row
-    if rc != 0:
-        row.update(stage="generate", verdict="unsupported",
-                   detail="; ".join(l.strip() for l in so.strip().splitlines()[1:]))
-        return row
-    row["stage"] = "generated"
+        if not front_end(rc, so, se):
+            return row
+        row["stage"] = words["checked"]
     env = dict(os.environ)
     env.setdefault("LEAN_NUM_THREADS", "1")
     fuzz = {}  # input path -> (sea-run status, flags)
@@ -300,7 +326,11 @@ def one(name, src, cfg):
             sea_runs[str(f)] = (sea_trace(so), fuzz[str(f)][0])
         env["SEA_BED_INPUTS"] = "\n".join(fuzz)
     if deep:
+        # one call: parse, check and run (exit 1: parse error, 2: unsupported)
         rc, so, se, dt = run([cfg["run"]] + trace + [str(generic)], cfg["timeout"], env=env)
+        if rc is not None and not front_end(rc, so, se):
+            return row
+        row["stage"] = words["checked"]
     else:
         rc, so, se, dt = run([cfg["lake"], "env", "lean", str(lean_file)], cfg["timeout"],
                              env=env, cwd=ROOT)
@@ -308,13 +338,13 @@ def one(name, src, cfg):
     m = re.search(r"^status: (\S+)", so, re.M)  # the Lean word, not refined
     st = m.group(1) if m else None
     if rc is None:
-        row.update(verdict="elab-timeout")
+        row.update(verdict=words["timeout"])
         return row
     if rc != 0 or st is None:
         err = next((l for l in (so + se).splitlines() if "error" in l), (so + se).strip()[:200])
-        row.update(verdict="elab-error", detail=err)
+        row.update(verdict=words["error"], detail=err)
         return row
-    row["stage"] = "elaborated"
+    row["stage"] = words["ran"]
     if values:
         runs = lean_traces(so)
         for key, ((sv, sat), sst) in sea_runs.items():
@@ -418,8 +448,10 @@ def main():
     rows.sort(key=lambda r: r["name"])
     cols = ["name", "stage", "verdict", "sea_run", "lean", "flags", "elab_s", "detail", "split",
             "engine"]
+    words = WORDS[args.engine]
+    split = "-" if args.engine == "deep" else args.split
     for r in rows:
-        r["split"] = args.split
+        r["split"] = split
         r["engine"] = args.engine
     with open(out / "results.tsv", "w") as f:
         f.write("\t".join(cols) + "\n")
@@ -435,20 +467,21 @@ def main():
 
     n = len(rows)
     parsed = sum(r["verdict"] != "parse-error" and r["stage"] != "sea-opt" for r in rows)
-    generated = sum(r["stage"] in ("generated", "elaborated") for r in rows)
-    elaborated = sum(r["stage"] == "elaborated" for r in rows)
-    flagged = [r for r in rows if r["stage"] == "elaborated" and r["flags"]]
-    clean = [r for r in rows if r["stage"] == "elaborated" and not r["flags"]]
+    generated = sum(r["stage"] in (words["checked"], words["ran"]) for r in rows)
+    elaborated = sum(r["stage"] == words["ran"] for r in rows)
+    flagged = [r for r in rows if r["stage"] == words["ran"] and r["flags"]]
+    clean = [r for r in rows if r["stage"] == words["ran"] and not r["flags"]]
     match = sum(r["verdict"] == "match" for r in clean)
     mism = [r for r in clean if r["verdict"] == "mismatch"]
     times = [float(r["elab_s"]) for r in rows if r["elab_s"]]
     print()
-    print(f"engine {args.engine}  split {args.split}")
-    print(f"programs {n}  parsed {parsed}  generated {generated}  elaborated {elaborated}  "
+    print(f"engine {args.engine}  split {split}")
+    print(f"programs {n}  parsed {parsed}  {words['checked']} {generated}  "
+          f"{words['ran']} {elaborated}  "
           f"matching {match}  mismatching {len(mism)}  flagged {len(flagged)} "
           f"(matching {sum(r['verdict'] == 'match' for r in flagged)})")
     if times:
-        print(f"elaboration seconds: median {statistics.median(times):.2f}  max {max(times):.2f}")
+        print(f"{words['seconds']}: median {statistics.median(times):.2f}  max {max(times):.2f}")
     for r in mism:
         print(f"  mismatch {r['name']}: sea-run {r['sea_run']}, lean {r['lean']} ({r['detail']})")
     if fz:
@@ -502,12 +535,12 @@ def main():
     for k, v in sorted(unsupported.items(), key=lambda kv: -kv[1]):
         print(f"  unsupported in {v:3} programs: {k}")
     for r in rows:
-        if r["verdict"] in ("elab-error", "elab-timeout", "parse-error", "error"):
+        if r["verdict"] in (words["error"], words["timeout"], "parse-error", "error"):
             print(f"  {r['verdict']} {r['name']}: {r['detail']}")
     print(f"results: {out / 'results.tsv'}")
     failed = bool(mism) or any(x["verdict"] == "mismatch" for x in fz if not x["flags"]) \
         or any(v["verdict"] == "mismatch" and not v["flags"] for v in vs)
-    broken = any(r["verdict"] in ("elab-error", "parse-error", "error") for r in rows)
+    broken = any(r["verdict"] in (words["error"], "parse-error", "error") for r in rows)
     sys.exit(1 if failed else 3 if broken else 0)
 
 

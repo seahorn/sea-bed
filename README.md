@@ -108,6 +108,10 @@ Status: experimental.
 - `SeaBed/Examples/Deep.lean`: two imported programs whose denotation is
   proved equal to the generated shallow program, and to the hand-written
   example, and so proved safe.
+- `SeaBed/Tests/DeepOps.lean`: five small programs that use every op the
+  checker decodes; for each, the denotation is proved equal to the
+  generated program, and the evaluator's value traces are checked
+  against `sea-run --trace`.
 
 Not yet: `sea.free`, loops, word layouts, placement, structs, and proofs
 of generated programs beyond the examples.
@@ -154,13 +158,13 @@ The choices, and why:
 - **The denotation unfolds to the generated program.** It is written in
   continuation style: each op with an effect is bound directly to the
   rest of the program (`EffOp.denote`), each branch is an `if` on the
-  condition, and each constant is the literal the generator writes. A
-  bind of a bind, or a `match` on a computed `Val`, would be the same
-  program only up to the monad laws; in this form the equation
-  `core.denote = bb0`, with `bb0` the generated program, holds by
-  definition. The kernel checks it in well under a second for the
-  examples (`kernel_rfl`, `SeaBed/Deep/KernelRfl.lean`); the
-  elaborator's `rfl` runs out of time on the same goal.
+  condition, and each constant has the value of the literal the
+  generator writes. A bind of a bind, or a `match` on a computed `Val`,
+  would be the same program only up to the monad laws; in this form the
+  equation `core.denote = bb0`, with `bb0` the generated program, holds
+  by definition. The kernel checks it (`kernel_rfl`,
+  `SeaBed/Deep/KernelRfl.lean`); the elaborator's `rfl` runs out of time
+  on the same goal.
 - **The evaluator is a second definition, proved equal.** Compiled, the
   continuation-style denotation nests one closure call per op and grows
   the stack with the length of a run. `Prog.run` is the same run written
@@ -173,23 +177,38 @@ The choices, and why:
   (below), not proved.
 - **Memory stays golden.** The evaluator runs the shallow `Mem`, a chain
   of closures in which a load walks the stores before it. On the
-  largest program of the benchmarks (in the nki family, 270,000 ops)
-  `sea-bed-run --trace` takes 8.5 s and 260 MB (2.2 s of it parsing); `sea-run --trace` takes 4.0 s and 240 MB, and the
-  generated path took 1401 s and 30 GB to elaborate and 45 s to run.
+  largest program of the benchmarks (270,000 ops) `sea-bed-run --trace`
+  takes 8.5 s and 260 MB (2.2 s of it parsing); `sea-run --trace` takes
+  4.0 s and 240 MB, and the generated path took 1401 s and 30 GB to
+  elaborate and 45 s to run.
   A faster memory is not needed now. If it is, it would be a second
   implementation `FastMem` with an abstraction `toMem : FastMem → Mem`
   and one lemma per op saying that the op commutes with `toMem`, and an
   evaluator over `FastMem` proved equal to `Prog.run` through `toMem`;
   `Mem` and the shallow ops stay the definition.
 
-What it takes to prove `core.denote = bb0` for every generated program:
-the generator emits the core as a Lean literal next to the defs, and the
-theorem `core.denote = bb0 := by kernel_rfl`. The kernel unfolds the
-whole program, so the cost grows with its size; the examples take well
-under a second, and the large benchmark programs have not been tried.
-The link from the text to the core is the compiled parser and checker
-(a `#guard` in the examples): the parser is a `partial def`, which the
-kernel does not unfold.
+Proofs about a program are about its core, written as a Lean literal:
+the parser is a `partial def`, and so is the generator's `postorder`,
+which the checker calls, so the kernel unfolds neither, and
+`Program.denote` (parse, check, denote) cannot be unfolded in a proof.
+The link from the text to the core is the compiled parser and checker,
+run by a `#guard` (`SeaBed/Examples/Deep.lean`,
+`SeaBed/Tests/DeepOps.lean`).
+
+`core.denote = bb0 := by kernel_rfl` is for small programs. The kernel
+unfolds the whole program, and its cost grows faster than the program:
+straight-line programs of 100, 400 and 1,600 ops took 2.9 s and 1.6 GB,
+25.7 s and 4.6 GB, and more than 140 s and 23 GB (stopped). The kernel
+can also fail on a small program: one of 24 ops in nine blocks whose
+last op was an ordered `sea.ptr.cmp` of a pointer with itself ran into
+the kernel's deterministic timeout after two minutes (without that op
+the check takes about a second; why is not known), and that op is left
+out of `SeaBed/Tests/DeepOps.lean`. The equation is about what the two
+programs do: a value that nothing uses is dropped on both sides, so it
+says nothing about the op that computes it (the programs of
+`SeaBed/Tests/DeepOps.lean` use every value for that reason). How to
+prove `core.denote = bb0`, or the safety of the denotation, for the
+large benchmark programs is open.
 
 ## Build
 
