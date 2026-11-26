@@ -47,6 +47,20 @@ def bswapAux (x : BitVec w) : (k : Nat) → BitVec (8 * k)
 def bswap (x : BitVec w) : BitVec w :=
   (bswapAux x (w / 8)).setWidth w
 
+/-- `sea.fshl %hi, %lo, %s` (O:382-396; S:175, LLVM's
+`APIntOps::fshl`): the funnel shift left. The shift amount is taken
+modulo the width `w`; the `2w`-bit concatenation `hi:lo` is shifted left
+by it and the high half is kept. A shift of 0 (modulo `w`) gives `hi`. -/
+def fshl (hi lo s : BitVec w) : BitVec w :=
+  ((hi ++ lo) <<< (s.toNat % w)).extractLsb' w w
+
+/-- `sea.fshr %hi, %lo, %s` (O:382-397; S:176, LLVM's
+`APIntOps::fshr`): the funnel shift right. The shift amount is taken
+modulo the width `w`; the concatenation `hi:lo` is shifted right by it
+and the low half is kept. A shift of 0 (modulo `w`) gives `lo`. -/
+def fshr (hi lo s : BitVec w) : BitVec w :=
+  ((hi ++ lo) >>> (s.toNat % w)).setWidth w
+
 /-- An `i1` value as a bit-vector, for an op on `i1` that is not a
 Boolean connective (`sea.zext` of an `i1`, an `i1` compare). -/
 abbrev ofBool (b : Bool) : BitVec 1 := BitVec.ofBool b

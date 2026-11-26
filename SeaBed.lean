@@ -10,6 +10,7 @@ import SeaBed.Deep.Inputs
 import SeaBed.Deep.Trace
 import SeaBed.Tests.PtrMem
 import SeaBed.Tests.Gen
+import SeaBed.Tests.Ops
 import SeaBed.Tests.Trace
 import SeaBed.Examples.StoreLoad
 import SeaBed.Examples.Join

@@ -256,6 +256,10 @@ def opStmt (op : Op) : GenM Stmt := do
     if w == 1 then return .pure x lty s!"{a 0}.getLsbD 0"
     return .pure x lty s!"{a 0}.setWidth {w}"
   | "sea.bswap" => return .pure x lty s!"Bv.bswap {a 0}"
+  | "sea.fshl" | "sea.fshr" =>
+    if isBool then problem s!"{name} on i1"
+    let f := if name == "sea.fshl" then "Bv.fshl" else "Bv.fshr"
+    return .pure x lty s!"{f} {a 0} {a 1} {a 2}"
   | "sea.ctpop" =>
     if isBool then return .pure x lty (a 0)
     return .pure x lty s!"{a 0}.cpop"

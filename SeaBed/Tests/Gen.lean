@@ -116,4 +116,22 @@ def multiText : String := "
   | .error e => e.startsWith "1:"
   | .ok _ => false
 
+-- `sea.fshl` and `sea.fshr` become `Bv.fshl` and `Bv.fshr` of their three operands.
+def fshText : String := "
+\"sea.program\"() <{sym_name = \"fsh\"}> ({
+  %0 = \"sea.nondet\"() <{site = 0 : i64}> : () -> i64
+  %1 = \"sea.fshl\"(%0, %0, %0) : (i64, i64, i64) -> i64
+  %2 = \"sea.fshr\"(%1, %0, %1) : (i64, i64, i64) -> i64
+  \"sea.halt\"() : () -> ()
+}) : () -> ()
+"
+
+def fshSrc : String :=
+  match parsePrograms fshText with
+  | .ok #[p] => (genProgram p "fsh").source.getD ""
+  | _ => ""
+
+#guard (fshSrc.splitOn "let v1 : BitVec 64 := Bv.fshl v0 v0 v0").length == 2
+#guard (fshSrc.splitOn "let v2 : BitVec 64 := Bv.fshr v1 v0 v1").length == 2
+
 end SeaBed.Tests.Gen
