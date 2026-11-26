@@ -149,8 +149,9 @@ namespace SeaTr
 
 /-- Sequencing. Not inlined: inlined, each bind of a generated block
 copies the code of the outcome split, and the compiler then takes time
-quadratic in the length of the block (minutes on the longest vcc
-blocks); as a call, the block compiles to a chain of closures. -/
+quadratic in the length of the block; as a call, the block compiles to
+a chain of closures. The choice does not affect correctness; no
+compile-time difference was measured on vcc. -/
 @[noinline] protected def bind (x : SeaTr α) (f : α → SeaTr β) : SeaTr β := fun o t l =>
   match x o t l with
   | (.ok (a, t'), l') => f a o t' l'

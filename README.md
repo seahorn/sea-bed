@@ -89,7 +89,10 @@ Status: experimental.
   default the comparison is by end status only, which is not evidence
   that computed values agree: most fuzz runs end assume-blocked. With
   `--values` it compares the value traces of the two runs, then the end
-  location and the status, and reports the first divergence.
+  location and the status, and reports the first divergence. A value
+  mismatch makes the program `mismatch`; the exit code is 1 when any
+  unflagged program or run mismatches. Flagged runs (memory versions,
+  where the two may differ by design) are counted but do not fail it.
 
 Not yet: `sea.free`, loops, word layouts, placement, structs, proofs of
 generated programs, and the denotation of the deep AST.

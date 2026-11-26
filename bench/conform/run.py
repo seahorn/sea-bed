@@ -50,6 +50,12 @@ Usage: bench/conform/run.py <family-dir> [--out DIR] [--jobs 4] [--fuzz N]
 Writes DIR/results.tsv (one row per program), DIR/fuzz.tsv (one row per
 fuzz input), with --values DIR/values.tsv (one row per run), and prints
 the summary.
+A program with a value mismatch on the zero oracle or on any unflagged
+fuzz input is `mismatch` in results.tsv and in the per-program table, not
+`match`. The exit code is 1 when any unflagged program or run mismatches,
+in either mode, else 0. Flagged runs that mismatch are counted as flagged
+mismatches and do not fail the exit code, since version-indexed memory may
+differ from sea-run by design.
 Without --values the comparison is by end status only. That is not
 evidence that computed values agree: most fuzz runs end assume-blocked.
 DIR (default: .lake/conform/<family>) holds the generic forms and the
@@ -187,24 +193,26 @@ def lean_traces(text):
 
 def compare_values(sea_vals, sea_at, sea_st, lean):
     """Compare one run. Returns (verdict, kind, where, sea-run side,
-    Lean side): kind is the first divergence: `value` (a pair differs),
-    `length`, `at` or `status`."""
+    Lean side, compared): kind is the first divergence: `value` (a pair
+    differs), `length`, `at` or `status`; compared is the number of pairs
+    compared (the index of the divergence, else the shorter length)."""
     lv = lean["vals"]
     for i, (a, b) in enumerate(zip(sea_vals, lv)):
         if a != b:
             return ("mismatch", "value", f"#{i}",
-                    f"{a[0]} = {a[1]}", f"{b[0]} = {b[1]}")
+                    f"{a[0]} = {a[1]}", f"{b[0]} = {b[1]}", i)
+    n = min(len(sea_vals), len(lv))
     lst = lean_status(lean["status"], lean["detail"])
     if sea_st != lst:
         return ("mismatch", "status", f"#{min(len(sea_vals), len(lv))}",
-                f"{sea_st} at {sea_at}", f"{lst} at {lean['at']}")
+                f"{sea_st} at {sea_at}", f"{lst} at {lean['at']}", n)
     if sea_at != lean["at"]:
-        return ("mismatch", "at", "end", sea_at, lean["at"])
+        return ("mismatch", "at", "end", sea_at, lean["at"], n)
     if len(sea_vals) != len(lv):
-        i = min(len(sea_vals), len(lv))
+        i = n
         nxt = lambda xs: f"{xs[i][0]} = {xs[i][1]}" if i < len(xs) else "(end)"
-        return ("mismatch", "length", f"#{i}", nxt(sea_vals), nxt(lv))
-    return ("match", "", "", "", "")
+        return ("mismatch", "length", f"#{i}", nxt(sea_vals), nxt(lv), n)
+    return ("match", "", "", "", "", n)
 
 
 def manifest_jobs(family_dir):
@@ -280,14 +288,15 @@ def one(name, src, cfg):
             flags = row["flags"] if key == "zero" else fuzz[key][1]
             lean = runs.get(key)
             if lean is None or lean["status"] is None:
-                res = ("mismatch", "missing", "", "", "")
+                res = ("mismatch", "missing", "", "", "", 0)
             else:
                 res = compare_values(sv, sat, sst, lean)
             row["values"].append({
                 "name": name, "run": "zero" if key == "zero" else Path(key).name,
                 "verdict": res[0], "kind": res[1], "where": res[2], "sea_run": res[3],
                 "lean": res[4], "flags": flags, "sea_n": len(sv),
-                "lean_n": len(lean["vals"]) if lean else 0})
+                "lean_n": len(lean["vals"]) if lean else 0,
+                "compared": res[5]})
         z = runs.get("zero") or {"status": "missing", "detail": ""}
         row["detail"] = z["detail"]
         row["lean"] = lean_status(z["status"], z["detail"])
@@ -299,6 +308,8 @@ def one(name, src, cfg):
         lean_in = {m.group(1): (m.group(2), m.group(3) or "")
                    for m in re.finditer(r"^input (\S+) status: (\S+)(?: \((.*)\))?$", so, re.M)}
     row["verdict"] = "match" if row["lean"] == row["sea_run"] else "mismatch"
+    if values and any(v["verdict"] == "mismatch" and not v["flags"] for v in row["values"]):
+        row["verdict"] = "mismatch"  # a value mismatch on the zero oracle or a fuzz input
     for path, (sr, flags) in fuzz.items():
         ls, detail = lean_in.get(path, ("missing", ""))
         ls = lean_status(ls, detail)
@@ -405,7 +416,7 @@ def main():
     vs = [v for r in rows for v in r["values"]]
     if args.values:
         vcols = ["name", "run", "verdict", "kind", "where", "sea_run", "lean", "flags",
-                 "sea_n", "lean_n"]
+                 "sea_n", "lean_n", "compared"]
         with open(out / "values.tsv", "w") as f:
             f.write("\t".join(vcols) + "\n")
             for x in vs:
@@ -419,7 +430,7 @@ def main():
                   f"{sum(v['verdict'] == 'match' for v in clean)}  mismatching "
                   f"{sum(v['verdict'] == 'mismatch' for v in clean)}  flagged {len(flg)} "
                   f"(matching {sum(v['verdict'] == 'match' for v in flg)})  "
-                  f"values compared {sum(min(v['sea_n'], v['lean_n']) for v in clean)}")
+                  f"values compared {sum(v['compared'] for v in clean)}")
         kinds = Counter((v["kind"], "flagged" if v["flags"] else "clean")
                         for v in vs if v["verdict"] == "mismatch")
         if kinds:
@@ -442,6 +453,9 @@ def main():
         if r["verdict"] in ("elab-error", "elab-timeout", "parse-error", "error"):
             print(f"  {r['verdict']} {r['name']}: {r['detail']}")
     print(f"results: {out / 'results.tsv'}")
+    failed = bool(mism) or any(x["verdict"] == "mismatch" for x in fz if not x["flags"]) \
+        or any(v["verdict"] == "mismatch" and not v["flags"] for v in vs)
+    sys.exit(1 if failed else 0)
 
 
 if __name__ == "__main__":
