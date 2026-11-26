@@ -1,0 +1,105 @@
+import SeaBed.Deep.Parse
+import SeaBed.Deep.Gen
+
+/-!
+# Parser and generator checks
+
+Small programs in MLIR's generic form, parsed and generated, with checks
+of the properties the generator promises: the CFG is read correctly,
+values from dominating blocks become parameters, blocks come in reverse
+topological order, joins get a contract with their default
+precondition, and loops and unknown ops are reported.
+-/
+
+namespace SeaBed.Tests.Gen
+
+open SeaBed.Deep
+
+/-- The diamond of `SeaBed.Examples.Join` in generic form, with a
+comment, a location and an unknown discardable attribute thrown in. -/
+def joinText : String := "
+\"builtin.module\"() ({
+  \"sea.program\"() <{sym_name = \"join\"}> ({
+    %0 = \"sea.nondet\"() <{callee = \"nd_u8\", site = 0 : i64}> : () -> i8 loc(\"x.c\":1:2)
+    %1 = \"sea.const\"() <{value = 100 : i8}> : () -> i8
+    %2 = \"sea.icmp\"(%0, %1) <{predicate = 6 : i64}> : (i8, i8) -> i1
+    \"sea.cond_br\"(%2)[^bb1, ^bb2] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+  ^bb1:  // pred: ^bb0
+    %3 = \"sea.const\"() <{value = 1 : i8}> : () -> i8
+    %4 = \"sea.add\"(%0, %3) : (i8, i8) -> i8
+    \"sea.br\"(%4)[^bb3] : (i8) -> ()
+  ^bb2:  // pred: ^bb0
+    %5 = \"sea.const\"() <{value = -106 : i8}> : () -> i8
+    %6 = \"sea.icmp\"(%0, %5) <{predicate = 6 : i64}> : (i8, i8) -> i1
+    \"sea.assume\"(%6) : (i1) -> ()
+    %7 = \"sea.sub\"(%0, %1) : (i8, i8) -> i8
+    \"sea.br\"(%7)[^bb3] {note = #foo<\"a, b\">} : (i8) -> ()
+  ^bb3(%8: i8 loc(\"x.c\":3:4)):  // 2 preds: ^bb1, ^bb2
+    %9 = \"sea.icmp\"(%8, %1) <{predicate = 7 : i64}> : (i8, i8) -> i1
+    \"sea.assert\"(%9) : (i1) -> ()
+    \"sea.halt\"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+"
+
+def joinProg : Program :=
+  match parsePrograms joinText with
+  | .ok #[p] => p
+  | _ => ⟨"", #[]⟩
+
+-- The parse: four blocks, the entry unlabelled, the join's argument.
+#guard joinProg.name == "join"
+#guard joinProg.blocks.map (·.label) == #["bb0", "bb1", "bb2", "bb3"]
+#guard joinProg.blocks[3]!.args == #[("8", .int 8)]
+#guard (joinProg.blocks[0]!.ops[3]!).successors == #["bb1", "bb2"]
+#guard (joinProg.blocks[0]!.ops[3]!).attr? "operandSegmentSizes" == some (.array (.int 32) #[1, 0, 0])
+#guard (joinProg.blocks[2]!.ops[0]!).intAttr? "value" == some (-106)
+#guard (joinProg.blocks[2]!.ops[4]!).attrs.map (·.1) == #["note"]
+
+def joinGen : GenResult := genProgram joinProg "join"
+def joinSrc : String := joinGen.source.getD ""
+
+/-- The position of the first occurrence of `pat` in `joinSrc`. -/
+def pos (pat : String) : Nat := ((joinSrc.splitOn pat)[0]!).length
+
+#guard joinGen.problems.isEmpty && joinGen.blocks == 4 && joinGen.joins == 1
+-- `^bb3` uses `%1` from the entry, so it takes it as a parameter after
+-- its own argument, and its predecessors pass it on.
+#guard (joinSrc.splitOn "def bb3 (v8 : BitVec 8) (v1 : BitVec 8) : Sea Unit").length == 2
+#guard (joinSrc.splitOn "def bb1 (v0 : BitVec 8) (v1 : BitVec 8) : Sea Unit").length == 2
+#guard (joinSrc.splitOn "bb3 v4 v1").length == 2
+-- Reverse topological order.
+#guard pos "def bb3 " < pos "def bb1 " && pos "def bb3 " < pos "def bb2 " &&
+  pos "def bb1 " < pos "def bb0 " && pos "def bb2 " < pos "def bb0 "
+-- The join's default precondition is its leading assert.
+#guard (joinSrc.splitOn "def bb3_pre (v8 : BitVec 8) (v1 : BitVec 8) : Prop :=\n  let v9 : Bool := v8.ule v1\n  v9 = true\n").length == 2
+#guard (joinSrc.splitOn "def bb3_spec : Prop :=").length == 2
+-- Asserts are numbered, and the file ends with the zero-oracle run.
+#guard (joinSrc.splitOn "Sea.check 0 v9").length == 2
+#guard (joinSrc.splitOn "#eval IO.println (Sea.report bb0 Oracle.zero)").length == 2
+
+/-- A program with a loop and an op the generator does not know. -/
+def loopText : String := "
+\"sea.program\"() <{sym_name = \"loop\"}> ({
+  \"sea.br\"()[^bb1] : () -> ()
+^bb1:
+  %0 = \"sea.frobnicate\"() : () -> i8
+  \"sea.br\"()[^bb1] : () -> ()
+}) : () -> ()
+"
+
+def loopGen : GenResult :=
+  match parsePrograms loopText with
+  | .ok #[p] => genProgram p "loop"
+  | _ => ⟨some "", #[], 0, 0⟩
+
+#guard loopGen.source.isNone
+#guard loopGen.problems.contains "a loop through block bb1"
+#guard loopGen.problems.contains "unsupported op sea.frobnicate"
+
+-- A parse error is reported with its position.
+#guard match parsePrograms "\"sea.program\"() ({" with
+  | .error e => e.startsWith "1:"
+  | .ok _ => false
+
+end SeaBed.Tests.Gen
