@@ -1,6 +1,7 @@
 import SeaBed.Deep.Parse
 import SeaBed.Deep.Check
 import SeaBed.Deep.KernelRfl
+import SeaBed.Deep.GenGuard
 import SeaBed.Examples.Join
 import SeaBed.Examples.StoreLoad
 
@@ -14,8 +15,9 @@ For each:
 
 1. the resolved core program (`Prog`), written out, and a check that the
    parser and the checker produce exactly it from the text;
-2. the shallow program that `sea-bed-gen` writes for the text (its
-   block defs, copied from its output);
+2. the shallow program that `sea-bed-gen` writes for the text: its
+   defs, copied from its output, and `#guard_generated`, which checks
+   that the copy is what the generator writes now;
 3. `core.denote = bb0`: the denotation is the generated program. The
    proof is the kernel's definitional equality (`kernel_rfl`): the
    denotation is written so that it unfolds to the generated terms
@@ -26,14 +28,17 @@ For each:
 5. safety of the denotation, from the safety proof of the hand-written
    program.
 
-The parser is a `partial def`, which the kernel does not unfold; the
-link from the text to the core is the `#guard` of step 1, which runs
-the compiled parser and checker.
+The parser is a `partial def`, and so is the generator's `postorder`,
+which the checker calls: the kernel unfolds neither, so
+`Program.denote` (parse, check, denote) cannot be unfolded in a proof.
+The theorems are about the core literal; the link from the text to the
+core is the `#guard` of step 1, which runs the compiled parser and
+checker.
 -/
 
 namespace SeaBed.Examples.Deep
 
-open SeaBed SeaBed.Deep
+open SeaBed SeaBed.Deep Std.WP Lean.Order
 
 /-- The program of a module text, resolved and checked. -/
 def checked (text : String) : Option Prog :=
@@ -166,6 +171,17 @@ def bb3 (v8 : BitVec 8) (v1 : BitVec 8) : Sea Unit := do
   else
     bb5
 
+/-- The default precondition of the join `^bb3`: its leading asserts and assumes. -/
+def bb3_pre (v8 : BitVec 8) (v1 : BitVec 8) : Prop :=
+  let v9 : Bool := v8.ule v1
+  v9 = true
+
+/-- The contract of the join `^bb3` (stated, not proved). -/
+def bb3_spec : Prop :=
+  ∀ (v8 : BitVec 8) (v1 : BitVec 8),
+    Sea.SafeFrom ⌜bb3_pre v8 v1⌝
+      (bb3 v8 v1)
+
 /-- `^bb1`. -/
 def bb1 (v0 : BitVec 8) (v1 : BitVec 8) : Sea Unit := do
   let v3 : BitVec 8 := 1#8
@@ -191,6 +207,8 @@ def bb0 : Sea Unit := do
     bb2 v0 v1
 
 end GenJoin
+
+#guard_generated joinText in GenJoin
 
 /-- The denotation is the generated program. -/
 theorem join_denote_gen : joinCore.denote = GenJoin.bb0 := by kernel_rfl
@@ -272,6 +290,8 @@ def bb0 : Sea Unit := do
   pure ()
 
 end GenStoreLoad
+
+#guard_generated storeLoadText in GenStoreLoad
 
 theorem storeLoad_denote_gen : storeLoadCore.denote = GenStoreLoad.bb0 := by kernel_rfl
 

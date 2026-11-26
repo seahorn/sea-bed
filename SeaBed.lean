@@ -12,11 +12,13 @@ import SeaBed.Deep.Core
 import SeaBed.Deep.Denote
 import SeaBed.Deep.Check
 import SeaBed.Deep.KernelRfl
+import SeaBed.Deep.GenGuard
 import SeaBed.Tests.PtrMem
 import SeaBed.Tests.Gen
 import SeaBed.Tests.Ops
 import SeaBed.Tests.Trace
 import SeaBed.Tests.Deep
+import SeaBed.Tests.DeepOps
 import SeaBed.Examples.StoreLoad
 import SeaBed.Examples.Join
 import SeaBed.Examples.Diamonds
