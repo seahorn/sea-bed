@@ -4,9 +4,11 @@ import SeaBed.Shallow.Blocks
 import SeaBed.Examples.StoreLoad
 import SeaBed.Examples.Join
 import SeaBed.Examples.Diamonds
+import SeaBed.Bench.Arith
 
 /-! # SeaBed
 
 Lean semantics for the `sea` MLIR dialect. The shallow embedding is under
-`SeaBed/Shallow`, worked examples under `SeaBed/Examples`. The deep
+`SeaBed/Shallow`, worked examples under `SeaBed/Examples`, benchmark programs under
+`SeaBed/Bench` (see `bench/arith/README.md`). The deep
 embedding (`SeaBed/Deep`) does not exist yet. -/

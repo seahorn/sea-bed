@@ -55,6 +55,11 @@ Status: experimental.
 - `SeaBed/Examples/Diamonds.lean`: chains of `k` = 4, 8, 12 and 16
   diamonds, proved with `3k` verification conditions; inlining every block
   gives `2^(k+1) - 2`.
+- `SeaBed/Bench/Arith` and `bench/arith`: 21 benchmark programs on wide
+  multiplication and division, each as sea MLIR and as a shallow Lean
+  program, with ground truth, counterexamples for the false ones, and a
+  baseline script (sea-vc, z3 intblast, `bv_decide`); see
+  `bench/arith/README.md`.
 
 Not yet: `sea.free`, the other memory ops, loops, pointers stored in memory,
 word layouts, placement, the parser and the deep embedding.

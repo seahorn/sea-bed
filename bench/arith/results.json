@@ -1,0 +1,696 @@
+{
+ "timeout": 60,
+ "versions": {
+  "sea-vc": "sea-mlir 0.5.0 (v0.5.0-87-g1dde20302cc3)",
+  "sea-vc z3": "z3 5.3.3.0",
+  "z3": "Z3 version 5.3.3",
+  "lean": "4.35.0"
+ },
+ "results": [
+  {
+   "name": "ceil_div",
+   "truth": "TRUE",
+   "lean": "SeaBed/Bench/Arith/CeilDiv.lean",
+   "class": "ceiling division under a no-overflow assumption.",
+   "cex": null,
+   "cols": {
+    "sea-vc": {
+     "answer": "timeout",
+     "time": 60.084424077533185
+    },
+    "sea-run": {
+     "answer": "-",
+     "time": 0.0
+    },
+    "bv_decide": {
+     "answer": "timeout",
+     "time": 61.90735489875078
+    },
+    "intblast-sat": {
+     "answer": "timeout",
+     "time": 60.04734518472105,
+     "intblast": true
+    },
+    "intblast-smt": {
+     "answer": "timeout",
+     "time": 60.07135322410613,
+     "intblast": true
+    }
+   }
+  },
+  {
+   "name": "ceil_div_unguarded",
+   "truth": "FALSE",
+   "lean": "SeaBed/Bench/Arith/CeilDivUnguarded.lean",
+   "class": "ceiling division; false (overflow at the top of the range).",
+   "cex": [
+    "--input=0=18446744073709551615",
+    "--input=1=2"
+   ],
+   "cols": {
+    "intblast-smt": {
+     "answer": "sat",
+     "time": 0.04411661718040705,
+     "intblast": true
+    },
+    "intblast-sat": {
+     "answer": "sat",
+     "time": 0.16028852574527264,
+     "intblast": true
+    },
+    "sea-run": {
+     "answer": "assert-failed",
+     "time": 0.004526223987340927
+    },
+    "bv_decide": {
+     "answer": "cex",
+     "time": 1.1234496412798762
+    },
+    "sea-vc": {
+     "answer": "sat",
+     "time": 21.711657303385437,
+     "replay": "assert-failed"
+    }
+   }
+  },
+  {
+   "name": "cube_monotone",
+   "truth": "TRUE",
+   "lean": "SeaBed/Bench/Arith/CubeMonotone.lean",
+   "class": "high degree (3) under a no-overflow assumption.",
+   "cex": null,
+   "cols": {
+    "intblast-smt": {
+     "answer": "unsat",
+     "time": 0.05979017913341522,
+     "intblast": true
+    },
+    "intblast-sat": {
+     "answer": "unsat",
+     "time": 0.03236989490687847,
+     "intblast": true
+    },
+    "sea-run": {
+     "answer": "-",
+     "time": 0.0
+    },
+    "sea-vc": {
+     "answer": "timeout",
+     "time": 60.05556904152036
+    },
+    "bv_decide": {
+     "answer": "timeout",
+     "time": 61.57940108142793
+    }
+   }
+  },
+  {
+   "name": "diff_squares",
+   "truth": "TRUE",
+   "lean": "SeaBed/Bench/Arith/DiffSquares.lean",
+   "class": "ring identity under wrap-around; control (easy by ring normalisation, three 64-bit multipliers for bit-blasting).",
+   "cex": null,
+   "cols": {
+    "sea-vc": {
+     "answer": "unsat",
+     "time": 0.03268462046980858
+    },
+    "intblast-sat": {
+     "answer": "unsat",
+     "time": 0.025985892862081528,
+     "intblast": true
+    },
+    "sea-run": {
+     "answer": "-",
+     "time": 0.0
+    },
+    "intblast-smt": {
+     "answer": "timeout",
+     "time": 60.009390484541655,
+     "intblast": true
+    },
+    "bv_decide": {
+     "answer": "timeout",
+     "time": 62.639516475610435
+    }
+   }
+  },
+  {
+   "name": "div_div_assoc",
+   "truth": "TRUE",
+   "lean": "SeaBed/Bench/Arith/DivDivAssoc.lean",
+   "class": "chained division under a no-overflow assumption.",
+   "cex": null,
+   "cols": {
+    "sea-vc": {
+     "answer": "timeout",
+     "time": 60.11614059191197
+    },
+    "sea-run": {
+     "answer": "-",
+     "time": 0.0
+    },
+    "intblast-smt": {
+     "answer": "timeout",
+     "time": 60.060687985271215,
+     "intblast": true
+    },
+    "intblast-sat": {
+     "answer": "timeout",
+     "time": 60.036546911112964,
+     "intblast": true
+    },
+    "bv_decide": {
+     "answer": "timeout",
+     "time": 61.765891653485596
+    }
+   }
+  },
+  {
+   "name": "div_div_assoc_unguarded",
+   "truth": "FALSE",
+   "lean": "SeaBed/Bench/Arith/DivDivAssocUnguarded.lean",
+   "class": "chained division; false (wrap of the divisor).",
+   "cex": [
+    "--input=0=0",
+    "--input=1=4294967296",
+    "--input=2=4294967296"
+   ],
+   "cols": {
+    "sea-vc": {
+     "answer": "sat",
+     "time": 0.6976713621988893,
+     "replay": "assert-failed"
+    },
+    "intblast-smt": {
+     "answer": "sat",
+     "time": 0.11229777615517378,
+     "intblast": true
+    },
+    "intblast-sat": {
+     "answer": "sat",
+     "time": 0.25032133236527443,
+     "intblast": true
+    },
+    "bv_decide": {
+     "answer": "cex",
+     "time": 1.4174921195954084
+    },
+    "sea-run": {
+     "answer": "assert-failed",
+     "time": 0.004430652596056461
+    }
+   }
+  },
+  {
+   "name": "fee_chain3",
+   "truth": "TRUE",
+   "lean": "SeaBed/Bench/Arith/FeeChain3.lean",
+   "class": "chain of three mul-divs (fee waterfall), 256-bit via zext.",
+   "cex": null,
+   "cols": {
+    "sea-vc": {
+     "answer": "timeout",
+     "time": 61.40325684286654
+    },
+    "sea-run": {
+     "answer": "-",
+     "time": 0.0
+    },
+    "intblast-smt": {
+     "answer": "timeout",
+     "time": 60.03749102447182,
+     "intblast": true
+    },
+    "intblast-sat": {
+     "answer": "timeout",
+     "time": 60.0288994750008,
+     "intblast": true
+    },
+    "bv_decide": {
+     "answer": "timeout",
+     "time": 68.56767419259995
+    }
+   }
+  },
+  {
+   "name": "fee_chain3_exact",
+   "truth": "FALSE",
+   "lean": "SeaBed/Bench/Arith/FeeChain3Exact.lean",
+   "class": "chain of three mul-divs, 256-bit via zext; false (rounding).",
+   "cex": [
+    "--input=0=1",
+    "--input=1=2",
+    "--input=2=1",
+    "--input=3=1",
+    "--input=4=1"
+   ],
+   "cols": {
+    "intblast-sat": {
+     "answer": "sat",
+     "time": 0.23865419067442417,
+     "intblast": true
+    },
+    "sea-run": {
+     "answer": "assert-failed",
+     "time": 0.004723310470581055
+    },
+    "intblast-smt": {
+     "answer": "timeout",
+     "time": 60.00740910414606,
+     "intblast": true
+    },
+    "bv_decide": {
+     "answer": "timeout",
+     "time": 68.69497362151742
+    },
+    "sea-vc": {
+     "answer": "timeout",
+     "time": 75.01115239597857
+    }
+   }
+  },
+  {
+   "name": "mul_div_cancel",
+   "truth": "TRUE",
+   "lean": "SeaBed/Bench/Arith/MulDivCancel.lean",
+   "class": "no-overflow assumption; control (one mul, one div, 64-bit).",
+   "cex": null,
+   "cols": {
+    "intblast-sat": {
+     "answer": "unsat",
+     "time": 0.06097805220633745,
+     "intblast": true
+    },
+    "sea-run": {
+     "answer": "-",
+     "time": 0.0
+    },
+    "sea-vc": {
+     "answer": "timeout",
+     "time": 60.06067266687751
+    },
+    "intblast-smt": {
+     "answer": "timeout",
+     "time": 60.071676443330944,
+     "intblast": true
+    },
+    "bv_decide": {
+     "answer": "timeout",
+     "time": 63.41157712042332
+    }
+   }
+  },
+  {
+   "name": "muldiv_monotone",
+   "truth": "TRUE",
+   "lean": "SeaBed/Bench/Arith/MulDivMonotone.lean",
+   "class": "mul-div monotonicity (the share/asset conversion core), 128-bit via zext.",
+   "cex": null,
+   "cols": {
+    "intblast-smt": {
+     "answer": "unsat",
+     "time": 0.18969204276800156,
+     "intblast": true
+    },
+    "intblast-sat": {
+     "answer": "unsat",
+     "time": 0.16254569590091705,
+     "intblast": true
+    },
+    "sea-run": {
+     "answer": "-",
+     "time": 0.0
+    },
+    "sea-vc": {
+     "answer": "timeout",
+     "time": 60.257402962073684
+    },
+    "bv_decide": {
+     "answer": "timeout",
+     "time": 62.01022920478135
+    }
+   }
+  },
+  {
+   "name": "muldiv_monotone_wrap",
+   "truth": "FALSE",
+   "lean": "SeaBed/Bench/Arith/MulDivMonotoneWrap.lean",
+   "class": "mul-div monotonicity; false (missing widening).",
+   "cex": [
+    "--input=0=1",
+    "--input=1=9223372036854775808",
+    "--input=2=2",
+    "--input=3=1"
+   ],
+   "cols": {
+    "sea-vc": {
+     "answer": "sat",
+     "time": 0.696777337230742,
+     "replay": "assert-failed"
+    },
+    "intblast-smt": {
+     "answer": "sat",
+     "time": 0.08388702478259802,
+     "intblast": true
+    },
+    "intblast-sat": {
+     "answer": "sat",
+     "time": 1.297600477002561,
+     "intblast": true
+    },
+    "sea-run": {
+     "answer": "assert-failed",
+     "time": 0.0040522292256355286
+    },
+    "bv_decide": {
+     "answer": "cex",
+     "time": 6.961066165007651
+    }
+   }
+  },
+  {
+   "name": "muldiv_roundtrip",
+   "truth": "TRUE",
+   "lean": "SeaBed/Bench/Arith/MulDivRoundtrip.lean",
+   "class": "mul-div round trip (shares to assets and back), chain of two mul-divs, 128-bit via zext.",
+   "cex": null,
+   "cols": {
+    "intblast-smt": {
+     "answer": "unsat",
+     "time": 0.3097710944712162,
+     "intblast": true
+    },
+    "intblast-sat": {
+     "answer": "unsat",
+     "time": 0.2928190063685179,
+     "intblast": true
+    },
+    "sea-run": {
+     "answer": "-",
+     "time": 0.0
+    },
+    "sea-vc": {
+     "answer": "timeout",
+     "time": 63.44866382796317
+    },
+    "bv_decide": {
+     "answer": "timeout",
+     "time": 62.268997634761035
+    }
+   }
+  },
+  {
+   "name": "muldiv_subadd",
+   "truth": "FALSE",
+   "lean": "SeaBed/Bench/Arith/MulDivSubadd.lean",
+   "class": "mul-div rounding, 128-bit via zext; false (rounding direction).",
+   "cex": [
+    "--input=0=1",
+    "--input=1=1",
+    "--input=2=1",
+    "--input=3=2"
+   ],
+   "cols": {
+    "intblast-smt": {
+     "answer": "sat",
+     "time": 0.5114498473703861,
+     "intblast": true
+    },
+    "intblast-sat": {
+     "answer": "sat",
+     "time": 0.27276686392724514,
+     "intblast": true
+    },
+    "sea-run": {
+     "answer": "assert-failed",
+     "time": 0.004206881858408451
+    },
+    "sea-vc": {
+     "answer": "timeout",
+     "time": 60.629685847088695
+    },
+    "bv_decide": {
+     "answer": "timeout",
+     "time": 63.328058652579784
+    }
+   }
+  },
+  {
+   "name": "muldiv_superadd",
+   "truth": "TRUE",
+   "lean": "SeaBed/Bench/Arith/MulDivSuperadd.lean",
+   "class": "mul-div rounding, 128-bit via zext.",
+   "cex": null,
+   "cols": {
+    "sea-vc": {
+     "answer": "timeout",
+     "time": 63.653757496736944
+    },
+    "sea-run": {
+     "answer": "-",
+     "time": 0.0
+    },
+    "intblast-smt": {
+     "answer": "timeout",
+     "time": 60.03876908123493,
+     "intblast": true
+    },
+    "intblast-sat": {
+     "answer": "timeout",
+     "time": 60.04493052791804,
+     "intblast": true
+    },
+    "bv_decide": {
+     "answer": "timeout",
+     "time": 62.709660458378494
+    }
+   }
+  },
+  {
+   "name": "muldiv_up_down",
+   "truth": "TRUE",
+   "lean": "SeaBed/Bench/Arith/MulDivUpDown.lean",
+   "class": "DeFi fixed-point mulDiv rounding (mulDivDown / mulDivUp), 128-bit via zext.",
+   "cex": null,
+   "cols": {
+    "sea-vc": {
+     "answer": "timeout",
+     "time": 62.766229627653956
+    },
+    "sea-run": {
+     "answer": "-",
+     "time": 0.0
+    },
+    "intblast-smt": {
+     "answer": "timeout",
+     "time": 60.0092935776338,
+     "intblast": true
+    },
+    "intblast-sat": {
+     "answer": "timeout",
+     "time": 60.04091025982052,
+     "intblast": true
+    },
+    "bv_decide": {
+     "answer": "timeout",
+     "time": 61.77807506080717
+    }
+   }
+  },
+  {
+   "name": "mulhi_limbs",
+   "truth": "TRUE",
+   "lean": "SeaBed/Bench/Arith/MulhiLimbs.lean",
+   "class": "128-bit product via zext against its limb decomposition (mixes mul with shifts and masks).",
+   "cex": null,
+   "cols": {
+    "sea-vc": {
+     "answer": "timeout",
+     "time": 60.090195150114596
+    },
+    "sea-run": {
+     "answer": "-",
+     "time": 0.0
+    },
+    "intblast-smt": {
+     "answer": "timeout",
+     "time": 60.00682146847248,
+     "intblast": true
+    },
+    "intblast-sat": {
+     "answer": "timeout",
+     "time": 60.01154974009842,
+     "intblast": true
+    },
+    "bv_decide": {
+     "answer": "timeout",
+     "time": 60.97537717036903
+    }
+   }
+  },
+  {
+   "name": "mulhi_limbs_nocarry",
+   "truth": "FALSE",
+   "lean": "SeaBed/Bench/Arith/MulhiLimbsNocarry.lean",
+   "class": "128-bit product via zext; false (a dropped carry, only near the top of the range).",
+   "cex": [
+    "--input=0=18446744073709551615",
+    "--input=1=18446744073709551615"
+   ],
+   "cols": {
+    "sea-vc": {
+     "answer": "sat",
+     "time": 1.4908095672726631,
+     "replay": "assert-failed"
+    },
+    "intblast-smt": {
+     "answer": "sat",
+     "time": 0.04748383164405823,
+     "intblast": true
+    },
+    "intblast-sat": {
+     "answer": "sat",
+     "time": 0.03597947023808956,
+     "intblast": true
+    },
+    "bv_decide": {
+     "answer": "cex",
+     "time": 0.9227763786911964
+    },
+    "sea-run": {
+     "answer": "assert-failed",
+     "time": 0.004102581180632114
+    }
+   }
+  },
+  {
+   "name": "sdiv_neg",
+   "truth": "FALSE",
+   "lean": "SeaBed/Bench/Arith/SdivNeg.lean",
+   "class": "signed division; false (one corner input).",
+   "cex": [
+    "--input=0=9223372036854775808",
+    "--input=1=2"
+   ],
+   "cols": {
+    "sea-vc": {
+     "answer": "sat",
+     "time": 2.0707358326762915,
+     "replay": "assert-failed"
+    },
+    "intblast-smt": {
+     "answer": "sat",
+     "time": 2.1250900011509657,
+     "intblast": true
+    },
+    "sea-run": {
+     "answer": "assert-failed",
+     "time": 0.004057407379150391
+    },
+    "intblast-sat": {
+     "answer": "sat",
+     "time": 14.55566064082086,
+     "intblast": true
+    },
+    "bv_decide": {
+     "answer": "cex",
+     "time": 31.887660337612033
+    }
+   }
+  },
+  {
+   "name": "sdiv_srem_recompose",
+   "truth": "TRUE",
+   "lean": "SeaBed/Bench/Arith/SdivSremRecompose.lean",
+   "class": "signed division and remainder identity; control.",
+   "cex": null,
+   "cols": {
+    "intblast-smt": {
+     "answer": "unsat",
+     "time": 0.021576058119535446,
+     "intblast": true
+    },
+    "intblast-sat": {
+     "answer": "unsat",
+     "time": 0.027320940978825092,
+     "intblast": true
+    },
+    "sea-run": {
+     "answer": "-",
+     "time": 0.0
+    },
+    "sea-vc": {
+     "answer": "timeout",
+     "time": 60.10526170767844
+    },
+    "bv_decide": {
+     "answer": "timeout",
+     "time": 61.605434332974255
+    }
+   }
+  },
+  {
+   "name": "sdiv_udiv_nonneg",
+   "truth": "TRUE",
+   "lean": "SeaBed/Bench/Arith/SdivUdivNonneg.lean",
+   "class": "mixed signed and unsigned division and remainder.",
+   "cex": null,
+   "cols": {
+    "sea-vc": {
+     "answer": "unsat",
+     "time": 0.46993551030755043
+    },
+    "intblast-smt": {
+     "answer": "unsat",
+     "time": 0.04029923304915428,
+     "intblast": true
+    },
+    "intblast-sat": {
+     "answer": "unsat",
+     "time": 0.12076792772859335,
+     "intblast": true
+    },
+    "bv_decide": {
+     "answer": "proved",
+     "time": 2.4557793205603957
+    },
+    "sea-run": {
+     "answer": "-",
+     "time": 0.0
+    }
+   }
+  },
+  {
+   "name": "toassets_additivity",
+   "truth": "TRUE",
+   "lean": "SeaBed/Bench/Arith/ToAssetsAdditivity.lean",
+   "class": "nested mul-divs, the second denominator depends on the first result (chain of three), 256-bit via zext.",
+   "cex": null,
+   "cols": {
+    "sea-vc": {
+     "answer": "timeout",
+     "time": 61.08339024242014
+    },
+    "sea-run": {
+     "answer": "-",
+     "time": 0.0
+    },
+    "intblast-smt": {
+     "answer": "timeout",
+     "time": 60.05805587954819,
+     "intblast": true
+    },
+    "intblast-sat": {
+     "answer": "timeout",
+     "time": 60.07682695426047,
+     "intblast": true
+    },
+    "bv_decide": {
+     "answer": "timeout",
+     "time": 65.80016174726188
+    }
+   }
+  }
+ ]
+}
