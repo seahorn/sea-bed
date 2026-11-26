@@ -1,0 +1,449 @@
+import SeaBed.Shallow.Ops
+import SeaBed.Shallow.MemOps
+import SeaBed.Deep.Trace
+
+/-!
+# The core of the deep embedding: resolved programs and their ops
+
+`SeaBed.Deep.Syntax` keeps a program as MLIR prints it: values and blocks
+by name, ops by name with their attributes. This module gives the form
+that the denotation (`SeaBed.Deep.Denote`) runs: each SSA value is a slot
+number, each block an index, and each op is decoded once into a
+constructor of `PureOp` or `EffOp` with its widths, sites and predicate.
+`SeaBed.Deep.Check` builds it from the syntax and rejects what the
+shallow embedding does not cover.
+
+## Values are dynamically typed
+
+A run keeps its SSA values in an environment, an array of `Val` indexed
+by slot. `Val` is a sum of the shallow types: `Bool` for `i1`,
+`BitVec w` for `iN`, `Ptr`, `Mem`. The checker gives every value one of
+these types, so a well-checked program never meets a value of the wrong
+kind; the denotation still tests each one, and a value of the wrong kind
+ends the run as `stuck` (an outcome sea-run cannot reach, which a
+comparison with sea-run reports). An intrinsically typed core (typed
+SSA contexts) would make those tests disappear, but the contexts would
+have to be built and indexed at run time, for programs with hundreds of
+thousands of values.
+
+## The meaning of each op
+
+`PureOp.eval` and `EffOp.denote` give each op the shallow function the
+generator (`SeaBed.Deep.Gen`, `opStmt`) writes for it, applied the same
+way, so that the denotation of a program and the generated program
+unfold to the same terms (`SeaBed.Deep.Denote`). Integer operands that
+are `i1` (`Bool`) are converted with `Bv.ofBool` where the generator
+converts them, and sizes and lengths are zero-extended to 64 bits where
+the generator does it.
+-/
+
+namespace SeaBed.Deep
+
+/-- A run-time value: the shallow type of an SSA value. -/
+inductive Val where
+  /-- An `i1`. -/
+  | bool (b : Bool)
+  /-- An `iN`, `N ≠ 1`. -/
+  | bv (w : Nat) (x : BitVec w)
+  /-- A `!sea.ptr<64>`. -/
+  | ptr (p : Ptr)
+  /-- A `!sea.mem<!sea.ptr<64>, i8>`. -/
+  | mem (m : Mem)
+
+instance : Inhabited Val := ⟨.bool false⟩
+
+instance : Repr Val where
+  reprPrec v n := Repr.addAppParen (match v with
+    | .bool b => s!"Val.bool {b}"
+    | .bv w x => s!"Val.bv {w} {x.toNat}#{w}"
+    | .ptr p => s!"Val.ptr {reprArg p}"
+    | .mem _ => "Val.mem _") n
+
+/-- Equality of values that a program can hold as a constant (memories
+are never equal). -/
+instance : BEq Val where
+  beq
+    | .bool a, .bool b => a == b
+    | .bv w x, .bv w' y => w == w' && x.toNat == y.toNat
+    | .ptr p, .ptr q => p == q
+    | _, _ => false
+
+/-- An environment: the value of each slot. -/
+abbrev Env := Array Val
+
+namespace Val
+
+/-- The value as a `Bool`. -/
+@[inline] def getBool : Val → Except Outcome Bool
+  | .bool b => .ok b
+  | _ => .error .stuck
+
+/-- The value as a `w`-bit vector. An `i1` is converted with `Bv.ofBool`
+when `w = 1`, as the generator does where an `i1` meets a bit-vector op
+(`asBv`). -/
+@[inline] def getBv (w : Nat) : Val → Except Outcome (BitVec w)
+  | .bv w' x => if h : w' = w then .ok (h ▸ x) else .error .stuck
+  | .bool b => if h : 1 = w then .ok (h ▸ Bv.ofBool b) else .error .stuck
+  | _ => .error .stuck
+
+/-- An integer operand as 64 bits, zero-extended: the generator's `asU64`
+(sizes, lengths, the offset of `sea.ptr.add`). -/
+@[inline] def getU64 : Val → Except Outcome (BitVec 64)
+  | .bv w x => if h : w = 64 then .ok (h ▸ x) else .ok (x.setWidth 64)
+  | .bool b => .ok ((Bv.ofBool b).setWidth 64)
+  | _ => .error .stuck
+
+/-- An index of `sea.ptr.index` as 64 bits, sign-extended. -/
+@[inline] def getI64 : Val → Except Outcome (BitVec 64)
+  | .bv w x => if h : w = 64 then .ok (h ▸ x) else .ok (x.signExtend 64)
+  | .bool b => .ok ((Bv.ofBool b).signExtend 64)
+  | _ => .error .stuck
+
+@[inline] def getPtr : Val → Except Outcome Ptr
+  | .ptr p => .ok p
+  | _ => .error .stuck
+
+@[inline] def getMem : Val → Except Outcome Mem
+  | .mem m => .ok m
+  | _ => .error .stuck
+
+/-- An integer constant of width `w` as a value: `i1` is a `Bool`, and
+the literal is written as the generator writes it (`bvLit`). -/
+def ofInt (w : Nat) (v : Int) : Val :=
+  if w = 1 then .bool (if v == 0 then false else true)
+  else .bv w (if v ≥ 0 then BitVec.ofNat w v.toNat else BitVec.ofInt w v)
+
+/-- The text a trace prints for the value (`SeaBed.Deep.Trace`). A
+memory is never printed. -/
+def render (t : ObjTable) : Val → String
+  | .bool b => TraceValue.render t b
+  | .bv _ x => TraceValue.render t x
+  | .ptr p => TraceValue.render t p
+  | .mem _ => "<mem>"
+
+end Val
+
+/-! ## Pure ops -/
+
+/-- The bit-vector ops with two operands and a result of their width. -/
+inductive BinK where
+  | add | sub | mul | and | or | xor | shl | lshr | urem
+  | udiv | sdiv | srem | ashr | umin | umax | smin | smax
+  deriving Repr, BEq, DecidableEq
+
+/-- The function of a `BinK` on `w`-bit vectors, as the generator writes
+it (`binOp`, `binFun`). -/
+def BinK.eval {w : Nat} : BinK → BitVec w → BitVec w → BitVec w
+  | .add, x, y => x + y
+  | .sub, x, y => x - y
+  | .mul, x, y => x * y
+  | .and, x, y => x &&& y
+  | .or, x, y => x ||| y
+  | .xor, x, y => x ^^^ y
+  | .shl, x, y => x <<< y
+  | .lshr, x, y => x >>> y
+  | .urem, x, y => x % y
+  | .udiv, x, y => BitVec.smtUDiv x y
+  | .sdiv, x, y => BitVec.smtSDiv x y
+  | .srem, x, y => BitVec.srem x y
+  | .ashr, x, y => BitVec.sshiftRight' x y
+  | .umin, x, y => Bv.umin x y
+  | .umax, x, y => Bv.umax x y
+  | .smin, x, y => Bv.smin x y
+  | .smax, x, y => Bv.smax x y
+
+/-- The connectives of the ops that have an `i1` form: `sea.add`,
+`sea.sub` and `sea.xor` are `^^`, `sea.mul` and `sea.and` are `&&`,
+`sea.or` is `||`. -/
+inductive BoolK where
+  | xor | and | or
+  deriving Repr, BEq, DecidableEq
+
+def BoolK.eval : BoolK → Bool → Bool → Bool
+  | .xor, a, b => a ^^ b
+  | .and, a, b => a && b
+  | .or, a, b => a || b
+
+/-- The overflow tests (`sea.uaddo` ...), with an `i1` result. -/
+inductive OvfK where
+  | uadd | sadd | usub | ssub | umul | smul
+  deriving Repr, BEq, DecidableEq
+
+def OvfK.eval {w : Nat} : OvfK → BitVec w → BitVec w → Bool
+  | .uadd, x, y => BitVec.uaddOverflow x y
+  | .sadd, x, y => BitVec.saddOverflow x y
+  | .usub, x, y => BitVec.usubOverflow x y
+  | .ssub, x, y => BitVec.ssubOverflow x y
+  | .umul, x, y => BitVec.umulOverflow x y
+  | .smul, x, y => BitVec.smulOverflow x y
+
+deriving instance BEq for Sea.Pred
+
+/-- The kind of a value, for `sea.select`. -/
+inductive Kind where
+  | bool | bv (w : Nat) | ptr | mem
+  deriving Repr, BEq
+
+/-- An op without an effect: its result is a function of its operands.
+Widths are those of the operands, unless said otherwise. -/
+inductive PureOp where
+  /-- `sea.const`. -/
+  | const (v : Val)
+  | bin (k : BinK) (w : Nat)
+  | boolBin (k : BoolK)
+  | ovf (k : OvfK) (w : Nat)
+  /-- `sea.icmp` on `w`-bit operands (`i1` operands converted, `w = 1`). -/
+  | icmp (p : Sea.Pred) (w : Nat)
+  /-- `sea.icmp eq` or `ne` on `i1`: equality of `Bool`s. -/
+  | boolCmp (ne : Bool)
+  /-- `sea.select` on values of the given kind. -/
+  | select (k : Kind)
+  /-- `sea.zext` and `sea.sext` from `src` bits to `w` bits. -/
+  | zext (src w : Nat)
+  | sext (src w : Nat)
+  /-- `sea.trunc` to `i1`: bit 0. -/
+  | truncBool (src : Nat)
+  | trunc (src w : Nat)
+  | bswap (w : Nat)
+  | fshl (w : Nat)
+  | fshr (w : Nat)
+  /-- `sea.ctpop` on `i1` is the identity. -/
+  | ctpopBool
+  | ctpop (w : Nat)
+  | concat (w1 w2 : Nat)
+  /-- `sea.extract` of one bit, as an `i1`. -/
+  | extractBool (src low : Nat)
+  | extract (src low w : Nat)
+  | ptrNull
+  | ptrAdd
+  | ptrBase
+  /-- `sea.ptr.index %p, %i...`: the stride of each index, then the
+  constant offset. -/
+  | ptrIndex (strides : List Int) (c : Int)
+  | ptrEq
+  | ptrNe
+  | isModified
+  | resetModified
+  deriving Repr, BEq
+
+/-- `x * stride` as the generator writes a term of `sea.ptr.index`. -/
+def indexTerm (x : BitVec 64) (s : Int) : BitVec 64 :=
+  if s == 1 then x else x * BitVec.ofInt 64 s
+
+/-- The sum of the terms of `sea.ptr.index`, left to right; `none` when
+there are none. -/
+def sumTerms : List (BitVec 64) → Option (BitVec 64)
+  | [] => none
+  | x :: xs => some (xs.foldl (· + ·) x)
+
+open Except in
+/-- The value of a pure op on its operands, or `stuck` for operands of
+the wrong kind or number (which a checked program never has). -/
+def PureOp.eval (op : PureOp) (args : List Val) : Except Outcome Val :=
+  match op, args with
+  | .const v, [] => pure v
+  | .bin k w, [a, b] => do return .bv w (k.eval (← a.getBv w) (← b.getBv w))
+  | .boolBin k, [a, b] => do return .bool (k.eval (← a.getBool) (← b.getBool))
+  | .ovf k w, [a, b] => do return .bool (k.eval (← a.getBv w) (← b.getBv w))
+  | .icmp p w, [a, b] => do return .bool (p.eval (← a.getBv w) (← b.getBv w))
+  | .boolCmp ne, [a, b] => do
+    let x ← a.getBool
+    let y ← b.getBool
+    return .bool (if ne then x != y else x == y)
+  | .select .bool, [c, a, b] => do
+    let x ← a.getBool
+    let y ← b.getBool
+    return .bool (if (← c.getBool) then x else y)
+  | .select (.bv w), [c, a, b] => do
+    let x ← a.getBv w
+    let y ← b.getBv w
+    return .bv w (if (← c.getBool) then x else y)
+  | .select .ptr, [c, a, b] => do
+    let x ← a.getPtr
+    let y ← b.getPtr
+    return .ptr (if (← c.getBool) then x else y)
+  | .select .mem, [c, a, b] => do
+    let x ← a.getMem
+    let y ← b.getMem
+    return .mem (if (← c.getBool) then x else y)
+  | .zext src w, [a] => do return .bv w ((← a.getBv src).setWidth w)
+  | .sext src w, [a] => do return .bv w ((← a.getBv src).signExtend w)
+  | .truncBool src, [a] => do return .bool ((← a.getBv src).getLsbD 0)
+  | .trunc src w, [a] => do return .bv w ((← a.getBv src).setWidth w)
+  | .bswap w, [a] => do return .bv w (Bv.bswap (← a.getBv w))
+  | .fshl w, [a, b, c] => do return .bv w (Bv.fshl (← a.getBv w) (← b.getBv w) (← c.getBv w))
+  | .fshr w, [a, b, c] => do return .bv w (Bv.fshr (← a.getBv w) (← b.getBv w) (← c.getBv w))
+  | .ctpopBool, [a] => do return .bool (← a.getBool)
+  | .ctpop w, [a] => do return .bv w (← a.getBv w).cpop
+  | .concat w1 w2, [a, b] => do return .bv (w1 + w2) ((← a.getBv w1) ++ (← b.getBv w2))
+  | .extractBool src low, [a] => do return .bool ((← a.getBv src).getLsbD low)
+  | .extract src low w, [a] => do return .bv w ((← a.getBv src).extractLsb' low w)
+  | .ptrNull, [] => pure (.ptr Ptr.null)
+  | .ptrAdd, [p, k] => do return .ptr ((← p.getPtr).add (← k.getU64))
+  | .ptrBase, [p] => do return .ptr (Ptr.mk (← p.getPtr).obj 0)
+  | .ptrIndex strides c, p :: idx => do
+    let p ← p.getPtr
+    if idx.length != strides.length then throw .stuck
+    let mut terms : Array (BitVec 64) := #[]
+    for (i, s) in idx.zip strides do
+      terms := terms.push (indexTerm (← i.getI64) s)
+    if c != 0 then terms := terms.push (BitVec.ofInt 64 c)
+    return .ptr (match sumTerms terms.toList with
+      | none => p
+      | some k => p.add k)
+  | .ptrEq, [a, b] => do return .bool ((← a.getPtr) == (← b.getPtr))
+  | .ptrNe, [a, b] => do return .bool ((← a.getPtr) != (← b.getPtr))
+  | .isModified, [m, p] => do return .bool ((← m.getMem).isModified (← p.getPtr))
+  | .resetModified, [m, p] => do return .mem ((← m.getMem).resetModified (← p.getPtr))
+  | _, _ => throw .stuck
+
+/-! ## Ops with an effect -/
+
+/-- An op that reads the oracle, reads or extends the object table, or
+can end the run. -/
+inductive EffOp where
+  | nondet (w site : Nat)
+  | nondetBool (site : Nat)
+  | assume
+  /-- `sea.assert`, with the number the generator gives it (asserts are
+  numbered in program order). -/
+  | check (k : Nat)
+  | ptrCmp (p : Sea.Pred)
+  | ptrDeref
+  | ptrNondet (site : Nat)
+  | ptrToInt
+  | ptrFromInt
+  | global (name : String) (size : BitVec 64)
+  | funcAddr (name : String)
+  | alloca (site : Nat)
+  | malloc (site : Nat)
+  | memNondet (site : Nat)
+  /-- `sea.load` of `n` bytes as an integer. -/
+  | load (n : Nat)
+  | loadPtr
+  /-- `sea.store` of `n` bytes of an integer. -/
+  | store (n : Nat) (tracked : Bool)
+  | storePtr (tracked : Bool)
+  | memset (tracked : Bool)
+  | memmove (tracked : Bool)
+  | memhavoc (site : Nat) (tracked : Bool)
+  deriving Repr, BEq
+
+/-- Lift a result of an operand test into `Sea`. -/
+@[inline] def liftE (x : Except Outcome α) : Sea α := fun _ t =>
+  match x with
+  | .ok a => .ok (a, t)
+  | .error e => .error e
+
+/-- The run of an op with an effect on its operands, in continuation
+style: the op's shallow computation, bound to `k` of its result. An op
+without a result (an assume, an assert) passes `.bool true`, which is
+dropped.
+
+Each case binds the shallow op itself to the continuation, as a `do`
+block of the generated program does, and not a computation of a `Val`
+that is bound afterwards: a bind of a bind is the same program only up
+to the monad laws, while this form unfolds to the generated program's
+own terms (`SeaBed.Examples.Deep`). `EffOp.eval` is the op with the
+trivial continuation. -/
+def EffOp.denote (op : EffOp) (args : List Val) (k : Val → Sea β) : Sea β :=
+  match op, args with
+  | .nondet w site, [] => do let x ← Sea.nondet w site; k (.bv w x)
+  | .nondetBool site, [] => do let x ← Sea.nondetBool site; k (.bool x)
+  | .assume, [c] => do Sea.assume (← liftE c.getBool); k (.bool true)
+  | .check n, [c] => do Sea.check n (← liftE c.getBool); k (.bool true)
+  | .ptrCmp p, [a, b] => do
+    let x ← Sea.ptrCmp p (← liftE a.getPtr) (← liftE b.getPtr); k (.bool x)
+  | .ptrDeref, [p, n] => do
+    let x ← Sea.ptrDeref (← liftE p.getPtr) (← liftE n.getU64); k (.bool x)
+  | .ptrNondet site, [] => do let x ← Sea.ptrNondet site; k (.ptr x)
+  | .ptrToInt, [p] => do let x ← Sea.ptrToInt (← liftE p.getPtr); k (.bv 64 x)
+  | .ptrFromInt, [v] => do let x ← Sea.ptrFromInt (← liftE (v.getBv 64)); k (.ptr x)
+  | .global name size, [] => do let x ← Sea.global name size; k (.ptr x)
+  | .funcAddr name, [] => do let x ← Sea.funcAddr name; k (.ptr x)
+  | .alloca site, [n] => do let x ← Sea.alloca (← liftE n.getU64) site; k (.ptr x)
+  | .malloc site, [n] => do let x ← Sea.malloc (← liftE n.getU64) site; k (.ptr x)
+  | .memNondet site, [] => do let x ← Sea.memNondet site; k (.mem x)
+  | .load n, [m, p] => do
+    let x ← Sea.load n (← liftE m.getMem) (← liftE p.getPtr); k (.bv (8 * n) x)
+  | .loadPtr, [m, p] => do
+    let x ← Sea.loadPtr (← liftE m.getMem) (← liftE p.getPtr); k (.ptr x)
+  | .store n tracked, [m, p, v] => do
+    let m ← liftE m.getMem
+    let p ← liftE p.getPtr
+    let v ← liftE (v.getBv (8 * n))
+    if tracked then do let x ← (Mem.track · p) <$> Sea.store n m p v; k (.mem x)
+    else do let x ← Sea.store n m p v; k (.mem x)
+  | .storePtr tracked, [m, p, q] => do
+    let m ← liftE m.getMem
+    let p ← liftE p.getPtr
+    let q ← liftE q.getPtr
+    if tracked then do let x ← (Mem.track · p) <$> Sea.storePtr m p q; k (.mem x)
+    else do let x ← Sea.storePtr m p q; k (.mem x)
+  | .memset tracked, [m, p, v, n] => do
+    let x ← Sea.memset (← liftE m.getMem) (← liftE p.getPtr) (← liftE (v.getBv 8))
+      (← liftE n.getU64) tracked
+    k (.mem x)
+  | .memmove tracked, [m, p, src, q, n] => do
+    let x ← Sea.memmove (← liftE m.getMem) (← liftE p.getPtr) (← liftE src.getMem)
+      (← liftE q.getPtr) (← liftE n.getU64) tracked
+    k (.mem x)
+  | .memhavoc site tracked, [m, p, n] => do
+    let x ← Sea.memhavoc site (← liftE m.getMem) (← liftE p.getPtr) (← liftE n.getU64) tracked
+    k (.mem x)
+  | _, _ => throw .stuck
+
+/-- The op's computation of its result. -/
+@[inline] def EffOp.eval (op : EffOp) (args : List Val) : Sea Val := op.denote args pure
+
+/-- The continuation form is the computation bound to the continuation
+(the monad laws, case by case). -/
+theorem EffOp.denote_eq_bind (op : EffOp) (args : List Val) (k : Val → Sea β) :
+    op.denote args k = op.eval args >>= k := by
+  unfold EffOp.eval EffOp.denote
+  split
+  all_goals first
+    | (simp only [bind_assoc, pure_bind]; done)
+    | (simp only [bind_assoc]; congr 1; funext; congr 1; funext; congr 1; funext
+       split <;> simp only [bind_assoc, pure_bind, map_eq_pure_bind])
+    | rfl
+
+/-! ## Programs -/
+
+/-- One op of a block. `args` are the operand slots; `loc` is the op's
+location as a trace prints it (`"<line>:<col>"`); `traced` says whether
+a trace logs the result (a result that is not a memory). -/
+inductive Instr where
+  /-- A pure op: its result goes to slot `dst`. -/
+  | pure (dst : Nat) (op : PureOp) (args : List Nat) (traced : Bool) (loc : String)
+  /-- An op with an effect, with a result slot or none. -/
+  | eff (dst : Option Nat) (op : EffOp) (args : List Nat) (traced : Bool) (loc : String)
+  deriving Repr, BEq
+
+/-- The terminator of a block. Successors are block indices; the
+operands passed are slots. -/
+inductive Term where
+  | br (dest : Nat) (args : List Nat)
+  | condBr (c : Nat) (t : Nat) (targs : List Nat) (f : Nat) (fargs : List Nat)
+  | halt (loc : String)
+  | unreachable (loc : String)
+  deriving Repr, BEq, Inhabited
+
+/-- A block: the slots of its arguments, the arguments a trace logs on
+entry (slot and location, integers first and then pointers, as sea-run
+binds them), its ops, and its terminator. -/
+structure CBlock where
+  params : List Nat
+  observe : List (Nat × String)
+  body : List Instr
+  term : Term
+  deriving Repr, BEq, Inhabited
+
+/-- A resolved program: the number of slots and the blocks; block 0 is
+the entry. -/
+structure Prog where
+  slots : Nat
+  blocks : Array CBlock
+  deriving Repr, BEq
+
+end SeaBed.Deep

@@ -7,3 +7,7 @@ name = "SeaBed"
 [[lean_exe]]
 name = "sea-bed-gen"
 root = "SeaBedGen"
+
+[[lean_exe]]
+name = "sea-bed-run"
+root = "SeaBedRun"

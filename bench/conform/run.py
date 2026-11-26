@@ -37,16 +37,26 @@ reports the first divergence: the location, sea-run's value and Lean's.
 The locations are those of the generic file both sides read: line and
 column of the op's name, or of a block argument's `%`.
 
+With --engine deep, steps 3 and 4 are replaced by the compiled
+evaluator `sea-bed-run` (SeaBedRun.lean): it parses and checks the generic
+form, and runs the program's denotation (SeaBed/Deep/Denote.lean) on the
+same oracles, printing what the generated file prints. Nothing is
+generated or elaborated, so the time column is the evaluator's run time.
+The default engine, `gen`, is the generated shallow program.
+
 Environment:
   SEA_BIN       directory with sea-opt and sea-run (required)
   SEA_BED_GEN   the generator (default: .lake/build/bin/sea-bed-gen; build
                 it with `lake build sea-bed-gen`)
+  SEA_BED_RUN   the evaluator of --engine deep (default:
+                .lake/build/bin/sea-bed-run; `lake build sea-bed-run`)
   LAKE          lake (default: `lake` on PATH)
   LEAN_NUM_THREADS  passed to Lean (default here: 1 per job)
 
 Usage: bench/conform/run.py <family-dir> [--out DIR] [--jobs 4] [--fuzz N]
                             [--values] [--tier smoke,quick] [--only a,b]
                             [--timeout 2400] [--split 250] [--no-tail-closure]
+                            [--engine gen|deep]
 --timeout is the elaboration limit per program in seconds; the largest
 programs need about 25 minutes and about 30 GB each, so run them with
 --jobs 1.
@@ -257,9 +267,13 @@ def one(name, src, cfg):
     lean_file = out / f"{name}.lean"
     if values:
         lean_file = out / f"{name}.trace.lean"
-    rc, so, se, _ = run([cfg["gen"]] + trace + ["--split", str(cfg["split"])]
-                        + (["--tail-closure"] if cfg["tail_closure"] else [])
-                        + [str(generic), str(lean_file), name], 120)
+    deep = cfg["engine"] == "deep"
+    if deep:
+        rc, so, se, _ = run([cfg["run"], "--check", str(generic)], 600)
+    else:
+        rc, so, se, _ = run([cfg["gen"]] + trace + ["--split", str(cfg["split"])]
+                            + (["--tail-closure"] if cfg["tail_closure"] else [])
+                            + [str(generic), str(lean_file), name], 120)
     first = so.strip().splitlines()[0] if so.strip() else se.strip()
     if rc == 1:
         row.update(stage="parse", verdict="parse-error", detail=first)
@@ -285,8 +299,11 @@ def one(name, src, cfg):
                             ",".join(w for w in FLAG_WARNINGS if w in so + se))
             sea_runs[str(f)] = (sea_trace(so), fuzz[str(f)][0])
         env["SEA_BED_INPUTS"] = "\n".join(fuzz)
-    rc, so, se, dt = run([cfg["lake"], "env", "lean", str(lean_file)], cfg["timeout"],
-                         env=env, cwd=ROOT)
+    if deep:
+        rc, so, se, dt = run([cfg["run"]] + trace + [str(generic)], cfg["timeout"], env=env)
+    else:
+        rc, so, se, dt = run([cfg["lake"], "env", "lean", str(lean_file)], cfg["timeout"],
+                             env=env, cwd=ROOT)
     row["elab_s"] = f"{dt:.2f}"
     m = re.search(r"^status: (\S+)", so, re.M)  # the Lean word, not refined
     st = m.group(1) if m else None
@@ -350,6 +367,9 @@ def main():
                     help="split blocks longer than N statements (sea-bed-gen --split; 0: never)")
     ap.add_argument("--no-tail-closure", action="store_true",
                     help="do not pass --tail-closure to sea-bed-gen")
+    ap.add_argument("--engine", choices=["gen", "deep"], default="gen",
+                    help="gen: generate and elaborate shallow Lean; deep: run the "
+                         "denotation with the compiled sea-bed-run")
     args = ap.parse_args()
 
     sea_bin = os.environ.get("SEA_BIN") or die("set SEA_BIN to the directory with sea-opt and sea-run")
@@ -357,15 +377,20 @@ def main():
         "sea_opt": str(Path(sea_bin) / "sea-opt"),
         "sea_run": str(Path(sea_bin) / "sea-run"),
         "gen": os.environ.get("SEA_BED_GEN") or str(ROOT / ".lake/build/bin/sea-bed-gen"),
-        "lake": os.environ.get("LAKE") or shutil.which("lake") or die("lake not found: set LAKE"),
+        "lake": os.environ.get("LAKE") or shutil.which("lake")
+                or ("" if args.engine == "deep" else die("lake not found: set LAKE")),
         "timeout": args.timeout,
         "fuzz": args.fuzz,
         "values": args.values,
         "split": args.split,
         "tail_closure": not args.no_tail_closure,
+        "engine": args.engine,
+        "run": os.environ.get("SEA_BED_RUN") or str(ROOT / ".lake/build/bin/sea-bed-run"),
     }
-    if not Path(cfg["gen"]).exists():
+    if args.engine == "gen" and not Path(cfg["gen"]).exists():
         die(f"{cfg['gen']} not found: run `lake build sea-bed-gen` or set SEA_BED_GEN")
+    if args.engine == "deep" and not Path(cfg["run"]).exists():
+        die(f"{cfg['run']} not found: run `lake build sea-bed-run` or set SEA_BED_RUN")
     fam = args.family_dir.resolve()
     out = (args.out or ROOT / ".lake/conform" / fam.name).resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -391,9 +416,11 @@ def main():
             print(f"{r['name']:45} {r['verdict']:12} sea-run={r['sea_run']:15} "
                   f"lean={r['lean']:15} {r['elab_s']:>7} {r['flags']}", flush=True)
     rows.sort(key=lambda r: r["name"])
-    cols = ["name", "stage", "verdict", "sea_run", "lean", "flags", "elab_s", "detail", "split"]
+    cols = ["name", "stage", "verdict", "sea_run", "lean", "flags", "elab_s", "detail", "split",
+            "engine"]
     for r in rows:
         r["split"] = args.split
+        r["engine"] = args.engine
     with open(out / "results.tsv", "w") as f:
         f.write("\t".join(cols) + "\n")
         for r in rows:
@@ -416,7 +443,7 @@ def main():
     mism = [r for r in clean if r["verdict"] == "mismatch"]
     times = [float(r["elab_s"]) for r in rows if r["elab_s"]]
     print()
-    print(f"split {args.split}")
+    print(f"engine {args.engine}  split {args.split}")
     print(f"programs {n}  parsed {parsed}  generated {generated}  elaborated {elaborated}  "
           f"matching {match}  mismatching {len(mism)}  flagged {len(flagged)} "
           f"(matching {sum(r['verdict'] == 'match' for r in flagged)})")

@@ -100,14 +100,94 @@ Status: experimental.
   only. The default `--timeout` is 2400 s: the largest programs need
   about 25 minutes and 30 GB each, so run them with `--jobs 1`.
 
-Not yet: `sea.free`, loops, word layouts, placement, structs, proofs of
-generated programs, and the denotation of the deep AST.
+- `SeaBed/Deep/Core.lean`, `Check.lean`, `Denote.lean`: the denotation
+  of an imported program in the shallow embedding, and the compiled
+  evaluator `sea-bed-run` (`SeaBedRun.lean`), which `bench/conform/run.py
+  --engine deep` uses instead of generating and elaborating Lean. See
+  "The deep embedding" below.
+- `SeaBed/Examples/Deep.lean`: two imported programs whose denotation is
+  proved equal to the generated shallow program, and to the hand-written
+  example, and so proved safe.
+
+Not yet: `sea.free`, loops, word layouts, placement, structs, and proofs
+of generated programs beyond the examples.
+
+## The deep embedding
+
+A program goes from text to meaning in three steps:
+
+1. `SeaBed.Deep.Parse` reads MLIR's generic form into the syntax
+   (`Syntax.lean`): values and blocks by name, ops by name with their
+   attributes.
+2. `SeaBed.Deep.Check` resolves it into the core (`Core.lean`): every SSA
+   value gets a slot number, every block an index, and every op is
+   decoded once into a constructor of `PureOp` or `EffOp` with its
+   widths, sites and predicate. It accepts what the generator accepts
+   and reports the same problems.
+3. `Prog.denote : Prog → Sea Unit` (`Denote.lean`) is the meaning:
+   every op is the shallow op the generator writes for it, applied the
+   same way, and `Program.denote` composes the three steps.
+
+The choices, and why:
+
+- **Values are dynamically typed.** The environment is an array of
+  `Val`, a sum of the shallow types (`Bool` for `i1`, `BitVec w`, `Ptr`,
+  `Mem`). The checker gives every value a type; the denotation still
+  tests the kind of each operand, and a wrong kind ends the run as
+  `stuck`, which sea-run cannot reach and a comparison reports. An
+  intrinsically typed core would make those tests disappear, but its
+  typed contexts would have to be built and indexed at run time, for
+  programs with hundreds of thousands of values.
+- **Blocks recurse on fuel.** The checker rejects loops, so a run visits
+  at most as many blocks as the program has; the block function
+  recurses structurally on that number, and running out is `stuck`. The
+  values a block uses from blocks that dominate it are in the
+  environment, where the generator passes them as parameters.
+- **The denotation unfolds to the generated program.** It is written in
+  continuation style: each op with an effect is bound directly to the
+  rest of the program (`EffOp.denote`), each branch is an `if` on the
+  condition, and each constant is the literal the generator writes. A
+  bind of a bind, or a `match` on a computed `Val`, would be the same
+  program only up to the monad laws; in this form the equation
+  `core.denote = bb0`, with `bb0` the generated program, holds by
+  definition. The kernel checks it in well under a second for the
+  examples (`kernel_rfl`, `SeaBed/Deep/KernelRfl.lean`); the
+  elaborator's `rfl` runs out of time on the same goal.
+- **The evaluator is a second definition, proved equal.** Compiled, the
+  continuation-style denotation nests one closure call per op and grows
+  the stack with the length of a run. `Prog.run` is the same run written
+  as loops (oracle and object table as arguments, bind unfolded by hand,
+  every recursive call a tail call), and `Prog.run_eq_denote` proves
+  `p.run = p.denote` for every program. `Prog.runTr : SeaTr Unit` is the
+  run with the value trace of `sea-bed-gen --trace`, and
+  `Prog.runTr_fst` proves that its outcome is the denotation's. That
+  its log equals the log of the generated trace program is tested
+  (below), not proved.
+- **Memory stays golden.** The evaluator runs the shallow `Mem`, a chain
+  of closures in which a load walks the stores before it. On the
+  largest program of the benchmarks (in the nki family, 270,000 ops)
+  `sea-bed-run --trace` takes 8.5 s and 260 MB (2.2 s of it parsing); `sea-run --trace` takes 4.0 s and 240 MB, and the
+  generated path took 1401 s and 30 GB to elaborate and 45 s to run.
+  A faster memory is not needed now. If it is, it would be a second
+  implementation `FastMem` with an abstraction `toMem : FastMem → Mem`
+  and one lemma per op saying that the op commutes with `toMem`, and an
+  evaluator over `FastMem` proved equal to `Prog.run` through `toMem`;
+  `Mem` and the shallow ops stay the definition.
+
+What it takes to prove `core.denote = bb0` for every generated program:
+the generator emits the core as a Lean literal next to the defs, and the
+theorem `core.denote = bb0 := by kernel_rfl`. The kernel unfolds the
+whole program, so the cost grows with its size; the examples take well
+under a second, and the large benchmark programs have not been tried.
+The link from the text to the core is the compiled parser and checker
+(a `#guard` in the examples): the parser is a `partial def`, which the
+kernel does not unfold.
 
 ## Build
 
 ```sh
 lake build
-lake build sea-bed-gen
+lake build sea-bed-gen sea-bed-run
 ```
 
 ## Generating and checking programs
@@ -119,6 +199,7 @@ lake env lean Prog.lean        # prints `status: ...` on the all-zero oracle
 
 SEA_BIN=<dir with sea-opt and sea-run> bench/conform/run.py <family-dir> --fuzz 3000
 SEA_BIN=<dir with sea-opt and sea-run> bench/conform/run.py <family-dir> --fuzz 3000 --values
+SEA_BIN=<dir with sea-opt and sea-run> bench/conform/run.py <family-dir> --fuzz 3000 --values --engine deep
 ```
 
 `sea-bed-gen --trace prog.generic.mlir Prog.lean` writes the traced
@@ -131,6 +212,13 @@ chain of defs of at most `N` statements each. Lean's time on one long
 `do` block grows faster than its length: a block of 10000 ops takes
 minutes and gigabytes, the same block in parts of 250 well under a
 minute. The default is no split; `run.py` passes `--split 250`.
+
+`sea-bed-run [--trace] prog.generic.mlir` runs the program's
+denotation, compiled, on the all-zero oracle and on the input files named
+by `$SEA_BED_INPUTS`, and prints what `lake env lean Prog.lean` prints for
+the generated file. `run.py --engine deep` uses it instead of generating
+and elaborating; the default engine is `gen`. `sea-bed-run --check`
+only resolves and checks the program.
 
 `sea-bed-gen --tail-closure` makes each def that ends in a branch (or in
 the call of its next part) build that call first, as a closure
