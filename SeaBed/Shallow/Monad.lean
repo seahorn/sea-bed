@@ -53,12 +53,14 @@ namespace SeaBed
 
 /-! ## Objects -/
 
-/-- The kind of an allocated object. sea-run names objects `stack.<site>`
-and `heap.<site>` (I:1762-1793). Room for `global`, `nondet` (from
-`sea.ptr.nondet`) and `func` when those ops arrive. -/
+/-- The kind of an object made by an op with a site. sea-run names them
+`stack.<site>` (`sea.alloca`), `heap.<site>` (`sea.malloc`) and
+`nondet.<site>` (`sea.ptr.nondet`) (I:1762-1804). Globals and functions
+are named objects instead (`ObjId.global`, `ObjId.func`). -/
 inductive ObjKind where
   | stack
   | heap
+  | nondet
   deriving DecidableEq, Repr
 
 /-- The identity of an object, as sea-run names it.
@@ -69,10 +71,17 @@ site; sea-run prints it as `<kind>.<site>` for `n = 1` and
 than a global counter, makes the oracle's memory keys the same as
 sea-run's `--input <site>@<obj>+<off>` keys (section "Oracle" below).
 
-`null` is object 0 of sea-run, the object of `sea.ptr.null` (size 0). -/
+`null` is object 0 of sea-run, the object of `sea.ptr.null` (size 0).
+
+`global g` is the object of `sea.global @g`, and `func f` the object of
+`sea.func_addr @f`: sea-run makes one object per name and run, shared by
+every execution of every op that names it, and prints it as `global.g` or
+`func.f` (I:1774-1784, I:1805-1812). -/
 inductive ObjId where
   | null
   | mk (kind : ObjKind) (site : Nat) (n : Nat)
+  | global (name : String)
+  | func (name : String)
   deriving DecidableEq, Repr
 
 /-- What the run knows about an allocated object (sea-run's `Object`,
@@ -110,7 +119,7 @@ is the same. -/
 def ObjTable.allocCount (t : ObjTable) (kind : ObjKind) (site : Nat) : Nat :=
   t.objs.countP fun i => match i.id with
     | .mk k s _ => k == kind && s == site
-    | .null => false
+    | _ => false
 
 /-! ## Outcomes -/
 
@@ -139,19 +148,29 @@ side of `Except`.
 * `memError kind`: a memory-safety violation, sea-run's `error` status with
   a memory-safety kind (H:151-163). Without `--defer-memory-errors` (the
   default) the run stops at the first one.
+* `limit`: a run that sea-run stops with its `error` status and the
+  `limit` kind (H:151-163; I:588-590): a step that has no meaning before
+  placement, such as `sea.ptr.to_int` of a non-null pointer, a pointer
+  cell loaded as an integer, an ordered `sea.ptr.cmp` across objects, or
+  a range op of more than 2^20 cells. It is not a memory-safety error, and
+  it is not a bug of the program in C terms, but the program has no
+  abstract meaning there, so it counts as a violation: a proof must rule
+  it out.
 * `stuck`: the run reached a state that sea-run cannot reach: an access
   through a pointer whose object is not in the object table. This can only
   come from a Lean program that builds a pointer by hand. It is kept
   distinct, and it counts as a violation, so that a proof cannot pass
   through it unnoticed.
 
-sea-run's `step-limit` and its `limit` and `layout` errors have no
-constructor yet: this slice has no loops, no word layouts, and an oracle
-that is total, so a missing or oversized input cannot occur. -/
+sea-run's `step-limit` and its `layout` errors have no constructor yet:
+this slice has no loops and no word layouts. The `limit` errors that come
+from the input source (a missing or oversized input) cannot occur, as the
+oracle is total. -/
 inductive Outcome where
   | blocked
   | failed (site : Nat)
   | memError (kind : MemErrorKind)
+  | limit
   | stuck
   deriving DecidableEq, Repr
 
@@ -166,6 +185,7 @@ def Outcome.Benign : Outcome → Prop
 @[simp, grind =] theorem Outcome.benign_failed : Outcome.Benign (.failed s) = False := rfl
 @[simp, grind =] theorem Outcome.benign_memError :
     Outcome.Benign (.memError k) = False := rfl
+@[simp, grind =] theorem Outcome.benign_limit : Outcome.Benign .limit = False := rfl
 @[simp, grind =] theorem Outcome.benign_stuck : Outcome.Benign .stuck = False := rfl
 
 /-! ## Oracle -/
@@ -191,6 +211,10 @@ structure Oracle where
   scalar : Nat → (w : Nat) → BitVec w
   cell : Nat → ObjId → BitVec 64 → BitVec 8
 
+/-- The all-zero oracle: every nondet value and every memory cell is 0, as
+sea-run's `--missing=zero` gives them. -/
+def Oracle.zero : Oracle := ⟨fun _ w => 0#w, fun _ _ _ => 0⟩
+
 /-! ## The monad -/
 
 /-- A sea program's computation; see the module docstring for the stack. -/
@@ -205,6 +229,23 @@ def Sea.status (x : Sea α) (o : Oracle) : String :=
   match x.run' o with
   | .ok _ => "halted"
   | .error e => reprStr e
+
+/-- The word sea-run prints on its `status:` line for a run that ends in
+this outcome (I:222-238). A memory-safety error and a `limit` error are
+both sea-run's `error`; `stuck` has no sea-run counterpart. -/
+def Outcome.seaRunStatus : Outcome → String
+  | .blocked => "assume-blocked"
+  | .failed _ => "assert-failed"
+  | .memError _ => "error"
+  | .limit => "error"
+  | .stuck => "stuck"
+
+/-- A one-line report of a run in sea-run's words, `status: <word>`,
+followed by the outcome itself. -/
+def Sea.report (x : Sea α) (o : Oracle) : String :=
+  match x.run' o with
+  | .ok _ => "status: halted"
+  | .error e => s!"status: {e.seaRunStatus} ({reprStr e})"
 
 namespace Sea
 

@@ -65,12 +65,12 @@ def storeLoad : Sea Unit := do
 /-- info: "halted" -/
 #guard_msgs in #eval storeLoad.status oracleB
 
-/-- Proof. `vcgen` leaves four goals: the assert (`vc1`) and one per
-access whose checks fail (`vc2`-`vc4`). The assert goal is closed by two
+/-- Proof. `vcgen` leaves the assert (`vc1`), one goal per access whose
+checks fail, and one for the load reading a pointer piece. The assert goal is closed by two
 memory lemmas: the i32 store at offset 8 does not touch bytes 0..7
 (`readBytes_writeBytes_of_disjoint`, its side condition by `decide` on
 the constant offsets), and the i64 load reads the i64 store
-(`readBytes_writeBytes_self`). The access goals are closed by
+(`readBytes_writeBytes_self`). The other goals are closed by
 `sea_access`. -/
 theorem storeLoad_safe : Sea.Safe storeLoad := by
   vcgen [storeLoad]

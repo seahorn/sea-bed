@@ -81,10 +81,22 @@ end Ptr
 (I:1108-1109), so two objects never share a cell; here the key is the
 pair itself.
 
-Pointers stored in memory (sea-run's pointer pieces, I:1494-1529) are
-not modelled yet: every cell holds plain bits. -/
+A cell holds its bits and, when a pointer was stored there, which piece
+of which pointer it holds: sea-run's `CellValue` (I:491-497), where a
+stored pointer `q` of 8 bytes becomes 8 cells, cell `i` holding
+`(q, i)` and zero bits (I:910-921). `byte` is the bits and `piece` the
+pointer piece, `none` for a cell of plain bits. Keeping them as two
+fields leaves the byte-level lemmas below as they are.
+
+`modified` is the set of objects that a tracked update has written
+(sea-run's `Buffer::modified`, I:533, I:1664-1685; see
+`SeaBed.Shallow.MemOps`). In sea-run the set belongs to the in-place
+buffer, shared by every version of the chain; here it belongs to the
+version, as the rest of the memory does. -/
 structure Mem where
   byte : ObjId → BitVec 64 → BitVec 8
+  piece : ObjId → BitVec 64 → Option (Ptr × Nat) := fun _ _ => none
+  modified : ObjId → Bool := fun _ => false
 
 namespace Mem
 
@@ -95,9 +107,12 @@ def readBytes (m : Mem) (p : Ptr) : (n : Nat) → BitVec (8 * n)
   | 0 => 0#0
   | n + 1 => m.readBytes (p.add 1) n ++ m.byte p.obj p.off
 
-/-- Write one byte. -/
+/-- Write one byte of plain bits; the cell no longer holds a pointer
+piece. -/
 def writeByte (m : Mem) (p : Ptr) (b : BitVec 8) : Mem :=
-  ⟨fun o x => if o = p.obj ∧ x = p.off then b else m.byte o x⟩
+  { m with
+    byte := fun o x => if o = p.obj ∧ x = p.off then b else m.byte o x
+    piece := fun o x => if o = p.obj ∧ x = p.off then none else m.piece o x }
 
 /-- Write the `n` bytes of `v` from `p` on, little-endian: byte `i` of `v`
 (bits `8i .. 8i+7`) goes to `p + i`. The low byte is written first, as in
@@ -105,6 +120,47 @@ sea-run's store loop (I:1687-1696). -/
 def writeBytes (m : Mem) (p : Ptr) : (n : Nat) → BitVec (8 * n) → Mem
   | 0, _ => m
   | n + 1, v => (m.writeByte p (v.extractLsb' 0 8)).writeBytes (p.add 1) n (v.extractLsb' 8 (8 * n))
+
+/-- Write the 8 cells of the pointer `q` from `p` on: cell `i` holds
+piece `i` of `q` and zero bits (sea-run's `cellOf`, I:910-921). -/
+def writePtr (m : Mem) (p : Ptr) (q : Ptr) : Mem :=
+  { m with
+    byte := fun o x => if o = p.obj ∧ (x - p.off).toNat < 8 then 0 else m.byte o x
+    piece := fun o x =>
+      if o = p.obj ∧ (x - p.off).toNat < 8 then some (q, (x - p.off).toNat) else m.piece o x }
+
+/-- The pointer held by the 8 cells from `p` on, as sea-run's pointer load
+reads it (I:1494-1513): if no cell holds a piece and all bits are 0, the
+null pointer (the default `--addr0-is-null`); if cell `i` holds piece
+`i` of one pointer `q` for every `i`, then `q`; otherwise `none`, which
+the load reports as a `limit` error. -/
+def ptrAt (m : Mem) (p : Ptr) : Option Ptr :=
+  let cells := (List.range 8).map fun i => p.add (BitVec.ofNat 64 i)
+  if cells.all (fun c => m.piece c.obj c.off == none && m.byte c.obj c.off == 0) then
+    some Ptr.null
+  else match m.piece p.obj p.off with
+    | some (q, 0) =>
+      if (List.range 8).all (fun i =>
+          let c := p.add (BitVec.ofNat 64 i)
+          m.piece c.obj c.off == some (q, i)) then some q else none
+    | _ => none
+
+/-- A cell can be read as an integer: it holds plain bits, or a piece of
+the null pointer, whose bits are 0 under sea-run's default
+`--addr0-is-null` (I:1517-1523). -/
+def bitsCell (m : Mem) (p : Ptr) : Bool :=
+  match m.piece p.obj p.off with
+  | none => true
+  | some (q, _) => q == Ptr.null
+
+/-- The `n` cells from `p` on can be read as an integer. -/
+def bitsOnly (m : Mem) (p : Ptr) : Nat → Bool
+  | 0 => true
+  | n + 1 => m.bitsCell p && m.bitsOnly (p.add 1) n
+
+/-- No cell holds a pointer piece: the memory of `sea.mem.nondet`, and
+any memory written with integers only. -/
+def NoPtr (m : Mem) : Prop := ∀ o x, m.piece o x = none
 
 end Mem
 
@@ -154,14 +210,17 @@ def malloc (size : BitVec 64) (site : Nat) : Sea Ptr := alloc .heap size site
 /-- `sea.mem.nondet [site]` (O:633-648; I:1439-1452): a memory whose cells
 are the oracle's values for this site. -/
 def memNondet (site : Nat) : Sea Mem :=
-  fun o t => .ok (⟨o.cell site⟩, t)
+  fun o t => .ok ({ byte := o.cell site }, t)
 
 /-- `sea.load %m[%p] : !sea.mem<!sea.ptr<64>, i8> -> i(8n)` (O:650-676;
 I:1453-1541): check the `n` cells, then read them little-endian from the
-version `m`. -/
+version `m`. A cell that holds a piece of a pointer other than null has
+no bits before placement: the load stops with a `limit` error
+(I:1514-1528). sea-run checks and reads every cell before it looks at
+the pieces, so a bounds error comes first. -/
 def load (n : Nat) (m : Mem) (p : Ptr) : Sea (BitVec (8 * n)) :=
   fun _ t => match checkCells t p n with
-    | .ok () => .ok (m.readBytes p n, t)
+    | .ok () => if m.bitsOnly p n then .ok (m.readBytes p n, t) else .error .limit
     | .error e => .error e
 
 /-- `sea.store %m[%p], %v : !sea.mem<!sea.ptr<64>, i8>, i(8n)` (O:684-702;
@@ -170,6 +229,25 @@ written little-endian. -/
 def store (n : Nat) (m : Mem) (p : Ptr) (v : BitVec (8 * n)) : Sea Mem :=
   fun _ t => match checkCells t p n with
     | .ok () => .ok (m.writeBytes p n v, t)
+    | .error e => .error e
+
+/-- `sea.store %m[%p], %q : !sea.mem<!sea.ptr<64>, i8>, !sea.ptr<64>`
+(O:684-702; I:1687-1696): check the 8 cells, then write the pointer's
+pieces (`Mem.writePtr`). -/
+def storePtr (m : Mem) (p : Ptr) (q : Ptr) : Sea Mem :=
+  fun _ t => match checkCells t p 8 with
+    | .ok () => .ok (m.writePtr p q, t)
+    | .error e => .error e
+
+/-- `sea.load %m[%p] : !sea.mem<!sea.ptr<64>, i8> -> !sea.ptr<64>`
+(O:650-676; I:1453-1513): check the 8 cells, then read the pointer they
+hold (`Mem.ptrAt`); cells that do not hold one whole pointer, and are
+not all zero bits, are a `limit` error. -/
+def loadPtr (m : Mem) (p : Ptr) : Sea Ptr :=
+  fun _ t => match checkCells t p 8 with
+    | .ok () => match m.ptrAt p with
+      | some q => .ok (q, t)
+      | none => .error .limit
     | .error e => .error e
 
 end Sea
@@ -338,6 +416,30 @@ theorem disjoint_of_toNat (p q : Ptr) (n k : Nat)
     Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)] at this
   omega
 
+
+/-! ### Pointer pieces -/
+
+/-- The memory of `sea.mem.nondet` holds no pointer piece. -/
+@[simp] theorem noPtr_ofByte (b : ObjId → BitVec 64 → BitVec 8) : NoPtr { byte := b } :=
+  fun _ _ => rfl
+
+/-- An integer write adds no pointer piece. -/
+theorem noPtr_writeBytes (m : Mem) (p : Ptr) (n : Nat) (v : BitVec (8 * n)) (h : NoPtr m) :
+    NoPtr (m.writeBytes p n v) := by
+  induction n generalizing m p with
+  | zero => exact h
+  | succ n ih =>
+    apply ih
+    intro o x
+    simp only [writeByte]
+    split <;> simp_all [NoPtr]
+
+/-- A memory without pointer pieces is read as bits everywhere. -/
+theorem bitsOnly_of_noPtr (m : Mem) (p : Ptr) (n : Nat) (h : NoPtr m) : m.bitsOnly p n = true := by
+  induction n generalizing p with
+  | zero => rfl
+  | succ n ih => simp [bitsOnly, bitsCell, h p.obj p.off, ih]
+
 end Mem
 
 /-! ## Access checks: when they pass -/
@@ -417,23 +519,31 @@ variable {epost : Outcome → Prop}
   ⟨fun _ _ h => h⟩
 
 @[spec] theorem Sea.memNondet_spec (site : Nat) {post : Mem → Oracle → ObjTable → Prop} :
-    Triple (Sea.memNondet site) (fun o t => post ⟨o.cell site⟩ o t) post epost :=
+    Triple (Sea.memNondet site) (fun o t => post { byte := o.cell site } o t) post epost :=
   ⟨fun _ _ h => h⟩
 
 /-- The load spec. The first conjunct is the normal case, with the value
 read from version `m`; the second is the failing case, where every error
-the checks can give must satisfy the exception postcondition. -/
+the checks can give must satisfy the exception postcondition; the third
+is a cell that holds a pointer piece. -/
 @[spec] theorem Sea.load_spec (n : Nat) (m : Mem) (p : Ptr)
     {post : BitVec (8 * n) → Oracle → ObjTable → Prop} :
     Triple (Sea.load n m p)
-      ((fun o t => checkCells t p n = .ok () → post (m.readBytes p n) o t) ⊓
-       (fun _ t => ∀ e, checkCells t p n = .error e → epost e)) post epost :=
+      ((fun o t => checkCells t p n = .ok () → m.bitsOnly p n = true →
+          post (m.readBytes p n) o t) ⊓
+       (fun _ t => ∀ e, checkCells t p n = .error e → epost e) ⊓
+       (fun _ t => checkCells t p n = .ok () → m.bitsOnly p n = false → epost .limit))
+      post epost :=
   ⟨fun o t h => by
     simp only [meet_apply, meet_prop_eq_and] at h
-    obtain ⟨h1, h2⟩ := h
+    obtain ⟨⟨h1, h2⟩, h3⟩ := h
     simp only [Sea.load, wp, WP.wpTrans, ReaderT.run, StateT.run, pushExcept, PredTrans.pushArg]
     cases hc : checkCells t p n with
-    | ok u => cases u; exact h1 hc
+    | ok u =>
+      cases u
+      cases hb : m.bitsOnly p n
+      · exact h3 hc hb
+      · exact h1 hc hb
     | error e => exact h2 e hc⟩
 
 /-- The store spec, in the same shape as `Sea.load_spec`. -/
@@ -456,11 +566,19 @@ end SeaBed
 
 namespace SeaBed
 
+/-- Prove that a memory built by integer writes over `sea.mem.nondet`
+holds no pointer piece. -/
+macro "sea_noptr" : tactic =>
+  `(tactic| repeat (first | exact Mem.noPtr_ofByte _ | apply Mem.noPtr_writeBytes))
+
 /-- Close the verification conditions that say an access to a
 just-allocated object failed its checks: rewrite the checks to `.ok ()`
 with `checkCells_push_self` (its offset condition by `decide`), and the
-hypothesis `.ok () = .error e` becomes `False`. -/
+hypothesis `.ok () = .error e` becomes `False`. The condition of a load
+that the cells hold no pointer piece is closed the same way, for memories
+written with integers only (`sea_noptr`). -/
 macro "sea_access" : tactic =>
-  `(tactic| simp (disch := decide) [Ptr.add, checkCells_push_self] at *)
+  `(tactic| simp (disch := first | decide | sea_noptr) [Ptr.add, checkCells_push_self,
+    Mem.bitsOnly_of_noPtr] at *)
 
 end SeaBed
