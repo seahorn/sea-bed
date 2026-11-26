@@ -1,0 +1,420 @@
+import SeaBed.Deep.Syntax
+
+/-!
+# A parser for the MLIR generic form
+
+Reads the output of `sea-opt --mlir-print-op-generic` into the AST of
+`SeaBed.Deep.Syntax`. It is a hand-written recursive-descent parser over
+the UTF-8 bytes of the input, with the position as its only state, so it
+runs in time linear in the input (the vcc benchmarks reach about 400 KB).
+
+It accepts the generic form of any dialect: an op is
+`results = "name"(operands)[successors] <{properties}> (regions) {attributes} : type loc`,
+and every part but the name, the operand list and the type is optional.
+Attribute values and types it does not decode are kept as text
+(`Attr.other`, `Ty.other`), so an unknown op or attribute is never a parse
+error: deciding what to do with it is the generator's job. Line comments
+(`// ...`) and locations (`loc(...)`) are skipped.
+-/
+
+namespace SeaBed.Deep
+
+/-- The parser monad: the input bytes, the position, and an error. -/
+abbrev P := ReaderT ByteArray (EStateM String Nat)
+
+namespace P
+
+@[inline] def peek : P UInt8 := fun s pos =>
+  .ok (if h : pos < s.size then s[pos] else 0) pos
+
+@[inline] def peekAt (k : Nat) : P UInt8 := fun s pos =>
+  .ok (if h : pos + k < s.size then s[pos + k] else 0) pos
+
+@[inline] def advance (k : Nat := 1) : P Unit := fun _ pos => .ok () (pos + k)
+
+@[inline] def atEnd : P Bool := fun s pos => .ok (pos ≥ s.size) pos
+
+/-- The line and column of the position, for error messages. -/
+def lineCol (s : ByteArray) (pos : Nat) : Nat × Nat := Id.run do
+  let mut line := 1
+  let mut col := 1
+  for i in [0:min pos s.size] do
+    if s[i]! == 10 then
+      line := line + 1
+      col := 1
+    else
+      col := col + 1
+  return (line, col)
+
+def fail (msg : String) : P α := fun s pos =>
+  let (l, c) := lineCol s pos
+  .error s!"{l}:{c}: {msg}" pos
+
+@[inline] def isSpace (c : UInt8) : Bool := c == 32 || c == 10 || c == 9 || c == 13
+
+/-- Skip white space and `//` comments. -/
+partial def ws : P Unit := do
+  let c ← peek
+  if isSpace c then advance; ws
+  else if c == 47 && (← peekAt 1) == 47 then
+    skipLine; ws
+where
+  skipLine : P Unit := do
+    let c ← peek
+    if c == 0 && (← atEnd) then return
+    advance
+    if c != 10 then skipLine
+
+/-- The text of bytes `[a, b)`. -/
+def slice (a b : Nat) : P String := fun s pos =>
+  .ok (String.fromUTF8! (s.extract a b)) pos
+
+def getPos : P Nat := fun _ pos => .ok pos pos
+
+/-- Consume the literal `lit` after white space, or fail. -/
+def expect (lit : String) : P Unit := do
+  ws
+  let bs := lit.toUTF8
+  for i in [0:bs.size] do
+    if (← peekAt i) != bs[i]! then
+      fail s!"expected `{lit}`"
+  advance bs.size
+
+/-- Consume the literal `lit` after white space if it is next. -/
+def accept (lit : String) : P Bool := do
+  ws
+  let bs := lit.toUTF8
+  for i in [0:bs.size] do
+    if (← peekAt i) != bs[i]! then return false
+  advance bs.size
+  return true
+
+@[inline] def isIdChar (c : UInt8) : Bool :=
+  (c ≥ 48 && c ≤ 57) || (c ≥ 65 && c ≤ 90) || (c ≥ 97 && c ≤ 122) ||
+  c == 95 || c == 36 || c == 46 || c == 45
+
+/-- An identifier: letters, digits, `_ $ . -`. -/
+partial def ident : P String := do
+  let a ← getPos
+  let rec go : P Unit := do
+    if isIdChar (← peek) then advance; go
+  go
+  let b ← getPos
+  if a == b then fail "expected an identifier"
+  slice a b
+
+/-- A string literal; the escapes `\"` and `\\` are kept as written
+except for the quote itself. -/
+partial def strLit : P String := do
+  expect "\""
+  let a ← getPos
+  let rec go : P Unit := do
+    let c ← peek
+    if c == 0 && (← atEnd) then fail "unterminated string"
+    else if c == 92 then advance 2; go
+    else if c == 34 then pure ()
+    else advance; go
+  go
+  let b ← getPos
+  advance
+  slice a b
+
+/-- Skip balanced text from an opening bracket (`(`, `<`, `[` or `{`) to
+its closing one, strings respected. The position must be at the opening
+bracket. -/
+partial def skipBalanced : P Unit := do
+  let rec go (depth : Nat) : P Unit := do
+    let c ← peek
+    if c == 0 && (← atEnd) then fail "unbalanced brackets"
+    if c == 34 then
+      discard strLit; go depth
+    else if c == 40 || c == 60 || c == 91 || c == 123 then
+      advance; go (depth + 1)
+    else if c == 41 || c == 62 || c == 93 || c == 125 then
+      -- `->` inside a balanced type is not a closing bracket
+      advance
+      if depth > 1 then go (depth - 1)
+    else if c == 45 && (← peekAt 1) == 62 then
+      advance 2; go depth
+    else
+      advance; go depth
+  go 0
+
+/-- A natural number. -/
+partial def nat : P Nat := do
+  ws
+  let a ← getPos
+  let rec go (n : Nat) : P Nat := do
+    let c ← peek
+    if c ≥ 48 && c ≤ 57 then advance; go (10 * n + (c - 48).toNat) else pure n
+  let n ← go 0
+  if (← getPos) == a then fail "expected a number"
+  return n
+
+/-- An integer, possibly negative, decimal or `0x` hex. -/
+partial def int : P Int := do
+  ws
+  let neg ← accept "-"
+  ws
+  let v ← if (← peek) == 48 && (← peekAt 1) == 120 then do
+      advance 2
+      let rec hex (n : Nat) : P Nat := do
+        let c ← peek
+        if c ≥ 48 && c ≤ 57 then advance; hex (16 * n + (c - 48).toNat)
+        else if c ≥ 97 && c ≤ 102 then advance; hex (16 * n + (c - 87).toNat)
+        else if c ≥ 65 && c ≤ 70 then advance; hex (16 * n + (c - 55).toNat)
+        else pure n
+      hex 0
+    else nat
+  return if neg then -(v : Int) else v
+
+/-! ## Types -/
+
+mutual
+/-- A type. -/
+partial def ty : P Ty := do
+  ws
+  let a ← getPos
+  let c ← peek
+  if c == 105 && (← peekAt 1) ≥ 48 && (← peekAt 1) ≤ 57 then
+    advance
+    return .int (← nat)
+  if c == 33 then
+    advance
+    let name ← ident
+    if name == "sea.ptr" then
+      expect "<"; let w ← nat; expect ">"
+      return .ptr w
+    if name == "sea.mem" then
+      expect "<"
+      let i ← ty
+      expect ","
+      let cell ← ty
+      let layout ← if (← accept ",") then do
+          ws
+          let la ← getPos
+          let rec go : P Unit := do
+            let c ← peek
+            if c == 60 then skipBalanced; go
+            else if c == 62 || (c == 0 && (← atEnd)) then pure ()
+            else advance; go
+          go
+          slice la (← getPos)
+        else pure ""
+      expect ">"
+      return .mem i cell layout.trimAscii.toString
+    if name == "sea.struct" then
+      expect "<"
+      let mut fs := #[]
+      if !(← accept ">") then
+        fs := fs.push (← ty)
+        while (← accept ",") do fs := fs.push (← ty)
+        expect ">"
+      return .struct fs
+    if (← peek) == 60 then skipBalanced
+    return .other (← slice a (← getPos))
+  if c == 40 then
+    -- a function type `(...) -> ...`, kept as text
+    skipBalanced
+    if (← accept "->") then discard ty
+    return .other (← slice a (← getPos))
+  discard ident
+  if (← peek) == 60 then skipBalanced
+  return .other (← slice a (← getPos))
+end
+
+/-- A type list in parentheses, `(t, t)`, or a single type. -/
+def tyList : P (Array Ty) := do
+  if (← accept "(") then
+    if (← accept ")") then return #[]
+    let mut ts := #[← ty]
+    while (← accept ",") do ts := ts.push (← ty)
+    expect ")"
+    return ts
+  else return #[← ty]
+
+/-! ## Attributes -/
+
+/-- An attribute value. Unknown forms are kept as text up to the next `,`
+or closing bracket at depth 0. -/
+partial def attrValue : P Attr := do
+  ws
+  let a ← getPos
+  let c ← peek
+  if c == 34 then
+    let s ← strLit
+    if (← accept ":") then discard ty
+    return .str s
+  if c == 64 then
+    advance
+    if (← peek) == 34 then return .sym (← strLit)
+    return .sym (← ident)
+  if c == 45 || (c ≥ 48 && c ≤ 57) then
+    let v ← int
+    -- a float would continue with `.`: keep it as text
+    if (← peek) == 46 then
+      return .other (← restOther a)
+    let t ← if (← accept ":") then ty else pure (.int 64)
+    return .int v t
+  if (← accept "true") then return .int 1 (.int 1)
+  if (← accept "false") then return .int 0 (.int 1)
+  if (← accept "array<") then
+    let t ← ty
+    let mut vs := #[]
+    if (← accept ":") then
+      vs := vs.push (← int)
+      while (← accept ",") do vs := vs.push (← int)
+    expect ">"
+    return .array t vs
+  return .other (← restOther a)
+where
+  restOther (a : Nat) : P String := do
+    let rec go : P Unit := do
+      let c ← peek
+      if c == 0 && (← atEnd) then pure ()
+      else if c == 44 || c == 125 || c == 41 || c == 93 || c == 62 then pure ()
+      else if c == 40 || c == 60 || c == 91 || c == 123 then skipBalanced; go
+      else if c == 34 then discard strLit; go
+      else advance; go
+    go
+    let b ← getPos
+    return (← slice a b).trimAscii.toString
+
+/-- An attribute dictionary body, after its opening bracket and up to
+(not including) the closing `close`. -/
+def attrDict (close : String) : P (Array (String × Attr)) := do
+  let mut out := #[]
+  if (← accept close) then return out
+  repeat
+    ws
+    let key ← if (← peek) == 34 then strLit else ident
+    let v ← if (← accept "=") then attrValue else pure .unit
+    out := out.push (key, v)
+    if !(← accept ",") then break
+  expect close
+  return out
+
+/-! ## Ops, blocks and regions -/
+
+/-- A value name after `%`. -/
+def valueName : P String := do
+  expect "%"
+  ident
+
+/-- Skip a trailing `loc(...)`. -/
+def skipLoc : P Unit := do
+  ws
+  if (← accept "loc") then
+    ws
+    if (← peek) == 40 then skipBalanced
+
+mutual
+/-- One op. -/
+partial def op : P Op := do
+  ws
+  let mut results := #[]
+  if (← peek) == 37 then
+    repeat
+      let r ← valueName
+      if (← accept ":") then
+        -- `%r:n`: n results, named `r#0` .. `r#(n-1)`
+        let n ← nat
+        for i in [0:n] do results := results.push s!"{r}#{i}"
+      else results := results.push r
+      if !(← accept ",") then break
+    expect "="
+  ws
+  let name ← strLit
+  expect "("
+  let mut operands := #[]
+  if !(← accept ")") then
+    operands := operands.push (← valueName)
+    while (← accept ",") do operands := operands.push (← valueName)
+    expect ")"
+  let mut succs := #[]
+  if (← accept "[") then
+    repeat
+      expect "^"
+      succs := succs.push (← ident)
+      if !(← accept ",") then break
+    expect "]"
+  let props ← if (← accept "<{") then attrDict "}>" else pure #[]
+  let mut regions := #[]
+  if (← accept "(") then
+    regions := regions.push (← region)
+    while (← accept ",") do regions := regions.push (← region)
+    expect ")"
+  let attrs ← if (← accept "{") then attrDict "}" else pure #[]
+  expect ":"
+  let ins ← tyList
+  expect "->"
+  let outs ← tyList
+  skipLoc
+  return { results, name, operands, successors := succs, props, attrs, regions,
+           operandTypes := ins, resultTypes := outs }
+
+/-- A region `{ blocks }`. The first block may be unlabelled; it is then
+named `bb0`. -/
+partial def region : P (Array Block) := do
+  expect "{"
+  let mut blocks : Array Block := #[]
+  let mut label := "bb0"
+  let mut args : Array (String × Ty) := #[]
+  let mut ops : Array Op := #[]
+  let mut started := false
+  repeat
+    ws
+    let c ← peek
+    if c == 125 then
+      advance
+      break
+    if c == 94 then
+      if started || !ops.isEmpty then
+        blocks := blocks.push ⟨label, args, ops⟩
+      advance
+      label ← ident
+      args := #[]
+      ops := #[]
+      if (← accept "(") then
+        if !(← accept ")") then
+          repeat
+            let n ← valueName
+            expect ":"
+            let t ← ty
+            skipLoc
+            args := args.push (n, t)
+            if !(← accept ",") then break
+          expect ")"
+      expect ":"
+      started := true
+    else if c == 0 && (← atEnd) then
+      fail "unterminated region"
+    else
+      ops := ops.push (← op)
+      started := true
+  if started then blocks := blocks.push ⟨label, args, ops⟩
+  return blocks
+end
+
+/-- A whole file: a list of top-level ops. -/
+partial def file : P (Array Op) := do
+  let mut ops := #[]
+  repeat
+    ws
+    if (← atEnd) then break
+    ops := ops.push (← op)
+  return ops
+
+end P
+
+/-- Parse the generic form of a module into its top-level ops. -/
+def parseOps (input : String) : Except String (Array Op) :=
+  match (P.file.run input.toUTF8).run 0 with
+  | .ok ops _ => .ok ops
+  | .error e _ => .error e
+
+/-- Parse the generic form of a module and return its `sea.program` ops. -/
+def parsePrograms (input : String) : Except String (Array Program) :=
+  (programsOf ·) <$> parseOps input
+
+end SeaBed.Deep

@@ -3,3 +3,7 @@ defaultTargets = ["SeaBed"]
 
 [[lean_lib]]
 name = "SeaBed"
+
+[[lean_exe]]
+name = "sea-bed-gen"
+root = "SeaBedGen"

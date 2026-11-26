@@ -1,0 +1,603 @@
+import SeaBed.Deep.Syntax
+import Std.Data.HashMap
+import Std.Data.HashSet
+
+/-!
+# From imported sea programs to shallow Lean
+
+The generator turns a `sea.program` (as `SeaBed.Deep.Parse` reads it)
+into a Lean file in the style of `SeaBed.Examples`: one `def` per block,
+written as `do` code over the shallow embedding, following the recipe of
+`SeaBed.Shallow.Blocks`.
+
+## Layout of the output
+
+* Each reachable block `^bbN` becomes `def bbN ... : Sea Unit`. Its
+  parameters are the block's own arguments, then the values it uses that
+  are defined in blocks dominating it (see below).
+* `sea.br` is a tail call to the target block; `sea.cond_br` is an `if`
+  with a tail call in each branch; `sea.halt` is `pure ()`.
+* Blocks are emitted in reverse topological order (every block after the
+  blocks it branches to), so each `def` only refers to earlier ones. A
+  program with a loop is not handled (sea-vc checks loop-free programs).
+* Every join (a block with several predecessors) gets its contract as a
+  statement, `bbN_spec : Prop`, with the default precondition `bbN_pre`
+  of the recipe. The statement is not proved here.
+* The file ends with `#eval` of the entry block on the all-zero oracle.
+
+## Values from dominating blocks
+
+A block can use a value defined in any block that dominates it. In the
+shallow embedding a block is a function, so such a value must be passed
+in. The *free values* of a block are the values it uses, or that one of
+its successors needs, that it neither defines nor receives as arguments:
+
+    free(B) = (uses(B) ∪ ⋃ { free(S) | S successor of B }) \ defs(B)
+
+computed over the blocks in reverse topological order. A free value of
+a successor `S` of `B` is defined in a block `D` that dominates `S`;
+every path to `B` continues to `S`, so `D` dominates `B` too or is `B`.
+The value is therefore available in `B`, defined there or free there,
+and `B` can pass it on. The entry block has no free values in a
+well-formed program; the generator checks that.
+
+## Types
+
+`iN` is `BitVec N`, except `i1`, which is `Bool` (the conditions of
+`sea.assume`, `sea.assert`, `sea.cond_br` and `sea.select`, as in
+`SeaBed.Examples`). `!sea.ptr<64>` is `Ptr` and
+`!sea.mem<!sea.ptr<64>, i8>` is `Mem`. Any other type, and any op the
+generator does not know, makes the program unsupported; the generator
+then reports every such op and emits nothing.
+-/
+
+namespace SeaBed.Deep
+
+/-! ## Names and types -/
+
+/-- The Lean name of a value: `%12` is `v12`, a multi-result `%r#i` is
+`vr_i`. Characters outside `[A-Za-z0-9_]` become `_`. -/
+def valName (s : String) : String :=
+  "v" ++ String.map (fun c => if c.isAlphanum || c == '_' then c else '_') s
+
+/-- The Lean name of a block. -/
+def blockName (s : String) : String :=
+  String.map (fun c => if c.isAlphanum || c == '_' then c else '_') s
+
+/-- The Lean type of a sea type, if the generator supports it. -/
+def leanTy : Ty → Option String
+  | .int 1 => some "Bool"
+  | .int w => some s!"BitVec {w}"
+  | .ptr 64 => some "Ptr"
+  | .mem (.ptr 64) (.int 8) "" => some "Mem"
+  | _ => none
+
+/-! ## Statements -/
+
+/-- One line of a block's `do` code. -/
+inductive Stmt where
+  /-- `let x : T := e`: a pure op. -/
+  | pure (x : String) (ty : String) (e : String)
+  /-- `let x : T ← e`: an op with an effect and a result. -/
+  | bind (x : String) (ty : String) (e : String)
+  /-- `e`: an op with an effect and no result. -/
+  | eff (e : String)
+  /-- An `assume` or `assert` of a condition, kept apart so that the
+  default precondition can read it. -/
+  | assume (c : String)
+  | check (site : Nat) (c : String)
+  /-- The terminator: the block's last expression. -/
+  | term (e : String)
+
+/-- The generator's state for one program: the type of every value, the
+assert counter, and the problems found. -/
+structure GenState where
+  types : Std.HashMap String Ty := {}
+  asserts : Nat := 0
+  errors : Array String := #[]
+
+abbrev GenM := StateM GenState
+
+def problem (msg : String) : GenM Unit :=
+  modify fun s => { s with errors := s.errors.push msg }
+
+def tyOf (v : String) : GenM Ty := do
+  match (← get).types.get? v with
+  | some t => return t
+  | none => problem s!"value %{v} has no known type"; return .other "?"
+
+/-- A number literal of width `w`. Negative values are written as their
+two's complement through `BitVec.ofInt`. -/
+def bvLit (v : Int) (w : Nat) : String :=
+  if v ≥ 0 then s!"{v}#{w}" else s!"(BitVec.ofInt {w} ({v}))"
+
+/-- The 64-bit value of an integer operand, zero-extended when narrower
+(sizes and lengths). -/
+def asU64 (v : String) : GenM String := do
+  match ← tyOf v with
+  | .int 64 => return valName v
+  | .int 1 => return s!"(Bv.ofBool {valName v}).setWidth 64"
+  | .int w => if w < 64 then return s!"({valName v}.setWidth 64)"
+              else problem s!"a {w}-bit size operand"; return valName v
+  | t => problem s!"an operand of type {t} where an integer is needed"; return valName v
+
+/-- An operand as a bit-vector: an `i1` (a `Bool` in Lean) is converted. -/
+def asBv (v : String) : GenM String := do
+  match ← tyOf v with
+  | .int 1 => return s!"(Bv.ofBool {valName v})"
+  | _ => return valName v
+
+/-- The width of an integer type, or a problem. -/
+def intWidth (t : Ty) (what : String) : GenM Nat := do
+  match t with
+  | .int w => return w
+  | _ => problem s!"{what}: expected an integer type, got {t}"; return 0
+
+/-- The predicates of `sea.icmp` and `sea.ptr.cmp` by number (O:243-253). -/
+def predName : Int → Option String
+  | 0 => some "eq" | 1 => some "ne" | 2 => some "slt" | 3 => some "sle"
+  | 4 => some "sgt" | 5 => some "sge" | 6 => some "ult" | 7 => some "ule"
+  | 8 => some "ugt" | 9 => some "uge" | _ => none
+
+/-- A bit-vector comparison as a Boolean expression. -/
+def cmpExpr (pred : String) (a b : String) : String :=
+  match pred with
+  | "eq" => s!"{a} == {b}" | "ne" => s!"{a} != {b}"
+  | "slt" => s!"{a}.slt {b}" | "sle" => s!"{a}.sle {b}"
+  | "sgt" => s!"{b}.slt {a}" | "sge" => s!"{b}.sle {a}"
+  | "ult" => s!"{a}.ult {b}" | "ule" => s!"{a}.ule {b}"
+  | "ugt" => s!"{b}.ult {a}" | _ => s!"{b}.ule {a}"
+
+/-! ## Ops -/
+
+/-- The Lean binary operator of a sea bit-vector op on `BitVec`, and on
+`Bool` (`i1`) where it has one. -/
+def binOp : String → Option (String × Option String)
+  | "sea.add" => some ("+", some "^^")
+  | "sea.sub" => some ("-", some "^^")
+  | "sea.mul" => some ("*", some "&&")
+  | "sea.and" => some ("&&&", some "&&")
+  | "sea.or" => some ("|||", some "||")
+  | "sea.xor" => some ("^^^", some "^^")
+  | "sea.shl" => some ("<<<", none)
+  | "sea.lshr" => some (">>>", none)
+  | "sea.urem" => some ("%", none)
+  | _ => none
+
+/-- Sea ops written as a Lean function of two bit-vectors. -/
+def binFun : String → Option String
+  | "sea.udiv" => some "BitVec.smtUDiv"
+  | "sea.sdiv" => some "BitVec.smtSDiv"
+  | "sea.srem" => some "BitVec.srem"
+  | "sea.ashr" => some "BitVec.sshiftRight'"
+  | "sea.umin" => some "Bv.umin"
+  | "sea.umax" => some "Bv.umax"
+  | "sea.smin" => some "Bv.smin"
+  | "sea.smax" => some "Bv.smax"
+  | "sea.uaddo" => some "BitVec.uaddOverflow"
+  | "sea.saddo" => some "BitVec.saddOverflow"
+  | "sea.usubo" => some "BitVec.usubOverflow"
+  | "sea.ssubo" => some "BitVec.ssubOverflow"
+  | "sea.umulo" => some "BitVec.umulOverflow"
+  | "sea.smulo" => some "BitVec.smulOverflow"
+  | _ => none
+
+/-- An update op must carry `inplace`: sea-run refuses one without it
+(I:1576-1580). The embedding does not need it, but a program without it
+does not run in sea-run, so it is reported. -/
+def needInplace (op : Op) : GenM Unit := do
+  if !op.hasAttr "inplace" then problem s!"{op.name} without inplace"
+
+/-- The `tracked` flag of an update, as a Lean literal. -/
+def trackedArg (op : Op) : String := if op.hasAttr "tracked" then " (tracked := true)" else ""
+
+/-- The site of an op. -/
+def siteOf (op : Op) : GenM Nat := do
+  match op.intAttr? "site" with
+  | some s => return s.toNat
+  | none => problem s!"{op.name} without a site"; return 0
+
+/-- The statement of one non-terminator op. -/
+def opStmt (op : Op) : GenM Stmt := do
+  let a (i : Nat) : String := valName (op.operands[i]?.getD "?")
+  let o (i : Nat) : String := op.operands[i]?.getD "?"
+  let res := op.results[0]?.getD "_"
+  let x := valName res
+  let rty := op.resultTypes[0]?.getD (.other "()")
+  let lty := (leanTy rty).getD "?"
+  let isBool := rty == .int 1
+  let name := op.name
+  if let some (bv, bool) := binOp name then
+    if isBool then
+      match bool with
+      | some b => return .pure x lty s!"{a 0} {b} {a 1}"
+      | none => problem s!"{name} on i1"; return .eff ""
+    return .pure x lty s!"{a 0} {bv} {a 1}"
+  if let some f := binFun name then
+    if (← tyOf (o 0)) == .int 1 then
+      problem s!"{name} on i1"
+    return .pure x lty s!"{f} {a 0} {a 1}"
+  match name with
+  | "sea.const" =>
+    match op.attr? "value", rty with
+    | some (.int v _), .int 1 => return .pure x lty (if v == 0 then "false" else "true")
+    | some (.int v _), .int w => return .pure x lty (bvLit v w)
+    | _, _ => problem s!"sea.const of {rty}"; return .eff ""
+  | "sea.icmp" =>
+    let some p := (op.intAttr? "predicate").bind predName
+      | problem "sea.icmp without a known predicate"; return .eff ""
+    if (← tyOf (o 0)) == .int 1 && (p == "eq" || p == "ne") then
+      return .pure x lty (cmpExpr p (a 0) (a 1))
+    return .pure x lty (cmpExpr p (← asBv (o 0)) (← asBv (o 1)))
+  | "sea.select" => return .pure x lty s!"if {a 0} then {a 1} else {a 2}"
+  | "sea.zext" | "sea.sext" =>
+    let w ← intWidth rty name
+    let f := if name == "sea.zext" then "setWidth" else "signExtend"
+    return .pure x lty s!"{← asBv (o 0)}.{f} {w}"
+  | "sea.trunc" =>
+    let w ← intWidth rty name
+    if w == 1 then return .pure x lty s!"{a 0}.getLsbD 0"
+    return .pure x lty s!"{a 0}.setWidth {w}"
+  | "sea.bswap" => return .pure x lty s!"Bv.bswap {a 0}"
+  | "sea.ctpop" =>
+    if isBool then return .pure x lty (a 0)
+    return .pure x lty s!"{a 0}.cpop"
+  | "sea.concat" => return .pure x lty s!"{← asBv (o 0)} ++ {← asBv (o 1)}"
+  | "sea.extract" =>
+    let w ← intWidth rty name
+    let low := (op.intAttr? "low").getD 0
+    if w == 1 then return .pure x lty s!"{a 0}.getLsbD {low}"
+    return .pure x lty s!"{a 0}.extractLsb' {low} {w}"
+  | "sea.nondet" =>
+    let s ← siteOf op
+    if isBool then return .bind x lty s!"Sea.nondetBool {s}"
+    return .bind x lty s!"Sea.nondet {← intWidth rty name} {s}"
+  | "sea.assume" => return .assume (a 0)
+  | "sea.assert" =>
+    let k := (← get).asserts
+    modify fun s => { s with asserts := k + 1 }
+    return .check k (a 0)
+  | "sea.ptr.null" => return .pure x lty "Ptr.null"
+  | "sea.ptr.add" => return .pure x lty s!"{a 0}.add {← asU64 (o 1)}"
+  | "sea.ptr.base" => return .pure x lty s!"Ptr.mk {a 0}.obj 0"
+  | "sea.ptr.index" =>
+    let c := (op.intAttr? "offset").getD 0
+    let strides := match op.attr? "strides" with
+      | some (.array _ vs) => vs
+      | _ => #[]
+    if strides.size + 1 != op.operands.size then
+      problem "sea.ptr.index: strides do not match the indices"
+    let mut terms : Array String := #[]
+    for i in [1:op.operands.size] do
+      let v := o i
+      let iv ← match ← tyOf v with
+        | .int 64 => pure (valName v)
+        | .int w => if w < 64 then pure s!"({← asBv v}.signExtend 64)"
+                    else do problem "sea.ptr.index: an index wider than 64 bits"; pure ""
+        | t => do problem s!"sea.ptr.index: an index of type {t}"; pure ""
+      let s := strides[i - 1]?.getD 0
+      terms := terms.push (if s == 1 then iv else s!"{iv} * {bvLit s 64}")
+    if c != 0 then terms := terms.push (bvLit c 64)
+    if terms.isEmpty then return .pure x lty (a 0)
+    return .pure x lty s!"{a 0}.add ({" + ".intercalate terms.toList})"
+  | "sea.ptr.cmp" =>
+    let some p := (op.intAttr? "predicate").bind predName
+      | problem "sea.ptr.cmp without a known predicate"; return .eff ""
+    if p == "eq" then return .pure x lty s!"{a 0} == {a 1}"
+    if p == "ne" then return .pure x lty s!"{a 0} != {a 1}"
+    return .bind x lty s!"Sea.ptrCmp .{p} {a 0} {a 1}"
+  | "sea.ptr.dereferenceable" =>
+    return .bind x lty s!"Sea.ptrDeref {a 0} {← asU64 (o 1)}"
+  | "sea.ptr.nondet" => return .bind x lty s!"Sea.ptrNondet {← siteOf op}"
+  | "sea.ptr.to_int" =>
+    if rty != .int 64 then problem s!"sea.ptr.to_int to {rty}"
+    return .bind x lty s!"Sea.ptrToInt {a 0}"
+  | "sea.ptr.from_int" =>
+    if (← tyOf (o 0)) != .int 64 then problem "sea.ptr.from_int of a non-i64"
+    return .bind x lty s!"Sea.ptrFromInt {a 0}"
+  | "sea.global" =>
+    let n := match op.attr? "name" with | some (.sym s) => s | _ => "?"
+    let size := (op.intAttr? "size").getD 0
+    return .bind x lty s!"Sea.global {repr n} {bvLit size 64}"
+  | "sea.func_addr" =>
+    let n := match op.attr? "name" with | some (.sym s) => s | _ => "?"
+    return .bind x lty s!"Sea.funcAddr {repr n}"
+  | "sea.alloca" => return .bind x lty s!"Sea.alloca {← asU64 (o 0)} {← siteOf op}"
+  | "sea.malloc" => return .bind x lty s!"Sea.malloc {← asU64 (o 0)} {← siteOf op}"
+  | "sea.mem.nondet" => return .bind x lty s!"Sea.memNondet {← siteOf op}"
+  | "sea.load" =>
+    match rty with
+    | .ptr 64 => return .bind x lty s!"Sea.loadPtr {a 0} {a 1}"
+    | .int w =>
+      if w % 8 != 0 || w == 0 then problem s!"sea.load of i{w}"
+      return .bind x lty s!"Sea.load {w / 8} {a 0} {a 1}"
+    | t => problem s!"sea.load of {t}"; return .eff ""
+  | "sea.store" =>
+    needInplace op
+    let st ← match ← tyOf (o 2) with
+      | .ptr 64 => pure s!"Sea.storePtr {a 0} {a 1} {a 2}"
+      | .int w => do
+        if w % 8 != 0 then problem s!"sea.store of i{w}"
+        pure s!"Sea.store {w / 8} {a 0} {a 1} {a 2}"
+      | t => do problem s!"sea.store of {t}"; pure ""
+    if op.hasAttr "tracked" then
+      return .bind x lty s!"(Mem.track · {a 1}) <$> {st}"
+    return .bind x lty st
+  | "sea.memset" =>
+    needInplace op
+    if (← tyOf (o 2)) != .int 8 then problem "sea.memset of a non-i8 value"
+    return .bind x lty s!"Sea.memset {a 0} {a 1} {a 2} {← asU64 (o 3)}{trackedArg op}"
+  | "sea.memmove" =>
+    needInplace op
+    return .bind x lty s!"Sea.memmove {a 0} {a 1} {a 2} {a 3} {← asU64 (o 4)}{trackedArg op}"
+  | "sea.memhavoc" =>
+    needInplace op
+    return .bind x lty s!"Sea.memhavoc {← siteOf op} {a 0} {a 1} {← asU64 (o 2)}{trackedArg op}"
+  | "sea.mem.is_modified" => return .pure x lty s!"{a 0}.isModified {a 1}"
+  | "sea.mem.reset_modified" =>
+    needInplace op
+    return .pure x lty s!"{a 0}.resetModified {a 1}"
+  | _ =>
+    problem s!"unsupported op {name}"
+    return .eff ""
+
+/-- Whether an op can be part of a join's default precondition: it is
+pure, or an assume or an assert (the recipe of `SeaBed.Shallow.Blocks`). -/
+def Stmt.isPrefix : Stmt → Bool
+  | .pure .. | .assume .. | .check .. => true
+  | _ => false
+
+/-! ## Blocks -/
+
+/-- What the generator knows of a block. -/
+structure BlockInfo where
+  block : Block
+  /-- Successor labels with the operands passed to each. -/
+  succs : Array (String × Array String)
+  /-- Values used by the block's ops, in order of first use. -/
+  uses : Array String
+  /-- Values the block defines: its arguments and its op results. -/
+  defs : Std.HashSet String
+  deriving Inhabited
+
+/-- The successors of a terminator with the operands passed to each. -/
+def succsOf (op : Op) : GenM (Array (String × Array String)) := do
+  match op.name with
+  | "sea.br" =>
+    return #[(op.successors[0]?.getD "?", op.operands)]
+  | "sea.cond_br" =>
+    let seg := match op.attr? "operandSegmentSizes" with
+      | some (.array _ vs) => vs.map Int.toNat
+      | _ => #[1, 0, 0]
+    let nt := seg[1]?.getD 0
+    let t := op.operands.extract 1 (1 + nt)
+    let f := op.operands.extract (1 + nt) op.operands.size
+    return #[(op.successors[0]?.getD "?", t), (op.successors[1]?.getD "?", f)]
+  | "sea.halt" | "sea.unreachable" => return #[]
+  | n => problem s!"unsupported terminator {n}"; return #[]
+
+def blockInfo (b : Block) : GenM BlockInfo := do
+  let mut defs : Std.HashSet String := {}
+  for (n, t) in b.args do
+    defs := defs.insert n
+    modify fun s => { s with types := s.types.insert n t }
+  let mut uses : Array String := #[]
+  let mut seen : Std.HashSet String := {}
+  for op in b.ops do
+    for v in op.operands do
+      if !seen.contains v then
+        seen := seen.insert v
+        uses := uses.push v
+    for (r, t) in op.results.zip op.resultTypes do
+      defs := defs.insert r
+      modify fun s => { s with types := s.types.insert r t }
+  let succs ← match b.ops.back? with
+    | some t => succsOf t
+    | none => do problem s!"block {b.label} has no terminator"; pure #[]
+  return { block := b, succs, uses, defs }
+
+/-- The blocks reachable from the entry, in postorder of a depth-first
+search (every block after its successors: a reverse topological order),
+or the label of a block on a cycle. -/
+partial def postorder (infos : Std.HashMap String BlockInfo) (entry : String) :
+    Except String (Array String) := do
+  let rec visit (l : String) (onPath : Std.HashSet String) (done : Std.HashSet String)
+      (out : Array String) : Except String (Std.HashSet String × Array String) := do
+    if done.contains l then return (done, out)
+    if onPath.contains l then throw l
+    let some bi := infos.get? l | return (done, out)
+    let mut d := done
+    let mut o := out
+    for (s, _) in bi.succs do
+      (d, o) ← visit s (onPath.insert l) d o
+    return (d.insert l, o.push l)
+  let (_, out) ← visit entry {} {} #[]
+  return out
+
+/-- The numeric part of a value name, for a stable parameter order. -/
+def nameKey (s : String) : Nat × String :=
+  ((s.takeWhile Char.isDigit).toString.toNat?.getD 0, s)
+
+def sortNames (xs : Array String) : Array String :=
+  xs.qsort fun a b =>
+    let (na, sa) := nameKey a
+    let (nb, sb) := nameKey b
+    na < nb || (na == nb && sa < sb)
+
+/-- The Lean text of a statement as a `do` line. -/
+def Stmt.line : Stmt → String
+  | .pure x t e => s!"let {x} : {t} := {e}"
+  | .bind x t e => s!"let {x} : {t} ← {e}"
+  | .eff e => e
+  | .assume c => s!"Sea.assume {c}"
+  | .check k c => s!"Sea.check {k} {c}"
+  | .term e => e
+
+/-- The default precondition of a join from its statements: the weakest
+precondition of its leading pure ops, assumes and asserts for the
+postcondition `True` (`SeaBed.Shallow.Blocks`). Lets whose value is not
+used are dropped, and `True` is simplified away. Returns the lines of a
+`Prop` term. -/
+def defaultPre (stmts : Array Stmt) : Array String := Id.run do
+  let pre := stmts.toList.takeWhile Stmt.isPrefix
+  -- Built back to front: `body` is the condition after the statement.
+  let mut body : List String := []   -- empty means `True`
+  for s in pre.reverse do
+    match s with
+    | .check _ c =>
+      body := if body.isEmpty then [s!"{c} = true"] else s!"{c} = true ∧" :: body
+    | .assume c =>
+      body := if body.isEmpty then [] else s!"{c} = true →" :: body
+    | .pure x t e =>
+      let used := body.any fun l =>
+        (l.splitOn x).length > 1 &&
+        -- a whole-word occurrence: not followed by a digit or letter
+        ((l.splitOn x).drop 1).any fun rest =>
+          match rest.toList.head? with
+          | some ch => !(ch.isAlphanum || ch == '_')
+          | none => true
+      if used then body := s!"let {x} : {t} := {e}" :: body
+    | _ => pure ()
+  return (if body.isEmpty then #["True"] else body.toArray)
+
+/-- `first` followed by `items`, separated by spaces, broken into lines
+of at most 100 characters; continuation lines start with `indent`. -/
+def wrapWords (first : String) (items : Array String) (indent : String) (last : String := "") :
+    String := Id.run do
+  let mut lines : Array String := #[]
+  let mut cur := first
+  for it in items do
+    if cur.length + 1 + it.length > 100 && cur != first && cur != indent then
+      lines := lines.push cur
+      cur := indent ++ it
+    else
+      cur := if cur.isEmpty || cur == indent then cur ++ it else cur ++ " " ++ it
+  if cur.length + last.length > 100 && !last.isEmpty then
+    lines := lines.push cur
+    cur := indent ++ last.trimAsciiStart.toString
+  else cur := cur ++ last
+  return "\n".intercalate (lines.push cur).toList
+
+/-- The generated Lean for one program, or the problems that prevent it. -/
+structure GenResult where
+  /-- The Lean source, when the program is supported. -/
+  source : Option String
+  /-- The problems, one line each. -/
+  problems : Array String
+  blocks : Nat
+  joins : Nat
+
+/-- Generate the Lean file of a program. `modName` is the namespace of
+the program's definitions. -/
+def genProgram (p : Program) (modName : String) : GenResult := Id.run do
+  let act : GenM (Option String × Nat × Nat) := do
+    let mut infos : Std.HashMap String BlockInfo := {}
+    for b in p.blocks do
+      infos := infos.insert b.label (← blockInfo b)
+    let some entry := p.blocks[0]? | problem "a program without blocks"; return (none, 0, 0)
+    -- check the types
+    for (v, t) in (← get).types.toList do
+      if (leanTy t).isNone then problem s!"value %{v} of unsupported type {t}"
+    let order ← match postorder infos entry.label with
+      | .ok o => pure o
+      | .error l => do problem s!"a loop through block {l}"; pure #[]
+    -- predecessor counts over reachable blocks
+    let mut preds : Std.HashMap String Nat := {}
+    for l in order do
+      for (s, _) in (infos.get! l).succs do
+        preds := preds.insert s (preds.getD s 0 + 1)
+    -- free values, in reverse topological order
+    let mut free : Std.HashMap String (Array String) := {}
+    for l in order do
+      let bi := infos.get! l
+      let mut fs : Std.HashSet String := {}
+      for v in bi.uses do
+        if !bi.defs.contains v then fs := fs.insert v
+      for (s, _) in bi.succs do
+        for v in free.getD s #[] do
+          if !bi.defs.contains v then fs := fs.insert v
+      free := free.insert l (sortNames fs.toArray)
+    if !(free.getD entry.label #[]).isEmpty then
+      problem s!"the entry block uses undefined values {free.getD entry.label #[]}"
+    -- statements, in program order so that asserts are numbered in order
+    let mut stmts : Std.HashMap String (Array Stmt) := {}
+    let reach : Std.HashSet String := Std.HashSet.ofArray order
+    for b in p.blocks do
+      if !reach.contains b.label then continue
+      let mut ss := #[]
+      for op in b.ops.pop do
+        ss := ss.push (← opStmt op)
+      stmts := stmts.insert b.label ss
+    if !(← get).errors.isEmpty then return (none, order.size, 0)
+    let types := (← get).types
+    let tyStr (v : String) : String := (leanTy (types.getD v (.other "?"))).getD "?"
+    let params (l : String) : Array String :=
+      let bi := infos.get! l
+      bi.block.args.map (fun (n, t) => s!"({valName n} : {(leanTy t).getD "?"})") ++
+      (free.getD l #[]).map fun v => s!"({valName v} : {tyStr v})"
+    let paramNames (l : String) : Array String :=
+      (infos.get! l).block.args.map (valName ·.1) ++ (free.getD l #[]).map valName
+    let call (indent : String) (l : String) (args : Array String) : String :=
+      let all := args.map valName ++ (free.getD l #[]).map valName
+      wrapWords (indent ++ blockName l) all (indent ++ "    ")
+    let mut out : Array String := #[]
+    let mut joins := 0
+    for l in order do
+      let bi := infos.get! l
+      let term := bi.block.ops.back!
+      let termExpr := match term.name, bi.succs with
+        | "sea.br", #[(s, as)] => (call "  " s as).drop 2 |>.toString
+        | "sea.cond_br", #[(s, as), (f, bs)] =>
+          s!"if {valName (term.operands[0]?.getD "?")} then\n{call "    " s as}\n  else\n{call "    " f bs}"
+        | "sea.unreachable", _ => "Sea.unreachable"
+        | _, _ => "pure ()"
+      let ss := (stmts.getD l #[]).push (.term termExpr)
+      let ps := params l
+      let head := wrapWords s!"def {blockName l}" ps "    " " : Sea Unit := do"
+      let argText := if bi.block.args.isEmpty then "" else
+        "(" ++ ", ".intercalate (bi.block.args.toList.map fun (n, _) => "%" ++ n) ++ ")"
+      out := out.push s!"/-- `^{l}{argText}`. -/"
+      out := out.push head
+      for s in ss do
+        out := out.push ("  " ++ s.line)
+      out := out.push ""
+      if preds.getD l 0 ≥ 2 then
+        joins := joins + 1
+        let pn := paramNames l
+        let app := wrapWords "" pn "      "
+        out := out.push s!"/-- The default precondition of the join `^{l}`: its leading asserts and assumes. -/"
+        out := out.push (wrapWords s!"def {blockName l}_pre" ps "    " " : Prop :=")
+        for line in defaultPre (stmts.getD l #[]) do
+          out := out.push ("  " ++ line)
+        out := out.push ""
+        out := out.push s!"/-- The contract of the join `^{l}` (stated, not proved). -/"
+        out := out.push s!"def {blockName l}_spec : Prop :="
+        if !ps.isEmpty then out := out.push (wrapWords "  ∀" ps "     " ",")
+        let sp := if app.isEmpty then "" else " "
+        out := out.push s!"    Sea.SafeFrom ⌜{blockName l}_pre{sp}{app}⌝\n      ({blockName l}{sp}{app})"
+        out := out.push ""
+    let header := #[
+      s!"-- Generated by sea-bed-gen from the sea program @{p.name}. Do not edit.",
+      "import SeaBed.Shallow.Blocks",
+      "import SeaBed.Shallow.Ops",
+      "import SeaBed.Shallow.MemOps",
+      "",
+      "set_option maxRecDepth 100000",
+      "set_option maxHeartbeats 0",
+      "set_option linter.unusedVariables false",
+      "",
+      s!"namespace SeaBed.Gen.{modName}",
+      "",
+      "open SeaBed Std.WP Lean.Order",
+      ""]
+    let footer := #[
+      "-- The run on the all-zero oracle (sea-run's `--missing=zero`).",
+      s!"#eval IO.println (Sea.report {blockName entry.label} Oracle.zero)",
+      "",
+      s!"end SeaBed.Gen.{modName}",
+      ""]
+    return (some ("\n".intercalate (header ++ out ++ footer).toList), order.size, joins)
+  let ((src, nb, nj), st) := act.run {}
+  return { source := src, problems := st.errors, blocks := nb, joins := nj }
+
+end SeaBed.Deep
