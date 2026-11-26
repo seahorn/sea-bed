@@ -104,7 +104,9 @@ def ObjTable.lookup (t : ObjTable) (id : ObjId) : Option ObjInfo :=
   t.objs.find? (·.id == id)
 
 /-- How many objects of this kind and site exist: the next one is number
-`allocCount + 1` (sea-run's `allocCount`, I:1765). -/
+`allocCount + 1` (sea-run's `allocCount`, I:1766). sea-run counts per op;
+sites of allocation ops are unique (V:41-53), so counting per kind and site
+is the same. -/
 def ObjTable.allocCount (t : ObjTable) (kind : ObjKind) (site : Nat) : Nat :=
   t.objs.countP fun i => match i.id with
     | .mk k s _ => k == kind && s == site
@@ -257,7 +259,9 @@ variable {epost : Outcome → Prop}
 end Specs
 
 /-- The safety triple of a program: from any oracle and any object table,
-every run halts or is blocked. -/
+every run halts or is blocked. It quantifies over every initial object
+table, including malformed ones, which only strengthens it; fresh ids
+shadow older entries. -/
 abbrev Sea.Safe (p : Sea α) : Prop :=
   ⦃fun _ _ => True⦄ p ⦃fun _ _ _ => True; Outcome.Benign⦄
 
@@ -272,7 +276,7 @@ theorem Sea.benign_of_safe {p : Sea α} (h : Sea.Safe p) (o : Oracle) (t : ObjTa
   rw [he] at this
   cases e <;> simp_all [Outcome.Benign]
 
-/-- The form asked of the probe: no oracle leads to `failed`. -/
+/-- No oracle leads to an assert failure. -/
 theorem Sea.no_failed_of_safe {p : Sea α} (h : Sea.Safe p) (o : Oracle) (t : ObjTable)
     (site : Nat) : p.run' o t ≠ .error (.failed site) :=
   fun he => by cases Sea.benign_of_safe h o t he

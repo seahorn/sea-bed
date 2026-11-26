@@ -10,7 +10,10 @@ Lean semantics for the `sea` MLIR dialect of
 - **Deep embedding** (`SeaBed/Deep`): an AST of imported sea programs and a
   denotation into the shallow embedding.
 
-The reference semantics is that of `sea-run`. Programs are abstract:
+The reference semantics is that of `sea-run`, with one exception: memory is
+version-indexed (a load reads the version it is given, as in sea-vc); sea-run
+reads the current contents and agrees when no earlier version is read after a
+clobber. Programs are abstract:
 pointers are (object, offset) pairs, and memory-safety violations are
 outcomes, not assumptions.
 
@@ -33,7 +36,7 @@ Status: experimental.
   and `store` of `n` bytes, little-endian, with sea-run's null and bounds
   checks. Read-over-write lemmas: a read inside a write (any widths), a read
   of another object, a read of a disjoint range. `@[spec]` triples for every
-  op.
+  monadic op.
 - `SeaBed/Examples/StoreLoad.lean`: two programs (an i64 and i32 store with an
   i64 load back; an i32 store with an i8 load from inside it), each run with
   `#eval` and proved safe with `vcgen`, plus buggy variants proved unsafe.

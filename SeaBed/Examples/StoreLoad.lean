@@ -130,6 +130,23 @@ def storeOob : Sea Unit := do
 theorem storeOob_unsafe : ¬ Sea.Safe storeOob := fun h =>
   Sea.no_memError_of_safe h oracleA .empty .oob rfl
 
+/-! ### Variant (a'''): the i32 store at offset 13
+
+Bytes 13..16: only cell 16 is out of bounds. It pins the strict
+`off < size` test: a `≤` test would let it through. -/
+
+def storeOobEdge : Sea Unit := do
+  let m0 ← Sea.memNondet 0
+  let p ← Sea.malloc 16 1
+  let y ← Sea.nondet 32 3
+  let _ ← Sea.store 4 m0 (p.add 13) y
+
+/-- info: "SeaBed.Outcome.memError (SeaBed.MemErrorKind.oob)" -/
+#guard_msgs in #eval storeOobEdge.status oracleA
+
+theorem storeOobEdge_unsafe : ¬ Sea.Safe storeOobEdge := fun h =>
+  Sea.no_memError_of_safe h oracleA .empty .oob rfl
+
 /-- A load through `sea.ptr.null` is a null error, not an out-of-bounds
 one: the null check comes first (I:1086-1090). -/
 def loadNull : Sea Unit := do
@@ -138,6 +155,9 @@ def loadNull : Sea Unit := do
 
 /-- info: "SeaBed.Outcome.memError (SeaBed.MemErrorKind.null)" -/
 #guard_msgs in #eval loadNull.status oracleA
+
+theorem loadNull_unsafe : ¬ Sea.Safe loadNull := fun h =>
+  Sea.no_memError_of_safe h oracleA .empty .null rfl
 
 /-! ## (b) Mixed widths: store an i32, load one byte from inside it
 
@@ -185,6 +205,28 @@ def mixedByte : Sea (BitVec 8) := do
 
 /-- info: Except.ok 0xbe#8 -/
 #guard_msgs in #eval (mixedByte.run' oracleB).map (·.1)
+
+/-- An oracle whose memory cell depends on its key: at site 0 the cell of
+heap object `heap.1#1` at offset `off` is `off + 1`, every other cell is
+`0xEE`; every scalar is `0x11223344`. -/
+def oracleC : Oracle :=
+  ⟨fun _ w => BitVec.ofNat w 0x11223344,
+   fun s o off => if s = 0 ∧ o = .mk .heap 1 1 then BitVec.ofNat 8 (off.toNat + 1) else 0xEE⟩
+
+/-- Store the i32 `x` at the start of an 8-byte object, load an i64: the low
+half is `x`, the high half is the four unwritten nondet cells at offsets
+4..7, which the oracle gives as 5, 6, 7, 8. The matching sea-run inputs are
+`--input=2=0x11223344 --input=0@heap.1+i=i+1`. It pins the oracle cell key
+(site, object, offset) and the reading of unwritten nondet bytes. -/
+def unwrittenHigh : Sea (BitVec 64) := do
+  let m0 ← Sea.memNondet 0
+  let p ← Sea.malloc 8 1
+  let x ← Sea.nondet 32 2
+  let m1 ← Sea.store 4 m0 p x
+  Sea.load 8 m1 p
+
+/-- info: Except.ok 0x0807060511223344#64 -/
+#guard_msgs in #eval (unwrittenHigh.run' oracleC).map (·.1)
 
 /-- Proof. The assert goal says the byte read at `p + 1` from the i32
 store is not bits 8..15 of `%x`. The mixed-width lemma
