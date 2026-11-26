@@ -76,12 +76,20 @@ Status: experimental.
   Lean file in the style of the examples: one `def` per block, the
   contract of each join stated with its default precondition (not
   proved), and an `#eval` on the all-zero oracle.
+- `SeaBed/Deep/Trace.lean`: value traces in the format of `sea-run
+  --trace`. `sea-bed-gen --trace` writes the program in the trace monad
+  `SeaTr` (`Sea` with a log that survives an early end), logs every
+  integer and pointer value where it is defined, with the location
+  sea-run gives it, and prints the trace, the status and the end
+  location of each run. `Sea` and its proofs are unchanged; files
+  generated without `--trace` are as before.
 - `bench/conform/run.py`: generates, elaborates and runs every program of
   a benchmark family and compares the outcome with sea-run's, on the
-  all-zero oracle and on the inputs of a sea-run fuzzing corpus. The
-  comparison is by end status only, so it is not evidence that computed
-  values agree: most fuzz runs end assume-blocked. A value-trace
-  comparison is planned.
+  all-zero oracle and on the inputs of a sea-run fuzzing corpus. By
+  default the comparison is by end status only, which is not evidence
+  that computed values agree: most fuzz runs end assume-blocked. With
+  `--values` it compares the value traces of the two runs, then the end
+  location and the status, and reports the first divergence.
 
 Not yet: `sea.free`, loops, word layouts, placement, structs, proofs of
 generated programs, and the denotation of the deep AST.
@@ -101,6 +109,12 @@ sea-opt --sea-apply-tracking --mlir-print-op-generic prog.mlir -o prog.generic.m
 lake env lean Prog.lean        # prints `status: ...` on the all-zero oracle
 
 SEA_BIN=<dir with sea-opt and sea-run> bench/conform/run.py <family-dir> --fuzz 3000
+SEA_BIN=<dir with sea-opt and sea-run> bench/conform/run.py <family-dir> --fuzz 3000 --values
 ```
+
+`sea-bed-gen --trace prog.generic.mlir Prog.lean` writes the traced
+program; `lake env lean Prog.lean` then prints `value: <line>:<col> =
+<value>` lines, `status:` and `at:` for each run, comparable with
+`sea-run --trace --missing=zero prog.generic.mlir`.
 
 Lean 4.35, no dependencies.

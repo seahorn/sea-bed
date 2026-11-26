@@ -27,6 +27,16 @@ flagged: sea-run reads the current contents of a memory chain there, the
 Lean semantics reads the version it is given, and the two may differ by
 design. A flagged run is counted apart, whether or not it matches.
 
+With --values, the comparison is by values, not only by end status: the
+program is generated with `sea-bed-gen --trace`, so that its runs print
+every value they compute (SeaBed/Deep/Trace.lean), and sea-run runs with
+--trace. Each run (the zero oracle, and each fuzz input) is compared as
+the sequence of (location, value) pairs up to the end of the shorter, then
+by trace length, end location (sea-run's `at:`) and status. A mismatch
+reports the first divergence: the location, sea-run's value and Lean's.
+The locations are those of the generic file both sides read: line and
+column of the op's name, or of a block argument's `%`.
+
 Environment:
   SEA_BIN       directory with sea-opt and sea-run (required)
   SEA_BED_GEN   the generator (default: .lake/build/bin/sea-bed-gen; build
@@ -35,12 +45,13 @@ Environment:
   LEAN_NUM_THREADS  passed to Lean (default here: 1 per job)
 
 Usage: bench/conform/run.py <family-dir> [--out DIR] [--jobs 4] [--fuzz N]
-                            [--tier smoke,quick] [--only a,b] [--timeout 600]
+                            [--values] [--tier smoke,quick] [--only a,b]
+                            [--timeout 600]
 Writes DIR/results.tsv (one row per program), DIR/fuzz.tsv (one row per
-fuzz input) and prints the summary.
-The comparison is by end status only. It is not evidence that computed
-values agree: most fuzz runs end assume-blocked. A value-trace comparison
-is planned.
+fuzz input), with --values DIR/values.tsv (one row per run), and prints
+the summary.
+Without --values the comparison is by end status only. That is not
+evidence that computed values agree: most fuzz runs end assume-blocked.
 DIR (default: .lake/conform/<family>) holds the generic forms and the
 generated Lean files; it is outside the sources.
 """
@@ -128,6 +139,74 @@ def lean_status(word, detail):
     return "error:limit" if "Outcome.limit" in detail else "error:?"
 
 
+SEA_VALUE = re.compile(r'^value: (\S+) loc\((.*?)\) : (.*?) = (.*)$')
+SEA_LOC = re.compile(r'^"[^"]*":(\d+):(\d+)$')
+
+
+def sea_loc(text):
+    """`L:C` of a sea-run location `"<file>":L:C`; any other location form
+    is kept whole, so that it never matches a Lean location by accident."""
+    m = SEA_LOC.match(text)
+    return f"{m.group(1)}:{m.group(2)}" if m else f"?{text}"
+
+
+def sea_trace(text):
+    """The (location, value) pairs of a `sea-run --trace` output, and its
+    end location."""
+    vals = []
+    for line in text.splitlines():
+        m = SEA_VALUE.match(line)
+        if m:
+            vals.append((sea_loc(m.group(2)), m.group(4)))
+    m = re.search(r"^at: loc\((.*)\)$", text, re.M)
+    return vals, (sea_loc(m.group(1)) if m else "")
+
+
+def lean_traces(text):
+    """The runs printed by a generated trace file (`Sea.reportTraces`):
+    run key (`zero` or the input path) -> (pairs, status word, detail,
+    end location)."""
+    runs = {}
+    cur = None
+    for line in text.splitlines():
+        if line.startswith("trace: "):
+            cur = {"vals": [], "status": None, "detail": "", "at": ""}
+            runs[line[len("trace: "):]] = cur
+        elif cur is None:
+            continue
+        elif line.startswith("value: "):
+            loc, _, val = line[len("value: "):].partition(" = ")
+            cur["vals"].append((loc, val))
+        elif line.startswith("status: "):
+            m = re.match(r"^status: (\S+)(?: \((.*)\))?$", line)
+            cur["status"], cur["detail"] = m.group(1), m.group(2) or ""
+        elif line.startswith("at: "):
+            cur["at"] = line[len("at: "):]
+    return runs
+
+
+def compare_values(sea_vals, sea_at, sea_st, lean):
+    """Compare one run. Returns (verdict, kind, where, sea-run side,
+    Lean side): kind is the first divergence: `value` (a pair differs),
+    `length`, `at` or `status`."""
+    lv = lean["vals"]
+    for i, (a, b) in enumerate(zip(sea_vals, lv)):
+        if a != b:
+            return ("mismatch", "value", f"#{i}",
+                    f"{a[0]} = {a[1]}", f"{b[0]} = {b[1]}")
+    lst = lean_status(lean["status"], lean["detail"])
+    if sea_st != lst:
+        return ("mismatch", "status", f"#{min(len(sea_vals), len(lv))}",
+                f"{sea_st} at {sea_at}", f"{lst} at {lean['at']}")
+    if sea_at != lean["at"]:
+        return ("mismatch", "at", "end", sea_at, lean["at"])
+    if len(sea_vals) != len(lv):
+        i = min(len(sea_vals), len(lv))
+        nxt = lambda xs: f"{xs[i][0]} = {xs[i][1]}" if i < len(xs) else "(end)"
+        return ("mismatch", "length", f"#{i}", nxt(sea_vals), nxt(lv))
+    return ("match", "", "", "", "")
+
+
 def manifest_jobs(family_dir):
     path = family_dir / "manifest.yaml"
     if not path.exists():
@@ -140,18 +219,23 @@ def manifest_jobs(family_dir):
 def one(name, src, cfg):
     out = cfg["out"]
     row = {"name": name, "stage": "", "sea_run": "", "lean": "", "verdict": "",
-           "flags": "", "elab_s": "", "detail": "", "fuzz": []}
+           "flags": "", "elab_s": "", "detail": "", "fuzz": [], "values": []}
+    values = cfg["values"]
+    trace = ["--trace"] if values else []
     generic = out / f"{name}.mlir"
     rc, so, se, _ = run([cfg["sea_opt"], "--sea-apply-tracking", "--mlir-print-op-generic",
                          str(src), "-o", str(generic)], 120)
     if rc != 0:
         row.update(stage="sea-opt", verdict="error", detail=se.strip().splitlines()[-1:])
         return row
-    rc, so, se, _ = run([cfg["sea_run"], "--missing=zero", str(generic)], 300)
+    rc, so, se, _ = run([cfg["sea_run"], "--missing=zero"] + trace + [str(generic)], 300)
     row["sea_run"] = status_of(so) or f"rc={rc}"
+    sea_runs = {"zero": (sea_trace(so), row["sea_run"])}
     row["flags"] = ",".join(w for w in FLAG_WARNINGS if w in so + se)
     lean_file = out / f"{name}.lean"
-    rc, so, se, _ = run([cfg["gen"], str(generic), str(lean_file), name], 120)
+    if values:
+        lean_file = out / f"{name}.trace.lean"
+    rc, so, se, _ = run([cfg["gen"]] + trace + [str(generic), str(lean_file), name], 120)
     first = so.strip().splitlines()[0] if so.strip() else se.strip()
     if rc == 1:
         row.update(stage="parse", verdict="parse-error", detail=first)
@@ -171,10 +255,11 @@ def one(name, src, cfg):
         run([cfg["sea_run"], f"--fuzz={cfg['fuzz']}", f"--fuzz-out={fdir}", "--seed=1",
              str(generic)], 600)
         for f in sorted(fdir.glob("*.txt")):
-            rc, so, se, _ = run([cfg["sea_run"], "--missing=zero", f"--input-file={f}",
-                                 str(generic)], 300)
+            rc, so, se, _ = run([cfg["sea_run"], "--missing=zero", f"--input-file={f}"]
+                                + trace + [str(generic)], 300)
             fuzz[str(f)] = (status_of(so) or f"rc={rc}",
                             ",".join(w for w in FLAG_WARNINGS if w in so + se))
+            sea_runs[str(f)] = (sea_trace(so), fuzz[str(f)][0])
         env["SEA_BED_INPUTS"] = "\n".join(fuzz)
     rc, so, se, dt = run([cfg["lake"], "env", "lean", str(lean_file)], cfg["timeout"],
                          env=env, cwd=ROOT)
@@ -189,13 +274,31 @@ def one(name, src, cfg):
         row.update(verdict="elab-error", detail=err)
         return row
     row["stage"] = "elaborated"
-    m = re.search(r"^status: \S+ \((.*)\)$", so, re.M)
-    row["detail"] = m.group(1) if m else ""
-    row["lean"] = lean_status(st, row["detail"])
-    st = row["lean"]
-    row["verdict"] = "match" if st == row["sea_run"] else "mismatch"
-    lean_in = {m.group(1): (m.group(2), m.group(3) or "")
-               for m in re.finditer(r"^input (\S+) status: (\S+)(?: \((.*)\))?$", so, re.M)}
+    if values:
+        runs = lean_traces(so)
+        for key, ((sv, sat), sst) in sea_runs.items():
+            flags = row["flags"] if key == "zero" else fuzz[key][1]
+            lean = runs.get(key)
+            if lean is None or lean["status"] is None:
+                res = ("mismatch", "missing", "", "", "")
+            else:
+                res = compare_values(sv, sat, sst, lean)
+            row["values"].append({
+                "name": name, "run": "zero" if key == "zero" else Path(key).name,
+                "verdict": res[0], "kind": res[1], "where": res[2], "sea_run": res[3],
+                "lean": res[4], "flags": flags, "sea_n": len(sv),
+                "lean_n": len(lean["vals"]) if lean else 0})
+        z = runs.get("zero") or {"status": "missing", "detail": ""}
+        row["detail"] = z["detail"]
+        row["lean"] = lean_status(z["status"], z["detail"])
+        lean_in = {k: (r["status"] or "missing", r["detail"]) for k, r in runs.items()}
+    else:
+        m = re.search(r"^status: \S+ \((.*)\)$", so, re.M)
+        row["detail"] = m.group(1) if m else ""
+        row["lean"] = lean_status(st, row["detail"])
+        lean_in = {m.group(1): (m.group(2), m.group(3) or "")
+                   for m in re.finditer(r"^input (\S+) status: (\S+)(?: \((.*)\))?$", so, re.M)}
+    row["verdict"] = "match" if row["lean"] == row["sea_run"] else "mismatch"
     for path, (sr, flags) in fuzz.items():
         ls, detail = lean_in.get(path, ("missing", ""))
         ls = lean_status(ls, detail)
@@ -214,6 +317,8 @@ def main():
     ap.add_argument("--only", default="")
     ap.add_argument("--timeout", type=int, default=600)
     ap.add_argument("--fuzz", type=int, default=0)
+    ap.add_argument("--values", action="store_true",
+                    help="compare value traces (sea-bed-gen --trace, sea-run --trace)")
     args = ap.parse_args()
 
     sea_bin = os.environ.get("SEA_BIN") or die("set SEA_BIN to the directory with sea-opt and sea-run")
@@ -224,6 +329,7 @@ def main():
         "lake": os.environ.get("LAKE") or shutil.which("lake") or die("lake not found: set LAKE"),
         "timeout": args.timeout,
         "fuzz": args.fuzz,
+        "values": args.values,
     }
     if not Path(cfg["gen"]).exists():
         die(f"{cfg['gen']} not found: run `lake build sea-bed-gen` or set SEA_BED_GEN")
@@ -296,6 +402,33 @@ def main():
             if x["verdict"] == "mismatch":
                 print(f"  fuzz mismatch {x['name']} {x['input']}: sea-run {x['sea_run']}, "
                       f"lean {x['lean']} ({x['detail']})")
+    vs = [v for r in rows for v in r["values"]]
+    if args.values:
+        vcols = ["name", "run", "verdict", "kind", "where", "sea_run", "lean", "flags",
+                 "sea_n", "lean_n"]
+        with open(out / "values.tsv", "w") as f:
+            f.write("\t".join(vcols) + "\n")
+            for x in vs:
+                f.write("\t".join(str(x[c]).replace("\t", " ") for c in vcols) + "\n")
+        from collections import Counter
+        for label, sel in (("zero-oracle runs", [v for v in vs if v["run"] == "zero"]),
+                           ("fuzz runs", [v for v in vs if v["run"] != "zero"])):
+            clean = [v for v in sel if not v["flags"]]
+            flg = [v for v in sel if v["flags"]]
+            print(f"values, {label} {len(sel)}: matching "
+                  f"{sum(v['verdict'] == 'match' for v in clean)}  mismatching "
+                  f"{sum(v['verdict'] == 'mismatch' for v in clean)}  flagged {len(flg)} "
+                  f"(matching {sum(v['verdict'] == 'match' for v in flg)})  "
+                  f"values compared {sum(min(v['sea_n'], v['lean_n']) for v in clean)}")
+        kinds = Counter((v["kind"], "flagged" if v["flags"] else "clean")
+                        for v in vs if v["verdict"] == "mismatch")
+        if kinds:
+            print("  divergences by kind: " + ", ".join(f"{k} ({c}) {n}"
+                                                        for (k, c), n in kinds.most_common()))
+        for v in vs:
+            if v["verdict"] == "mismatch" and not v["flags"]:
+                print(f"  value mismatch {v['name']} {v['run']}: {v['kind']} {v['where']}: "
+                      f"sea-run {v['sea_run']!r}, lean {v['lean']!r}")
     unsupported = {}
     for r in rows:
         if r["verdict"] == "unsupported":

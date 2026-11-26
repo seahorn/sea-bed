@@ -103,6 +103,8 @@ inductive Stmt where
   | check (site : Nat) (c : String)
   /-- The terminator: the block's last expression. -/
   | term (e : String)
+  /-- Trace mode: log the block argument `x`, at `loc`. -/
+  | observe (loc : String) (x : String)
 
 /-- The generator's state for one program: the type of every value, the
 assert counter, and the problems found. -/
@@ -454,6 +456,7 @@ def Stmt.line : Stmt → String
   | .assume c => s!"Sea.assume {c}"
   | .check k c => s!"Sea.check {k} {c}"
   | .term e => e
+  | .observe l x => s!"Sea.observe {repr l} {x}"
 
 /-- The default precondition of a join from its statements: the weakest
 precondition of its leading pure ops, assumes and asserts for the
@@ -500,6 +503,26 @@ def wrapWords (first : String) (items : Array String) (indent : String) (last : 
   else cur := cur ++ last
   return "\n".intercalate (lines.push cur).toList
 
+/-- A location as a trace prints it, `"<line>:<col>"`. -/
+def locText (l : Nat × Nat) : String := s!"{l.1}:{l.2}"
+
+/-- A statement in trace mode (`SeaBed.Deep.Trace`), at location `loc`.
+`sea-run --trace` prints integers and pointers, not memory versions: a
+pure op logs its value (`Sea.val`) unless it is a memory; an op with an
+effect records its location, and logs its value unless it is a memory
+(`Sea.traced`, `Sea.step`). The result is one statement, as in the
+plain program. A value that is not logged this way makes the traces of
+a run differ in length, which the conformance driver reports. -/
+def Stmt.traced (loc : String) : Stmt → Stmt
+  | .pure x t e => if t == "Mem" then .pure x t e else .bind x t s!"Sea.val {repr loc} ({e})"
+  | .bind x t e =>
+    let f := if t == "Mem" then "Sea.step" else "Sea.traced"
+    .bind x t s!"{f} {repr loc} ({e})"
+  | .eff e => .eff s!"Sea.step {repr loc} ({e})"
+  | .assume c => .eff s!"Sea.step {repr loc} (Sea.assume {c})"
+  | .check k c => .eff s!"Sea.step {repr loc} (Sea.check {k} {c})"
+  | s => s
+
 /-- The generated Lean for one program, or the problems that prevent it. -/
 structure GenResult where
   /-- The Lean source, when the program is supported. -/
@@ -510,8 +533,18 @@ structure GenResult where
   joins : Nat
 
 /-- Generate the Lean file of a program. `modName` is the namespace of
-the program's definitions. -/
-def genProgram (p : Program) (modName : String) : GenResult := Id.run do
+the program's definitions.
+
+With `trace`, the file prints the run's values as `sea-run --trace`
+does (`SeaBed.Deep.Trace`): the blocks are written in the trace monad
+`SeaTr`, each op is wrapped with its location (`Stmt.traced`), so that
+its value is logged where it is defined and an op that ends the run is
+known; block arguments are logged with `Sea.observe` on entry to their
+block (integers first, then pointers, as sea-run binds them). The join
+contracts are left out (they are stated over `Sea`), and the `#eval`s
+print the traces.
+Without `trace` the output is as before. -/
+def genProgram (p : Program) (modName : String) (trace : Bool := false) : GenResult := Id.run do
   let act : GenM (Option String × Nat × Nat) := do
     let mut infos : Std.HashMap String BlockInfo := {}
     for b in p.blocks do
@@ -550,8 +583,15 @@ def genProgram (p : Program) (modName : String) : GenResult := Id.run do
     for b in p.blocks do
       if !reach.contains b.label then continue
       let mut ss := #[]
+      if trace then
+        -- sea-run binds the integer arguments first, then the pointers
+        let args := b.args.zip (b.argLocs.map locText)
+        for ((n, _), l) in args.filter (fun ((_, t), _) => t matches .int _) ++
+            args.filter (fun ((_, t), _) => t matches .ptr _) do
+          ss := ss.push (.observe l (valName n))
       for op in b.ops.pop do
-        ss := ss.push (← opStmt op)
+        let st ← opStmt op
+        ss := ss.push (if trace then st.traced (locText op.loc) else st)
       stmts := stmts.insert b.label ss
     if !(← get).errors.isEmpty then return (none, order.size, 0)
     let types := (← get).types
@@ -574,11 +614,14 @@ def genProgram (p : Program) (modName : String) : GenResult := Id.run do
         | "sea.br", #[(s, as)] => (call "  " s as).drop 2 |>.toString
         | "sea.cond_br", #[(s, as), (f, bs)] =>
           s!"if {valName (term.operands[0]?.getD "?")} then\n{call "    " s as}\n  else\n{call "    " f bs}"
-        | "sea.unreachable", _ => "Sea.unreachable"
-        | _, _ => "pure ()"
+        | "sea.unreachable", _ =>
+          if trace then s!"Sea.step {repr (locText term.loc)} Sea.unreachable"
+          else "Sea.unreachable"
+        | _, _ => if trace then s!"Sea.step {repr (locText term.loc)} (pure ())" else "pure ()"
       let ss := (stmts.getD l #[]).push (.term termExpr)
       let ps := params l
-      let head := wrapWords s!"def {blockName l}" ps "    " " : Sea Unit := do"
+      let head := wrapWords s!"def {blockName l}" ps "    "
+        (if trace then " : SeaTr Unit := do" else " : Sea Unit := do")
       let argText := if bi.block.args.isEmpty then "" else
         "(" ++ ", ".intercalate (bi.block.args.toList.map fun (n, _) => "%" ++ n) ++ ")"
       out := out.push s!"/-- `^{l}{argText}`. -/"
@@ -586,8 +629,8 @@ def genProgram (p : Program) (modName : String) : GenResult := Id.run do
       for s in ss do
         out := out.push ("  " ++ s.line)
       out := out.push ""
-      if preds.getD l 0 ≥ 2 then
-        joins := joins + 1
+      if preds.getD l 0 ≥ 2 then joins := joins + 1
+      if preds.getD l 0 ≥ 2 && !trace then
         let pn := paramNames l
         let app := wrapWords "" pn "      "
         out := out.push s!"/-- The default precondition of the join `^{l}`: its leading asserts and assumes. -/"
@@ -606,7 +649,8 @@ def genProgram (p : Program) (modName : String) : GenResult := Id.run do
       "import SeaBed.Shallow.Blocks",
       "import SeaBed.Shallow.Ops",
       "import SeaBed.Shallow.MemOps",
-      "import SeaBed.Deep.Inputs",
+      "import SeaBed.Deep.Inputs"] ++
+      (if trace then #["import SeaBed.Deep.Trace"] else #[]) ++ #[
       "",
       "set_option maxRecDepth 100000",
       "set_option maxHeartbeats 0",
@@ -616,7 +660,13 @@ def genProgram (p : Program) (modName : String) : GenResult := Id.run do
       "",
       "open SeaBed Std.WP Lean.Order",
       ""]
-    let footer := #[
+    let footer := if trace then #[
+      "-- The traced runs: the all-zero oracle (sea-run's `--missing=zero`), then",
+      "-- the sea-run input files named by $SEA_BED_INPUTS, if set.",
+      s!"#eval Sea.reportTraces {blockName entry.label}",
+      "",
+      s!"end SeaBed.Gen.{modName}",
+      ""] else #[
       "-- The run on the all-zero oracle (sea-run's `--missing=zero`).",
       s!"#eval IO.println (Sea.report {blockName entry.label} Oracle.zero)",
       "-- The runs on the sea-run input files named by $SEA_BED_INPUTS, if set.",

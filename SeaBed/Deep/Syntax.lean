@@ -52,16 +52,24 @@ inductive Attr where
 
 mutual
 /-- A block: its label, its arguments (name and type), and its ops. The
-last op is the terminator. -/
+last op is the terminator. `argLocs` holds the line and column of each
+argument's `%` in the input, in the order of `args` (see `Op.loc`). -/
 structure Block where
   label : String
   args : Array (String × Ty)
   ops : Array Op
+  argLocs : Array (Nat × Nat) := #[]
 
 /-- An op in generic form:
 `%r0, %r1 = "name"(%a, %b)[^s0, ^s1] <{props}> ({regions}) {attrs} : (types) -> (types)`.
 `props` are the inherent attributes (`<{...}>`), `attrs` the discardable
-ones (`{...}`). A region is its list of blocks. -/
+ones (`{...}`). A region is its list of blocks.
+
+`loc` is the line and column (both from 1, the column in bytes) of the
+op's quoted name in the input. MLIR gives an op parsed without an
+explicit `loc(...)` this position as its location, so `loc` names the op
+the way `sea-run` does when it runs the same file (its `value:` and `at:`
+lines). An explicit `loc(...)` in the input is skipped, not read. -/
 structure Op where
   results : Array String
   name : String
@@ -72,10 +80,11 @@ structure Op where
   regions : Array (Array Block)
   operandTypes : Array Ty
   resultTypes : Array Ty
+  loc : Nat × Nat := (0, 0)
 end
 
-instance : Inhabited Op := ⟨⟨#[], "", #[], #[], #[], #[], #[], #[], #[]⟩⟩
-instance : Inhabited Block := ⟨⟨"", #[], #[]⟩⟩
+instance : Inhabited Op := ⟨⟨#[], "", #[], #[], #[], #[], #[], #[], #[], (0, 0)⟩⟩
+instance : Inhabited Block := ⟨⟨"", #[], #[], #[]⟩⟩
 
 /-- The value of property or attribute `key`, properties first. -/
 def Op.attr? (op : Op) (key : String) : Option Attr :=

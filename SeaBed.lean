@@ -7,8 +7,10 @@ import SeaBed.Deep.Syntax
 import SeaBed.Deep.Parse
 import SeaBed.Deep.Gen
 import SeaBed.Deep.Inputs
+import SeaBed.Deep.Trace
 import SeaBed.Tests.PtrMem
 import SeaBed.Tests.Gen
+import SeaBed.Tests.Trace
 import SeaBed.Examples.StoreLoad
 import SeaBed.Examples.Join
 import SeaBed.Examples.Diamonds

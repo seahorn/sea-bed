@@ -14,40 +14,59 @@ and every part but the name, the operand list and the type is optional.
 Attribute values and types it does not decode are kept as text
 (`Attr.other`, `Ty.other`), so an unknown op or attribute is never a parse
 error: deciding what to do with it is the generator's job. Line comments
-(`// ...`) and locations (`loc(...)`) are skipped.
+(`// ...`) and locations (`loc(...)`) are skipped. The position of each
+op's name and of each block argument is recorded (`Op.loc`,
+`Block.argLocs`): it is the location MLIR gives them, which a value
+trace needs to name them as `sea-run --trace` does.
 -/
 
 namespace SeaBed.Deep
 
-/-- The parser monad: the input bytes, the position, and an error. -/
-abbrev P := ReaderT ByteArray (EStateM String Nat)
+/-- The parser's input: the UTF-8 bytes, and the offset of the first
+byte of each line (computed once, so that a position becomes a line and
+column by binary search). -/
+structure Src where
+  bytes : ByteArray
+  lines : Array Nat
+
+/-- The input `s` with its line table. -/
+def Src.ofBytes (s : ByteArray) : Src := Id.run do
+  let mut lines := #[0]
+  for i in [0:s.size] do
+    if s[i]! == 10 then lines := lines.push (i + 1)
+  return ⟨s, lines⟩
+
+/-- The line and column (both from 1) of byte offset `pos`. The column
+counts bytes, as MLIR's locations do. -/
+def Src.lineCol (s : Src) (pos : Nat) : Nat × Nat := Id.run do
+  -- the last line start at or before `pos`: lines[lo] ≤ pos < lines[hi]
+  let mut lo := 0
+  let mut hi := s.lines.size
+  while lo + 1 < hi do
+    let mid := (lo + hi) / 2
+    if s.lines[mid]! ≤ pos then lo := mid else hi := mid
+  return (lo + 1, pos - s.lines[lo]! + 1)
+
+/-- The parser monad: the input, the position, and an error. -/
+abbrev P := ReaderT Src (EStateM String Nat)
 
 namespace P
 
 @[inline] def peek : P UInt8 := fun s pos =>
-  .ok (if h : pos < s.size then s[pos] else 0) pos
+  .ok (if h : pos < s.bytes.size then s.bytes[pos] else 0) pos
 
 @[inline] def peekAt (k : Nat) : P UInt8 := fun s pos =>
-  .ok (if h : pos + k < s.size then s[pos + k] else 0) pos
+  .ok (if h : pos + k < s.bytes.size then s.bytes[pos + k] else 0) pos
 
 @[inline] def advance (k : Nat := 1) : P Unit := fun _ pos => .ok () (pos + k)
 
-@[inline] def atEnd : P Bool := fun s pos => .ok (pos ≥ s.size) pos
+@[inline] def atEnd : P Bool := fun s pos => .ok (pos ≥ s.bytes.size) pos
 
-/-- The line and column of the position, for error messages. -/
-def lineCol (s : ByteArray) (pos : Nat) : Nat × Nat := Id.run do
-  let mut line := 1
-  let mut col := 1
-  for i in [0:min pos s.size] do
-    if s[i]! == 10 then
-      line := line + 1
-      col := 1
-    else
-      col := col + 1
-  return (line, col)
+/-- The line and column of the current position. -/
+def here : P (Nat × Nat) := fun s pos => .ok (s.lineCol pos) pos
 
 def fail (msg : String) : P α := fun s pos =>
-  let (l, c) := lineCol s pos
+  let (l, c) := s.lineCol pos
   .error s!"{l}:{c}: {msg}" pos
 
 @[inline] def isSpace (c : UInt8) : Bool := c == 32 || c == 10 || c == 9 || c == 13
@@ -67,7 +86,7 @@ where
 
 /-- The text of bytes `[a, b)`. -/
 def slice (a b : Nat) : P String := fun s pos =>
-  .ok (String.fromUTF8! (s.extract a b)) pos
+  .ok (String.fromUTF8! (s.bytes.extract a b)) pos
 
 def getPos : P Nat := fun _ pos => .ok pos pos
 
@@ -329,6 +348,7 @@ partial def op : P Op := do
       if !(← accept ",") then break
     expect "="
   ws
+  let loc ← here
   let name ← strLit
   expect "("
   let mut operands := #[]
@@ -356,7 +376,7 @@ partial def op : P Op := do
   let outs ← tyList
   skipLoc
   return { results, name, operands, successors := succs, props, attrs, regions,
-           operandTypes := ins, resultTypes := outs }
+           operandTypes := ins, resultTypes := outs, loc }
 
 /-- A region `{ blocks }`. The first block may be unlabelled; it is then
 named `bb0`. -/
@@ -365,6 +385,7 @@ partial def region : P (Array Block) := do
   let mut blocks : Array Block := #[]
   let mut label := "bb0"
   let mut args : Array (String × Ty) := #[]
+  let mut argLocs : Array (Nat × Nat) := #[]
   let mut ops : Array Op := #[]
   let mut started := false
   repeat
@@ -375,14 +396,17 @@ partial def region : P (Array Block) := do
       break
     if c == 94 then
       if started || !ops.isEmpty then
-        blocks := blocks.push ⟨label, args, ops⟩
+        blocks := blocks.push ⟨label, args, ops, argLocs⟩
       advance
       label ← ident
       args := #[]
+      argLocs := #[]
       ops := #[]
       if (← accept "(") then
         if !(← accept ")") then
           repeat
+            ws
+            argLocs := argLocs.push (← here)
             let n ← valueName
             expect ":"
             let t ← ty
@@ -397,7 +421,7 @@ partial def region : P (Array Block) := do
     else
       ops := ops.push (← op)
       started := true
-  if started then blocks := blocks.push ⟨label, args, ops⟩
+  if started then blocks := blocks.push ⟨label, args, ops, argLocs⟩
   return blocks
 end
 
@@ -414,7 +438,7 @@ end P
 
 /-- Parse the generic form of a module into its top-level ops. -/
 def parseOps (input : String) : Except String (Array Op) :=
-  match (P.file.run input.toUTF8).run 0 with
+  match (P.file.run (Src.ofBytes input.toUTF8)).run 0 with
   | .ok ops _ => .ok ops
   | .error e _ => .error e
 
