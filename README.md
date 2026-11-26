@@ -122,8 +122,9 @@ A program goes from text to meaning in three steps:
 2. `SeaBed.Deep.Check` resolves it into the core (`Core.lean`): every SSA
    value gets a slot number, every block an index, and every op is
    decoded once into a constructor of `PureOp` or `EffOp` with its
-   widths, sites and predicate. It accepts what the generator accepts
-   and reports the same problems.
+   widths, sites and predicate. It reports the problems the generator
+   reports, and checks the types of operands, results and branch
+   arguments, which the Lean elaborator checks on the generated file.
 3. `Prog.denote : Prog → Sea Unit` (`Denote.lean`) is the meaning:
    every op is the shallow op the generator writes for it, applied the
    same way, and `Program.denote` composes the three steps.
@@ -132,12 +133,19 @@ The choices, and why:
 
 - **Values are dynamically typed.** The environment is an array of
   `Val`, a sum of the shallow types (`Bool` for `i1`, `BitVec w`, `Ptr`,
-  `Mem`). The checker gives every value a type; the denotation still
-  tests the kind of each operand, and a wrong kind ends the run as
-  `stuck`, which sea-run cannot reach and a comparison reports. An
-  intrinsically typed core would make those tests disappear, but its
-  typed contexts would have to be built and indexed at run time, for
-  programs with hundreds of thousands of values.
+  `Mem`) and `poison`, the value of a slot nothing has written. The
+  checker checks the types the denotation relies on: the kind and width
+  of every operand and result of an op, the number and types of the
+  values a branch passes, the `i1` condition of `sea.cond_br`, that
+  every successor is a block, and that every use of a value follows its
+  definition in its block or is dominated by it. The denotation still
+  tests the kind of each operand; a wrong kind, a `poison` operand or a
+  branch to a block that does not exist ends the run as `stuck`, which
+  sea-run cannot reach and a comparison reports. For a checked program
+  that is a checker bug. An intrinsically typed core would make those
+  tests disappear, but its typed contexts would have to be built and
+  indexed at run time, for programs with hundreds of thousands of
+  values.
 - **Blocks recurse on fuel.** The checker rejects loops, so a run visits
   at most as many blocks as the program has; the block function
   recurses structurally on that number, and running out is `stuck`. The

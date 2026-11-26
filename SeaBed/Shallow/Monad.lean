@@ -158,9 +158,14 @@ side of `Except`.
   it out.
 * `stuck`: the run reached a state that sea-run cannot reach: an access
   through a pointer whose object is not in the object table. This can only
-  come from a Lean program that builds a pointer by hand. It is kept
-  distinct, and it counts as a violation, so that a proof cannot pass
-  through it unnoticed.
+  come from a Lean program that builds a pointer by hand. In the
+  denotation of an imported program (`SeaBed.Deep.Denote`) it is also
+  the end of a run that meets an operand of the wrong kind, reads a slot
+  that nothing wrote, branches to a block the program does not have, or
+  runs out of fuel; the checker (`SeaBed.Deep.Check`) rejects the
+  programs that would, so there it is the trace of a checker bug. It is
+  kept distinct, and it counts as a violation, so that a proof cannot
+  pass through it unnoticed.
 
 sea-run's `step-limit` and its `layout` errors have no constructor yet:
 this slice has no loops and no word layouts. The `limit` errors that come

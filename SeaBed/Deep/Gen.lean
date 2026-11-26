@@ -426,14 +426,15 @@ def blockInfo (b : Block) : GenM BlockInfo := do
 
 /-- The blocks reachable from the entry, in postorder of a depth-first
 search (every block after its successors: a reverse topological order),
-or the label of a block on a cycle. -/
+or the problem that keeps it from existing: a loop (through a block on
+a cycle) or a branch to a label that is not a block of the program. -/
 partial def postorder (infos : Std.HashMap String BlockInfo) (entry : String) :
     Except String (Array String) := do
   let rec visit (l : String) (onPath : Std.HashSet String) (done : Std.HashSet String)
       (out : Array String) : Except String (Std.HashSet String × Array String) := do
     if done.contains l then return (done, out)
-    if onPath.contains l then throw l
-    let some bi := infos.get? l | return (done, out)
+    if onPath.contains l then throw s!"a loop through block {l}"
+    let some bi := infos.get? l | throw s!"a branch to an undefined block ^{l}"
     let mut d := done
     let mut o := out
     for (s, _) in bi.succs do
@@ -624,7 +625,7 @@ def genProgram (p : Program) (modName : String) (trace : Bool := false) (split :
       if (leanTy t).isNone then problem s!"value %{v} of unsupported type {t}"
     let order ← match postorder infos entry.label with
       | .ok o => pure o
-      | .error l => do problem s!"a loop through block {l}"; pure #[]
+      | .error m => do problem m; pure #[]
     -- predecessor counts over reachable blocks
     let mut preds : Std.HashMap String Nat := {}
     for l in order do

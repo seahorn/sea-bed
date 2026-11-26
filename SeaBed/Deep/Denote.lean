@@ -26,7 +26,8 @@ does not change the run.
 Programs have no loops (the checker rejects a cycle), so a run visits at
 most as many blocks as the program has. The block functions recurse on
 that count as fuel: each branch uses one unit, and running out is
-`stuck`, which a checked program never reaches. The recursion is
+`stuck`, which a checked program never reaches; so is a branch to a
+block index the program does not have. The recursion is
 structural, so the kernel can unfold a denotation, and the values a
 block uses from the blocks that dominate it are simply in the
 environment, where the generator passes them as parameters.
@@ -49,9 +50,12 @@ def bindParams : List Nat → List Val → Env → Env
   | _, _, env => env
 
 /-- Enter block `b` with the values of the slots `args` as its
-arguments. -/
+arguments. A block that does not exist binds nothing (the run of it is
+`stuck`). -/
 @[inline] def Prog.enter (p : Prog) (b : Nat) (args : List Nat) (env : Env) : Env :=
-  bindParams (p.blocks[b]!).params (env.gets args) env
+  match p.blocks[b]? with
+  | some blk => bindParams blk.params (env.gets args) env
+  | none => env
 
 /-- The empty environment of a program. -/
 def Prog.env0 (p : Prog) : Env := Array.replicate p.slots default
@@ -76,18 +80,20 @@ def denoteBody : List Instr → Env → (Env → Sea Unit) → Sea Unit
 def Prog.denoteBlocks (p : Prog) : (fuel : Nat) → (b : Nat) → Env → Sea Unit
   | 0, _, _ => fun _ _ => .error .stuck
   | fuel + 1, b, env =>
-    let blk := p.blocks[b]!
-    denoteBody blk.body env fun env =>
-      match blk.term with
-      | .halt _ => pure ()
-      | .unreachable _ => Sea.unreachable
-      | .br d args => p.denoteBlocks fuel d (p.enter d args env)
-      | .condBr c tb ta fb fa =>
-        match env[c]! with
-        | .bool b =>
-          if b then p.denoteBlocks fuel tb (p.enter tb ta env)
-          else p.denoteBlocks fuel fb (p.enter fb fa env)
-        | _ => fun _ _ => .error .stuck
+    match p.blocks[b]? with
+    | none => fun _ _ => .error .stuck
+    | some blk =>
+      denoteBody blk.body env fun env =>
+        match blk.term with
+        | .halt _ => pure ()
+        | .unreachable _ => Sea.unreachable
+        | .br d args => p.denoteBlocks fuel d (p.enter d args env)
+        | .condBr c tb ta fb fa =>
+          match env[c]! with
+          | .bool b =>
+            if b then p.denoteBlocks fuel tb (p.enter tb ta env)
+            else p.denoteBlocks fuel fb (p.enter fb fa env)
+          | _ => fun _ _ => .error .stuck
 
 /-- The denotation of a program: its run from the entry block. -/
 def Prog.denote (p : Prog) : Sea Unit := p.denoteBlocks p.blocks.size 0 p.env0
@@ -120,20 +126,22 @@ def Prog.runBlocks (p : Prog) :
     (fuel : Nat) → (b : Nat) → Env → Oracle → ObjTable → Except Outcome (Unit × ObjTable)
   | 0, _, _, _, _ => .error .stuck
   | fuel + 1, b, env, o, t =>
-    let blk := p.blocks[b]!
-    match runBody blk.body env o t with
-    | .error e => .error e
-    | .ok (env, t) =>
-      match blk.term with
-      | .halt _ => .ok ((), t)
-      | .unreachable _ => Sea.unreachable o t
-      | .br d args => p.runBlocks fuel d (p.enter d args env) o t
-      | .condBr c tb ta fb fa =>
-        match env[c]! with
-        | .bool b =>
-          if b then p.runBlocks fuel tb (p.enter tb ta env) o t
-          else p.runBlocks fuel fb (p.enter fb fa env) o t
-        | _ => .error .stuck
+    match p.blocks[b]? with
+    | none => .error .stuck
+    | some blk =>
+      match runBody blk.body env o t with
+      | .error e => .error e
+      | .ok (env, t) =>
+        match blk.term with
+        | .halt _ => .ok ((), t)
+        | .unreachable _ => Sea.unreachable o t
+        | .br d args => p.runBlocks fuel d (p.enter d args env) o t
+        | .condBr c tb ta fb fa =>
+          match env[c]! with
+          | .bool b =>
+            if b then p.runBlocks fuel tb (p.enter tb ta env) o t
+            else p.runBlocks fuel fb (p.enter fb fa env) o t
+          | _ => .error .stuck
 
 /-- The evaluator: the run of a program from the entry block. -/
 def Prog.run (p : Prog) (o : Oracle) (t : ObjTable) : Except Outcome (Unit × ObjTable) :=
@@ -177,21 +185,25 @@ theorem Prog.runBlocks_eq_denoteBlocks (p : Prog) (fuel b : Nat) (env : Env) (o 
   induction fuel generalizing b env t with
   | zero => rfl
   | succ fuel ih =>
-    simp only [runBlocks, denoteBlocks, denoteBody_eq, andThen]
-    cases runBody (p.blocks[b]!).body env o t with
-    | error e => rfl
-    | ok r =>
-      obtain ⟨env', t'⟩ := r
-      simp only
-      cases (p.blocks[b]!).term with
-      | halt => rfl
-      | unreachable => rfl
-      | br d args => exact ih ..
-      | condBr c tb ta fb fa =>
+    simp only [runBlocks, denoteBlocks]
+    cases p.blocks[b]? with
+    | none => rfl
+    | some blk =>
+      simp only [denoteBody_eq, andThen]
+      cases runBody blk.body env o t with
+      | error e => rfl
+      | ok r =>
+        obtain ⟨env', t'⟩ := r
         simp only
-        cases env'[c]! with
-        | bool b => cases b <;> simp [ih]
-        | _ => rfl
+        cases blk.term with
+        | halt => rfl
+        | unreachable => rfl
+        | br d args => exact ih ..
+        | condBr c tb ta fb fa =>
+          simp only
+          cases env'[c]! with
+          | bool b => cases b <;> simp [ih]
+          | _ => rfl
 
 /-- The evaluator computes the denotation. -/
 theorem Prog.run_eq_denote (p : Prog) : p.run = p.denote := by
@@ -238,20 +250,22 @@ def Prog.runBlocksTr (p : Prog) : (fuel : Nat) → (b : Nat) → Env → Oracle 
     TraceLog → Except Outcome (Unit × ObjTable) × TraceLog
   | 0, _, _, _, _, l => (.error .stuck, l)
   | fuel + 1, b, env, o, t, l =>
-    let blk := p.blocks[b]!
-    match runBodyTr blk.body env o t (logArgs env t blk.observe l) with
-    | (.error e, l) => (.error e, l)
-    | (.ok (env, t), l) =>
-      match blk.term with
-      | .halt loc => (.ok ((), t), { l with last := loc })
-      | .unreachable loc => (Sea.unreachable o t, { l with last := loc })
-      | .br d args => p.runBlocksTr fuel d (p.enter d args env) o t l
-      | .condBr c tb ta fb fa =>
-        match env[c]! with
-        | .bool b =>
-          if b then p.runBlocksTr fuel tb (p.enter tb ta env) o t l
-          else p.runBlocksTr fuel fb (p.enter fb fa env) o t l
-        | _ => (.error .stuck, l)
+    match p.blocks[b]? with
+    | none => (.error .stuck, l)
+    | some blk =>
+      match runBodyTr blk.body env o t (logArgs env t blk.observe l) with
+      | (.error e, l) => (.error e, l)
+      | (.ok (env, t), l) =>
+        match blk.term with
+        | .halt loc => (.ok ((), t), { l with last := loc })
+        | .unreachable loc => (Sea.unreachable o t, { l with last := loc })
+        | .br d args => p.runBlocksTr fuel d (p.enter d args env) o t l
+        | .condBr c tb ta fb fa =>
+          match env[c]! with
+          | .bool b =>
+            if b then p.runBlocksTr fuel tb (p.enter tb ta env) o t l
+            else p.runBlocksTr fuel fb (p.enter fb fa env) o t l
+          | _ => (.error .stuck, l)
 
 /-- The traced run of a program, in the trace monad. -/
 def Prog.runTr (p : Prog) : SeaTr Unit := fun o t l =>
@@ -287,25 +301,29 @@ theorem Prog.runBlocksTr_fst (p : Prog) (fuel b : Nat) (env : Env) (o : Oracle)
   | zero => rfl
   | succ fuel ih =>
     simp only [runBlocksTr, runBlocks]
-    have h := runBodyTr_fst (p.blocks[b]!).body env o t (logArgs env t (p.blocks[b]!).observe l)
-    revert h
-    cases runBodyTr (p.blocks[b]!).body env o t (logArgs env t (p.blocks[b]!).observe l) with
-    | mk r l' =>
-      intro h
-      simp only at h
-      subst h
-      cases runBody (p.blocks[b]!).body env o t with
-      | error e => rfl
-      | ok r =>
-        obtain ⟨env', t'⟩ := r
-        simp only
-        split
-        · rfl
-        · rfl
-        · exact ih ..
-        · split
-          · split <;> exact ih ..
+    cases p.blocks[b]? with
+    | none => rfl
+    | some blk =>
+      simp only
+      have h := runBodyTr_fst blk.body env o t (logArgs env t blk.observe l)
+      revert h
+      cases runBodyTr blk.body env o t (logArgs env t blk.observe l) with
+      | mk r l' =>
+        intro h
+        simp only at h
+        subst h
+        cases runBody blk.body env o t with
+        | error e => rfl
+        | ok r =>
+          obtain ⟨env', t'⟩ := r
+          simp only
+          split
           · rfl
+          · rfl
+          · exact ih ..
+          · split
+            · split <;> exact ih ..
+            · rfl
 
 /-- The traced run has the outcome of the denotation: the trace only
 observes. -/

@@ -17,14 +17,22 @@ shallow embedding does not cover.
 
 A run keeps its SSA values in an environment, an array of `Val` indexed
 by slot. `Val` is a sum of the shallow types: `Bool` for `i1`,
-`BitVec w` for `iN`, `Ptr`, `Mem`. The checker gives every value one of
-these types, so a well-checked program never meets a value of the wrong
-kind; the denotation still tests each one, and a value of the wrong kind
-ends the run as `stuck` (an outcome sea-run cannot reach, which a
-comparison with sea-run reports). An intrinsically typed core (typed
-SSA contexts) would make those tests disappear, but the contexts would
-have to be built and indexed at run time, for programs with hundreds of
-thousands of values.
+`BitVec w` for `iN`, `Ptr`, `Mem`, and `poison`, the value of a slot
+that nothing has written. The checker (`SeaBed.Deep.Check`) checks what
+makes these tests pass for a program it accepts: every operand of an op
+has the type the op expects (kind and width), every branch passes as
+many values as its target has arguments, of their types, the condition
+of a `sea.cond_br` is an `i1`, every successor is a block of the
+program, and every use of a value comes after its definition in the
+same block or in a block that dominates it. The denotation still tests
+the kind of each operand, and a value of the wrong kind, a `poison`
+(a slot read before it is written), or a branch to a block the program
+does not have ends the run as `stuck` (an outcome sea-run cannot reach,
+which a comparison with sea-run reports). These are the run-time traces
+of a checker bug, not outcomes of a checked program. An intrinsically
+typed core (typed SSA contexts) would make those tests disappear, but
+the contexts would have to be built and indexed at run time, for
+programs with hundreds of thousands of values.
 
 ## The meaning of each op
 
@@ -49,15 +57,22 @@ inductive Val where
   | ptr (p : Ptr)
   /-- A `!sea.mem<!sea.ptr<64>, i8>`. -/
   | mem (m : Mem)
+  /-- No value: a slot that nothing has written. Every operand test
+  fails on it, so reading it ends the run as `stuck`. -/
+  | poison
 
-instance : Inhabited Val := ⟨.bool false⟩
+/-- The default value is `poison`, so that a read of a slot that was
+never written, or of a slot out of range (`env[i]!`), is `stuck` and not
+a value of some type. -/
+instance : Inhabited Val := ⟨.poison⟩
 
 instance : Repr Val where
   reprPrec v n := Repr.addAppParen (match v with
     | .bool b => s!"Val.bool {b}"
     | .bv w x => s!"Val.bv {w} {x.toNat}#{w}"
     | .ptr p => s!"Val.ptr {reprArg p}"
-    | .mem _ => "Val.mem _") n
+    | .mem _ => "Val.mem _"
+    | .poison => "Val.poison") n
 
 /-- Equality of values that a program can hold as a constant (memories
 are never equal). -/
@@ -120,6 +135,7 @@ def render (t : ObjTable) : Val → String
   | .bv _ x => TraceValue.render t x
   | .ptr p => TraceValue.render t p
   | .mem _ => "<mem>"
+  | .poison => "<poison>"
 
 end Val
 
@@ -177,8 +193,6 @@ def OvfK.eval {w : Nat} : OvfK → BitVec w → BitVec w → Bool
   | .umul, x, y => BitVec.umulOverflow x y
   | .smul, x, y => BitVec.smulOverflow x y
 
-deriving instance BEq for Sea.Pred
-
 /-- The kind of a value, for `sea.select`. -/
 inductive Kind where
   | bool | bv (w : Nat) | ptr | mem
@@ -218,7 +232,8 @@ inductive PureOp where
   | ptrAdd
   | ptrBase
   /-- `sea.ptr.index %p, %i...`: the stride of each index, then the
-  constant offset. -/
+  constant offset. The offset is added as `BitVec.ofInt 64 c` (the
+  generator's `c#64` for `c ≥ 0`: the same value, not the same term). -/
   | ptrIndex (strides : List Int) (c : Int)
   | ptrEq
   | ptrNe
@@ -226,7 +241,10 @@ inductive PureOp where
   | resetModified
   deriving Repr, BEq
 
-/-- `x * stride` as the generator writes a term of `sea.ptr.index`. -/
+/-- A term `x * stride` of `sea.ptr.index`, `x` alone for stride 1, as
+the generator writes it. The stride is the constant `BitVec.ofInt 64 s`;
+the generator writes `s#64` for a non-negative stride, a different term
+with the same value (the kernel unfolds both to the same literal). -/
 def indexTerm (x : BitVec 64) (s : Int) : BitVec 64 :=
   if s == 1 then x else x * BitVec.ofInt 64 s
 
