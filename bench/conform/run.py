@@ -46,7 +46,10 @@ Environment:
 
 Usage: bench/conform/run.py <family-dir> [--out DIR] [--jobs 4] [--fuzz N]
                             [--values] [--tier smoke,quick] [--only a,b]
-                            [--timeout 600] [--split 250] [--no-tail-closure]
+                            [--timeout 2400] [--split 250] [--no-tail-closure]
+--timeout is the elaboration limit per program in seconds; the largest
+programs need about 25 minutes and about 30 GB each, so run them with
+--jobs 1.
 --split N is passed to sea-bed-gen: a block of more than N statements is
 generated as a chain of defs of at most N statements each, which keeps
 the elaboration time of very long blocks (thousands of ops) in check; it
@@ -339,7 +342,7 @@ def main():
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--tier", default="")
     ap.add_argument("--only", default="")
-    ap.add_argument("--timeout", type=int, default=600)
+    ap.add_argument("--timeout", type=int, default=2400)
     ap.add_argument("--fuzz", type=int, default=0)
     ap.add_argument("--values", action="store_true",
                     help="compare value traces (sea-bed-gen --trace, sea-run --trace)")
