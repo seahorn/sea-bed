@@ -16,8 +16,8 @@ For each program `bench/arith/<name>.mlir` (ground truth in its header):
 
 Environment:
   SEA_BIN   directory with sea-vc and sea-run (required)
-  Z3        the z3 binary for the intblast columns (default: `z3` on PATH);
-            use the z3 that sea-vc links, so that the solver is the same
+  Z3        the z3 binary for the intblast columns (required); use the z3
+            that sea-vc links (intblast needs z3 >= 4.13)
   LAKE      lake (default: `lake` on PATH)
   LEAN_NUM_THREADS  passed to Lean (default here: 1 per job)
 
@@ -118,20 +118,26 @@ def col_seavc(b, T, tools):
     return r
 
 
-def smt2_query(b, tools, workdir):
-    out = subprocess.run([tools["sea-vc"], "--smt2", str(b["path"])],
-                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                         text=True, check=True).stdout
+def smt2_query(b, tools, workdir, tactic):
+    try:
+        out = subprocess.run([tools["sea-vc"], "--smt2", str(b["path"])],
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             text=True, check=True, timeout=120).stdout
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        return None
     i = out.find("; sea.smt2-dialect")
     if i < 0:
-        die(f"{b['name']}: no SMT-LIB in sea-vc --smt2 output")
-    f = Path(workdir) / f"{b['name']}.smt2"
+        return None
+    f = Path(workdir) / f"{b['name']}.{tactic}.smt2"
     f.write_text(out[i:])
     return f
 
 
 def col_intblast(b, T, tools, tactic, workdir):
-    q = smt2_query(b, tools, workdir)
+    q = smt2_query(b, tools, workdir, tactic)
+    if q is None:
+        return {"answer": "error", "time": 0.0, "intblast": False,
+                "detail": ["sea-vc --smt2 failed"]}
     params = INTBLAST + [f"tactic.default_tactic={tactic}"]
     out, t, killed, _ = run([tools["z3"], f"-T:{T}", "-st", str(q)] + params, T + GRACE)
     first = out.strip().splitlines()[0] if out.strip() else ""
@@ -139,11 +145,12 @@ def col_intblast(b, T, tools, tactic, workdir):
     # Evidence that the int-blasting solver ran: its arithmetic counters in
     # the statistics (printed when z3 answers), else, for a run that timed
     # out, the int-blasted terms (ubv_to_int) in a short verbose run.
-    engaged = bool(re.search(r":(arith|nlsat)-", out))
-    if not engaged:
+    # "intblast" records the kind of evidence: "stats", "trace", or None.
+    ev = "stats" if re.search(r":(arith|nlsat)-", out) else None
+    if ev is None:
         vout, _, _, _ = run([tools["z3"], "-T:3", "-v:10", str(q)] + params, 3 + GRACE)
-        engaged = "ubv_to_int" in vout
-    r = {"answer": ans, "time": t, "intblast": engaged}
+        ev = "trace" if "ubv_to_int" in vout else None
+    r = {"answer": ans, "time": t, "intblast": ev}
     if ans == "error":
         r["detail"] = out.strip().splitlines()[:2]
     return r
@@ -246,6 +253,7 @@ def main():
     ap.add_argument("--out", default=str(HERE / "results"),
                     help="path prefix of the .json and .md outputs")
     args = ap.parse_args()
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
 
     sea_bin = os.environ.get("SEA_BIN")
     if not sea_bin:
@@ -253,7 +261,7 @@ def main():
     tools = {
         "sea-vc": str(Path(sea_bin) / "sea-vc"),
         "sea-run": str(Path(sea_bin) / "sea-run"),
-        "z3": tool("z3", "Z3", "z3"),
+        "z3": os.environ.get("Z3") or die("set Z3 to the z3 binary that sea-vc links (intblast needs z3 >= 4.13)"),
         "lake": tool("lake", "LAKE", "lake"),
     }
     for k in ("sea-vc", "sea-run"):

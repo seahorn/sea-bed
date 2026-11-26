@@ -70,7 +70,7 @@ columns at 60 s: `ceil_div`, `div_div_assoc`, `fee_chain3`,
 
 ```sh
 export SEA_BIN=<sea-mlir build>/bin        # sea-vc and sea-run
-export Z3=<the z3 binary sea-vc links>      # for the intblast columns
+export Z3=<the z3 binary sea-vc links>      # required (intblast needs z3 >= 4.13)
 lake build                                  # the Lean programs
 bench/arith/run.py                          # all programs, all columns
 bench/arith/run.py --only ceil_div,sdiv_neg --columns sea-vc,intblast-smt
