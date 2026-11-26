@@ -96,9 +96,9 @@ Status: experimental.
   unflagged program or run mismatches. Flagged runs (memory versions,
   where the two may differ by design) are counted but do not fail it.
   The exit code is 3 when a program fails to parse or elaborate or a tool
-  errors; unsupported programs and elaboration timeouts are reported only. The default `--timeout` is 2400 s:
-  the largest programs need about 25 minutes and 30 GB each, so run them
-  with `--jobs 1`.
+  errors; unsupported programs and elaboration timeouts are reported
+  only. The default `--timeout` is 2400 s: the largest programs need
+  about 25 minutes and 30 GB each, so run them with `--jobs 1`.
 
 Not yet: `sea.free`, loops, word layouts, placement, structs, proofs of
 generated programs, and the denotation of the deep AST.
@@ -140,7 +140,8 @@ compiler, which turns each statement of a `do` block into a closure of
 the values still needed after it: a block that passes hundreds of values
 on to its successor (the unrolled array loops of a benchmark family)
 captured all of them at every statement, and compiling cost minutes.
-With the call built first, they are captured once, by `k`. The default is off; `run.py`
-passes it (`--no-tail-closure` to leave it out).
+With the call built first, they are captured once, by `k`. The
+default is off; `run.py` passes it (`--no-tail-closure` to leave it
+out).
 
 Lean 4.35, no dependencies.
