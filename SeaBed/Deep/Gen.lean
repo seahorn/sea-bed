@@ -50,7 +50,9 @@ outcome, are not carried over (sea-mlir e15adaa, `I:`
 lib/Interp/Interpreter.cpp, `S:` lib/Dialect/Sea/Semantics.cpp):
 `nsw` and `nuw` (S:191-228), the `align` and `src_align` of accesses
 (`checkAlign`, I:1150), and the `inbounds`, `nusw` and `nuw` promises of
-`sea.ptr.index` (I:1838-1865). An update without `inplace` is reported
+`sea.ptr.index` (I:1838-1865). sea-run also stops with an error when more
+than 65535 distinct broken `ptr.index` promise sets arise (I:2181-2187),
+which the embedding ignores. An update without `inplace` is reported
 as unsupported: sea-run refuses it (I:1576-1580), so there is nothing to
 compare with.
 
@@ -258,7 +260,8 @@ def opStmt (op : Op) : GenM Stmt := do
   | "sea.concat" => return .pure x lty s!"{← asBv (o 0)} ++ {← asBv (o 1)}"
   | "sea.extract" =>
     let w ← intWidth rty name
-    let low := (op.intAttr? "low").getD 0
+    let some low := op.intAttr? "low"
+      | problem "sea.extract without an integer low"; return .eff ""
     if w == 1 then return .pure x lty s!"{a 0}.getLsbD {low}"
     return .pure x lty s!"{a 0}.extractLsb' {low} {w}"
   | "sea.nondet" =>
@@ -274,7 +277,8 @@ def opStmt (op : Op) : GenM Stmt := do
   | "sea.ptr.add" => return .pure x lty s!"{a 0}.add {← asU64 (o 1)}"
   | "sea.ptr.base" => return .pure x lty s!"Ptr.mk {a 0}.obj 0"
   | "sea.ptr.index" =>
-    let c := (op.intAttr? "offset").getD 0
+    let some c := op.intAttr? "offset"
+      | problem "sea.ptr.index without an integer offset"; return .eff ""
     let strides := match op.attr? "strides" with
       | some (.array _ vs) => vs
       | _ => #[]
@@ -309,11 +313,14 @@ def opStmt (op : Op) : GenM Stmt := do
     if (← tyOf (o 0)) != .int 64 then problem "sea.ptr.from_int of a non-i64"
     return .bind x lty s!"Sea.ptrFromInt {a 0}"
   | "sea.global" =>
-    let n := match op.attr? "name" with | some (.sym s) => s | _ => "?"
-    let size := (op.intAttr? "size").getD 0
+    let some (.sym n) := op.attr? "name"
+      | problem "sea.global without a symbol name"; return .eff ""
+    let some size := op.intAttr? "size"
+      | problem "sea.global without an integer size"; return .eff ""
     return .bind x lty s!"Sea.global {repr n} {bvLit size 64}"
   | "sea.func_addr" =>
-    let n := match op.attr? "name" with | some (.sym s) => s | _ => "?"
+    let some (.sym n) := op.attr? "name"
+      | problem "sea.func_addr without a symbol name"; return .eff ""
     return .bind x lty s!"Sea.funcAddr {repr n}"
   | "sea.alloca" => return .bind x lty s!"Sea.alloca {← asU64 (o 0)} {← siteOf op}"
   | "sea.malloc" => return .bind x lty s!"Sea.malloc {← asU64 (o 0)} {← siteOf op}"
@@ -379,9 +386,11 @@ def succsOf (op : Op) : GenM (Array (String × Array String)) := do
   | "sea.br" =>
     return #[(op.successors[0]?.getD "?", op.operands)]
   | "sea.cond_br" =>
-    let seg := match op.attr? "operandSegmentSizes" with
-      | some (.array _ vs) => vs.map Int.toNat
-      | _ => #[1, 0, 0]
+    let seg ← match op.attr? "operandSegmentSizes" with
+      | some (.array _ vs) =>
+        if vs.size == 3 then pure (vs.map Int.toNat)
+        else do problem "sea.cond_br: operandSegmentSizes is not an array of 3"; pure #[1, 0, 0]
+      | _ => do problem "sea.cond_br without operandSegmentSizes"; pure #[1, 0, 0]
     let nt := seg[1]?.getD 0
     let t := op.operands.extract 1 (1 + nt)
     let f := op.operands.extract (1 + nt) op.operands.size

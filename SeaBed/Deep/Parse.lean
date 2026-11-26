@@ -299,7 +299,12 @@ def attrDict (close : String) : P (Array (String × Attr)) := do
 /-- A value name after `%`. -/
 def valueName : P String := do
   expect "%"
-  ident
+  let r ← ident
+  -- `%r#i`: result i of a multi-result op, named as the results are
+  if (← peek) == 35 && (← peekAt 1).toNat ≥ 48 && (← peekAt 1).toNat ≤ 57 then
+    advance
+    return s!"{r}#{← ident}"
+  return r
 
 /-- Skip a trailing `loc(...)`. -/
 def skipLoc : P Unit := do

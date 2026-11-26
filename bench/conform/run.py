@@ -38,6 +38,9 @@ Usage: bench/conform/run.py <family-dir> [--out DIR] [--jobs 4] [--fuzz N]
                             [--tier smoke,quick] [--only a,b] [--timeout 600]
 Writes DIR/results.tsv (one row per program), DIR/fuzz.tsv (one row per
 fuzz input) and prints the summary.
+The comparison is by end status only. It is not evidence that computed
+values agree: most fuzz runs end assume-blocked. A value-trace comparison
+is planned.
 DIR (default: .lake/conform/<family>) holds the generic forms and the
 generated Lean files; it is outside the sources.
 """
@@ -62,6 +65,18 @@ FLAG_WARNINGS = [
 ]
 
 
+# the messages of sea-run's Limit errors (the interpreter stops on a case
+# the semantics leaves open)
+LIMIT_MESSAGES = [
+    "exceeds the interpreter limit",
+    "pointer cell as an integer",
+    "one whole pointer",
+    "ptr.to_int",
+    "ptr.from_int",
+    "ordered ptr.cmp",
+]
+
+
 def die(msg):
     print(f"run.py: {msg}", file=sys.stderr)
     sys.exit(2)
@@ -80,7 +95,8 @@ def run(cmd, timeout, env=None, cwd=None):
 def status_of(text):
     """sea-run's status; an `error` is refined by its kind, read from the
     message (the text output does not print the kind): error:null,
-    error:oob, or error:limit for any other stop."""
+    error:oob, error:free, error:limit for the known limit messages, and
+    error:other for any other stop."""
     m = re.search(r"^status: (\S+)", text, re.M)
     if not m:
         return None
@@ -92,9 +108,12 @@ def status_of(text):
             return "error:null"
         if "out of bounds" in msg:
             return "error:oob"
-        if "after it was freed" in msg or "free" in msg:
+        if ("after it was freed" in msg or "double free of" in msg
+                or "free of a pointer that is not the start" in msg):
             return "error:free"
-        return "error:limit"
+        if any(k in msg for k in LIMIT_MESSAGES):
+            return "error:limit"
+        return "error:other"
     return st
 
 
@@ -160,7 +179,8 @@ def one(name, src, cfg):
     rc, so, se, dt = run([cfg["lake"], "env", "lean", str(lean_file)], cfg["timeout"],
                          env=env, cwd=ROOT)
     row["elab_s"] = f"{dt:.2f}"
-    st = status_of(so)
+    m = re.search(r"^status: (\S+)", so, re.M)  # the Lean word, not refined
+    st = m.group(1) if m else None
     if rc is None:
         row.update(verdict="elab-timeout")
         return row

@@ -78,7 +78,10 @@ Status: experimental.
   proved), and an `#eval` on the all-zero oracle.
 - `bench/conform/run.py`: generates, elaborates and runs every program of
   a benchmark family and compares the outcome with sea-run's, on the
-  all-zero oracle and on the inputs of a sea-run fuzzing corpus.
+  all-zero oracle and on the inputs of a sea-run fuzzing corpus. The
+  comparison is by end status only, so it is not evidence that computed
+  values agree: most fuzz runs end assume-blocked. A value-trace
+  comparison is planned.
 
 Not yet: `sea.free`, loops, word layouts, placement, structs, proofs of
 generated programs, and the denotation of the deep AST.

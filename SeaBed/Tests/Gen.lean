@@ -97,6 +97,20 @@ def loopGen : GenResult :=
 #guard loopGen.problems.contains "a loop through block bb1"
 #guard loopGen.problems.contains "unsupported op sea.frobnicate"
 
+-- A use `%0#1` of the second result of `%0:2` names the result as it is defined.
+def multiText : String := "
+\"sea.program\"() <{sym_name = \"multi\"}> ({
+  %0:2 = \"sea.frobnicate\"() : () -> (i8, i8)
+  %1 = \"sea.add\"(%0#0, %0#1) : (i8, i8) -> i8
+  \"sea.halt\"() : () -> ()
+}) : () -> ()
+"
+
+#guard match parsePrograms multiText with
+  | .ok #[p] => (p.blocks[0]!.ops[0]!).results == #["0#0", "0#1"] &&
+      (p.blocks[0]!.ops[1]!).operands == #["0#0", "0#1"]
+  | _ => false
+
 -- A parse error is reported with its position.
 #guard match parsePrograms "\"sea.program\"() ({" with
   | .error e => e.startsWith "1:"
