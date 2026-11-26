@@ -93,6 +93,8 @@ Status: experimental.
   mismatch makes the program `mismatch`; the exit code is 1 when any
   unflagged program or run mismatches. Flagged runs (memory versions,
   where the two may differ by design) are counted but do not fail it.
+  The exit code is 3 when a program fails to parse or elaborate or a tool
+  errors; unsupported programs and elaboration timeouts are reported only.
 
 Not yet: `sea.free`, loops, word layouts, placement, structs, proofs of
 generated programs, and the denotation of the deep AST.

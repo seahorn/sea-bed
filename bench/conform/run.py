@@ -53,7 +53,10 @@ the summary.
 A program with a value mismatch on the zero oracle or on any unflagged
 fuzz input is `mismatch` in results.tsv and in the per-program table, not
 `match`. The exit code is 1 when any unflagged program or run mismatches,
-in either mode, else 0. Flagged runs that mismatch are counted as flagged
+in either mode; else 3 when a program fails to parse or elaborate, or a
+tool errors (a broken pipeline, not a semantic disagreement); else 0.
+Unsupported programs and elaboration timeouts are reported but do not
+fail the exit code: they are coverage gaps. Flagged runs that mismatch are counted as flagged
 mismatches and do not fail the exit code, since version-indexed memory may
 differ from sea-run by design.
 Without --values the comparison is by end status only. That is not
@@ -455,7 +458,8 @@ def main():
     print(f"results: {out / 'results.tsv'}")
     failed = bool(mism) or any(x["verdict"] == "mismatch" for x in fz if not x["flags"]) \
         or any(v["verdict"] == "mismatch" and not v["flags"] for v in vs)
-    sys.exit(1 if failed else 0)
+    broken = any(r["verdict"] in ("elab-error", "parse-error", "error") for r in rows)
+    sys.exit(1 if failed else 3 if broken else 0)
 
 
 if __name__ == "__main__":
