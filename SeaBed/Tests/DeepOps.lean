@@ -20,6 +20,13 @@ loads and stores of integers and pointers, `sea.memset`,
 every way a run ends. Each is in MLIR's generic form, as `sea-opt
 --sea-apply-tracking --mlir-print-op-generic` prints it.
 
+What is not covered, and so rests on `kernel_rfl` alone or on nothing:
+ordered `sea.ptr.cmp` is run only where it fails on two objects, so its
+value is never used; sizes and offsets are all `i64`, so the narrow and
+`i1` paths of `getU64` and its `setWidth 64` path are not exercised; the
+inputs of the `i1` truncation do not tell the low bit from the high bit,
+so that case relies on `kernel_rfl`.
+
 A value that no later op uses is not part of the meaning of a program,
 and the kernel drops it when it unfolds `core.denote = bb0`: an op
 whose result is unused would agree with any other op there. So the
@@ -39,6 +46,11 @@ For each program:
    on input files: the value lines, the end location and the status,
    each copied from `sea-run --missing=zero --trace` on the same text
    and inputs (sea-run prints `"<file>":L:C`, here `L:C`).
+
+To update this file after a change: `#guard_generated` prints the
+generator's text when it fails; `#eval checked <name>Text` prints the
+core; the traces come from `sea-run --missing=zero --trace
+[--input-file=F]` on the program text with `\"` unescaped.
 
 The programs are kept small: the kernel's check of step 3 grows faster
 than the program (README, "The deep embedding").
@@ -288,6 +300,7 @@ end GenInts
 
 #guard_generated intsText in GenInts
 
+set_option maxHeartbeats 20000 in
 theorem ints_denote_gen : intsCore.denote = GenInts.bb0 := by kernel_rfl
 
 -- sea-run --missing=zero --trace
@@ -658,6 +671,7 @@ end GenCmps
 
 #guard_generated cmpsText in GenCmps
 
+set_option maxHeartbeats 20000 in
 theorem cmps_denote_gen : cmpsCore.denote = GenCmps.bb0 := by kernel_rfl
 
 -- sea-run --missing=zero --trace
@@ -1025,6 +1039,7 @@ end GenPtrs
 
 #guard_generated ptrsText in GenPtrs
 
+set_option maxHeartbeats 20000 in
 theorem ptrs_denote_gen : ptrsCore.denote = GenPtrs.bb0 := by kernel_rfl
 
 -- sea-run --missing=zero --trace
@@ -1311,6 +1326,7 @@ end GenMems
 
 #guard_generated memsText in GenMems
 
+set_option maxHeartbeats 20000 in
 theorem mems_denote_gen : memsCore.denote = GenMems.bb0 := by kernel_rfl
 
 -- sea-run --missing=zero --trace
@@ -1545,6 +1561,7 @@ end GenEnds
 
 #guard_generated endsText in GenEnds
 
+set_option maxHeartbeats 20000 in
 theorem ends_denote_gen : endsCore.denote = GenEnds.bb0 := by kernel_rfl
 
 -- sea-run --missing=zero --trace with the input file below

@@ -420,7 +420,11 @@ def checkProgram (p : Program) : CheckResult := Id.run do
     let idx (l : String) : GenM Nat := do
       match index.get? l with
       | some i => return i
-      | none => problem s!"block ^{l} has no index"; return 0
+      | none =>
+        -- a label that is not a block is already reported by the walk
+        -- from the entry; report a miss only if nothing was
+        if (← get).errors.isEmpty then problem s!"block ^{l} has no index"
+        return 0
     let mut blocks : Array CBlock := #[]
     for b in p.blocks do
       if !reach.contains b.label then continue

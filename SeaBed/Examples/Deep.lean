@@ -210,6 +210,7 @@ end GenJoin
 
 #guard_generated joinText in GenJoin
 
+set_option maxHeartbeats 20000 in
 /-- The denotation is the generated program. -/
 theorem join_denote_gen : joinCore.denote = GenJoin.bb0 := by kernel_rfl
 
@@ -293,6 +294,7 @@ end GenStoreLoad
 
 #guard_generated storeLoadText in GenStoreLoad
 
+set_option maxHeartbeats 20000 in
 theorem storeLoad_denote_gen : storeLoadCore.denote = GenStoreLoad.bb0 := by kernel_rfl
 
 theorem storeLoad_denote : storeLoadCore.denote = storeLoad := by
