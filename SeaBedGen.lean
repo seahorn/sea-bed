@@ -40,7 +40,7 @@ def defaultSplit : Nat := 0
 def splitArg : List String → Except String (Option Nat × List String)
   | [] => .ok (none, [])
   | "--split" :: n :: rest => match n.toNat? with
-    | some k => do let (_, r) ← splitArg rest; return (some k, r)
+    | some k => do let (k', r) ← splitArg rest; return (k'.orElse fun _ => some k, r)
     | none => .error s!"--split expects a number, got {n}"
   | ["--split"] => .error "--split expects a number"
   | a :: rest => do let (k, r) ← splitArg rest; return (k, a :: r)

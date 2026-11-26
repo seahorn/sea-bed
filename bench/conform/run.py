@@ -380,7 +380,9 @@ def main():
             print(f"{r['name']:45} {r['verdict']:12} sea-run={r['sea_run']:15} "
                   f"lean={r['lean']:15} {r['elab_s']:>7} {r['flags']}", flush=True)
     rows.sort(key=lambda r: r["name"])
-    cols = ["name", "stage", "verdict", "sea_run", "lean", "flags", "elab_s", "detail"]
+    cols = ["name", "stage", "verdict", "sea_run", "lean", "flags", "elab_s", "detail", "split"]
+    for r in rows:
+        r["split"] = args.split
     with open(out / "results.tsv", "w") as f:
         f.write("\t".join(cols) + "\n")
         for r in rows:
@@ -403,6 +405,7 @@ def main():
     mism = [r for r in clean if r["verdict"] == "mismatch"]
     times = [float(r["elab_s"]) for r in rows if r["elab_s"]]
     print()
+    print(f"split {args.split}")
     print(f"programs {n}  parsed {parsed}  generated {generated}  elaborated {elaborated}  "
           f"matching {match}  mismatching {len(mism)}  flagged {len(flagged)} "
           f"(matching {sum(r['verdict'] == 'match' for r in flagged)})")

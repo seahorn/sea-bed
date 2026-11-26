@@ -69,8 +69,9 @@ Status: experimental.
   ops the vcc, stellar and firedancer benchmarks use:
   `ptr.dereferenceable`, ordered `ptr.cmp`, `global`, `func_addr`,
   `ptr.nondet`, `ptr.to_int`, `ptr.from_int`, `umin`/`umax`, `bswap`,
-  the funnel shifts `fshl`/`fshr`; `memset`, `memmove`, `memhavoc`, and modification
-  tracking (`tracked`, `mem.is_modified`, `mem.reset_modified`).
+  the funnel shifts `fshl`/`fshr`; `memset`, `memmove`, `memhavoc`, and
+  modification tracking (`tracked`, `mem.is_modified`,
+  `mem.reset_modified`).
 - `SeaBed/Deep`: a parser of MLIR's generic form into a small generic AST
   (`Syntax.lean`, `Parse.lean`), and the generator `sea-bed-gen`
   (`Gen.lean`, `SeaBedGen.lean`), which writes a sea program as a shallow

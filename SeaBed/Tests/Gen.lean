@@ -120,7 +120,8 @@ def multiText : String := "
 def fshText : String := "
 \"sea.program\"() <{sym_name = \"fsh\"}> ({
   %0 = \"sea.nondet\"() <{site = 0 : i64}> : () -> i64
-  %1 = \"sea.fshl\"(%0, %0, %0) : (i64, i64, i64) -> i64
+  %9 = \"sea.nondet\"() <{site = 1 : i64}> : () -> i64
+  %1 = \"sea.fshl\"(%0, %9, %0) : (i64, i64, i64) -> i64
   %2 = \"sea.fshr\"(%1, %0, %1) : (i64, i64, i64) -> i64
   \"sea.halt\"() : () -> ()
 }) : () -> ()
@@ -131,7 +132,7 @@ def fshSrc : String :=
   | .ok #[p] => (genProgram p "fsh").source.getD ""
   | _ => ""
 
-#guard (fshSrc.splitOn "let v1 : BitVec 64 := Bv.fshl v0 v0 v0").length == 2
+#guard (fshSrc.splitOn "let v1 : BitVec 64 := Bv.fshl v0 v9 v0").length == 2
 #guard (fshSrc.splitOn "let v2 : BitVec 64 := Bv.fshr v1 v0 v1").length == 2
 
 -- A block of 6 statements split into parts of 2: each part after the
@@ -166,5 +167,31 @@ def once (n : Nat) (s : String) : Bool := ((splitSrc n).splitOn s).length == 2
 #guard ((splitSrc 2).splitOn "def bb0_part3")[0]!.length < ((splitSrc 2).splitOn "def bb0_part2")[0]!.length
 -- no split when the block is not longer than the bound, or with 0
 #guard splitSrc 6 == splitSrc 0 && ((splitSrc 0).splitOn "_part").length == 1
+
+-- Two blocks: `%5` is used only in `^bb1` and `%6` is passed as its argument.
+-- The last part of bb0 takes both and ends by calling bb1.
+def split2Text : String := "
+\"sea.program\"() <{sym_name = \"split2\"}> ({
+^bb0:
+  %0 = \"sea.nondet\"() <{site = 0 : i64}> : () -> i8
+  %1 = \"sea.add\"(%0, %0) : (i8, i8) -> i8
+  %5 = \"sea.add\"(%1, %0) : (i8, i8) -> i8
+  %6 = \"sea.add\"(%1, %1) : (i8, i8) -> i8
+  %7 = \"sea.add\"(%0, %1) : (i8, i8) -> i8
+  %8 = \"sea.add\"(%7, %0) : (i8, i8) -> i8
+  \"sea.br\"(%6)[^bb1] : (i8) -> ()
+^bb1(%2: i8):
+  %3 = \"sea.add\"(%2, %5) : (i8, i8) -> i8
+  \"sea.halt\"() : () -> ()
+}) : () -> ()
+"
+
+def split2Src : String :=
+  match parsePrograms split2Text with
+  | .ok #[p] => (genProgram p "split2" (split := 2)).source.getD ""
+  | _ => ""
+
+#guard (split2Src.splitOn "def bb0_part3 (v0 : BitVec 8) (v1 : BitVec 8) (v5 : BitVec 8) (v6 : BitVec 8) : Sea Unit := do\n  let v7").length == 2
+#guard (split2Src.splitOn "let v8 : BitVec 8 := v7 + v0\n  bb1 v6 v5\n").length == 2
 
 end SeaBed.Tests.Gen
