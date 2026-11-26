@@ -46,7 +46,11 @@ Environment:
 
 Usage: bench/conform/run.py <family-dir> [--out DIR] [--jobs 4] [--fuzz N]
                             [--values] [--tier smoke,quick] [--only a,b]
-                            [--timeout 600]
+                            [--timeout 600] [--split 250]
+--split N is passed to sea-bed-gen: a block of more than N statements is
+generated as a chain of defs of at most N statements each, which keeps
+the elaboration time of very long blocks (thousands of ops) in check; it
+does not change what the program computes. --split 0 splits nothing.
 Writes DIR/results.tsv (one row per program), DIR/fuzz.tsv (one row per
 fuzz input), with --values DIR/values.tsv (one row per run), and prints
 the summary.
@@ -246,7 +250,8 @@ def one(name, src, cfg):
     lean_file = out / f"{name}.lean"
     if values:
         lean_file = out / f"{name}.trace.lean"
-    rc, so, se, _ = run([cfg["gen"]] + trace + [str(generic), str(lean_file), name], 120)
+    rc, so, se, _ = run([cfg["gen"]] + trace + ["--split", str(cfg["split"])]
+                        + [str(generic), str(lean_file), name], 120)
     first = so.strip().splitlines()[0] if so.strip() else se.strip()
     if rc == 1:
         row.update(stage="parse", verdict="parse-error", detail=first)
@@ -333,6 +338,8 @@ def main():
     ap.add_argument("--fuzz", type=int, default=0)
     ap.add_argument("--values", action="store_true",
                     help="compare value traces (sea-bed-gen --trace, sea-run --trace)")
+    ap.add_argument("--split", type=int, default=250,
+                    help="split blocks longer than N statements (sea-bed-gen --split; 0: never)")
     args = ap.parse_args()
 
     sea_bin = os.environ.get("SEA_BIN") or die("set SEA_BIN to the directory with sea-opt and sea-run")
@@ -344,6 +351,7 @@ def main():
         "timeout": args.timeout,
         "fuzz": args.fuzz,
         "values": args.values,
+        "split": args.split,
     }
     if not Path(cfg["gen"]).exists():
         die(f"{cfg['gen']} not found: run `lake build sea-bed-gen` or set SEA_BED_GEN")

@@ -134,4 +134,37 @@ def fshSrc : String :=
 #guard (fshSrc.splitOn "let v1 : BitVec 64 := Bv.fshl v0 v0 v0").length == 2
 #guard (fshSrc.splitOn "let v2 : BitVec 64 := Bv.fshr v1 v0 v1").length == 2
 
+-- A block of 6 statements split into parts of 2: each part after the
+-- first is a def that takes the values live at its cut, and the part
+-- before it ends by calling it.
+def splitText : String := "
+\"sea.program\"() <{sym_name = \"split\"}> ({
+  %0 = \"sea.nondet\"() <{site = 0 : i64}> : () -> i8
+  %1 = \"sea.add\"(%0, %0) : (i8, i8) -> i8
+  %2 = \"sea.add\"(%1, %0) : (i8, i8) -> i8
+  %3 = \"sea.add\"(%2, %1) : (i8, i8) -> i8
+  %4 = \"sea.icmp\"(%3, %0) <{predicate = 0 : i64}> : (i8, i8) -> i1
+  \"sea.assert\"(%4) : (i1) -> ()
+  \"sea.halt\"() : () -> ()
+}) : () -> ()
+"
+
+def splitSrc (n : Nat) : String :=
+  match parsePrograms splitText with
+  | .ok #[p] => (genProgram p "split" (split := n)).source.getD ""
+  | _ => ""
+
+/-- Whether `s` occurs exactly once in the split program. -/
+def once (n : Nat) (s : String) : Bool := ((splitSrc n).splitOn s).length == 2
+
+#guard once 2 "def bb0_part2 (v0 : BitVec 8) (v1 : BitVec 8) : Sea Unit := do\n  let v2"
+#guard once 2 "def bb0_part3 (v0 : BitVec 8) (v3 : BitVec 8) : Sea Unit := do\n  let v4"
+#guard once 2 "let v1 : BitVec 8 := v0 + v0\n  bb0_part2 v0 v1\n"
+#guard once 2 "let v3 : BitVec 8 := v2 + v1\n  bb0_part3 v0 v3\n"
+#guard once 2 "Sea.check 0 v4\n  pure ()\n"
+-- each part is defined before the part that calls it
+#guard ((splitSrc 2).splitOn "def bb0_part3")[0]!.length < ((splitSrc 2).splitOn "def bb0_part2")[0]!.length
+-- no split when the block is not longer than the bound, or with 0
+#guard splitSrc 6 == splitSrc 0 && ((splitSrc 0).splitOn "_part").length == 1
+
 end SeaBed.Tests.Gen

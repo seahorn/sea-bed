@@ -4,7 +4,7 @@ import SeaBed.Deep.Gen
 /-!
 # `sea-bed-gen`: sea MLIR (generic form) to shallow Lean
 
-    sea-bed-gen [--trace] <input.mlir> <output.lean> [<module-name>]
+    sea-bed-gen [--trace] [--split N] <input.mlir> <output.lean> [<module-name>]
 
 Reads a module in MLIR's generic form (`sea-opt --mlir-print-op-generic`)
 with one `sea.program`, and writes the program as a Lean file over the
@@ -15,6 +15,11 @@ input's file name without its extension.
 With `--trace`, the file prints the run's values in the format of
 `sea-run --trace` (`SeaBed.Deep.Trace`); without it, the file is the
 plain shallow program.
+
+With `--split N`, a block of more than `N` statements is written as a
+chain of defs of at most `N` statements each (`SeaBed.Deep.splitBlock`),
+which bounds the time Lean takes per def; `--split 0` splits nothing.
+The default is `defaultSplit`.
 
 It prints one line, `gen: ok blocks=<n> joins=<n>`, or
 `gen: unsupported` followed by one line per problem; then it exits with
@@ -28,9 +33,24 @@ open SeaBed.Deep
 def modIdent (s : String) : String :=
   "«" ++ String.map (fun c => if c.isAlphanum || c == '_' then c else '_') s ++ "»"
 
+/-- The default of `--split`. -/
+def defaultSplit : Nat := 0
+
+/-- The value of `--split N` and the other arguments, or an error. -/
+def splitArg : List String → Except String (Option Nat × List String)
+  | [] => .ok (none, [])
+  | "--split" :: n :: rest => match n.toNat? with
+    | some k => do let (_, r) ← splitArg rest; return (some k, r)
+    | none => .error s!"--split expects a number, got {n}"
+  | ["--split"] => .error "--split expects a number"
+  | a :: rest => do let (k, r) ← splitArg rest; return (k, a :: r)
+
 def main (args : List String) : IO UInt32 := do
   let trace := args.contains "--trace"
   let args := args.filter (· != "--trace")
+  let (split, args) ← match splitArg args with
+    | .ok (k, r) => pure (k.getD defaultSplit, r)
+    | .error e => do IO.eprintln s!"sea-bed-gen: {e}"; return 1
   match args with
   | inp :: out :: rest =>
     let stem := (System.FilePath.mk inp).fileStem.getD "program"
@@ -46,7 +66,7 @@ def main (args : List String) : IO UInt32 := do
       if ps.size > 1 then
         IO.println s!"gen: unsupported\n  {ps.size} programs in one module"
         return 2
-      let r := genProgram p (modIdent name) trace
+      let r := genProgram p (modIdent name) trace split
       match r.source with
       | some src =>
         IO.FS.writeFile out src
@@ -61,5 +81,5 @@ def main (args : List String) : IO UInt32 := do
           IO.println (s!"  {m}" ++ (if k > 1 then s!" (x{k})" else ""))
         return 2
   | _ =>
-    IO.eprintln "usage: sea-bed-gen [--trace] <input.mlir> <output.lean> [<module-name>]"
+    IO.eprintln "usage: sea-bed-gen [--trace] [--split N] <input.mlir> <output.lean> [<module-name>]"
     return 1

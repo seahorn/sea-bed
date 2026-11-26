@@ -527,6 +527,46 @@ def Stmt.traced (loc : String) : Stmt → Stmt
   | .check k c => .eff s!"Sea.step {repr loc} (Sea.check {k} {c})"
   | s => s
 
+/-- The Lean name of part `k + 1` of block `l` (`k ≥ 1`), when the block is
+split. Block labels are `bbN`, so the name cannot clash with a block. -/
+def chunkName (l : String) (k : Nat) : String := s!"{blockName l}_part{k + 1}"
+
+/-- The call of part `k + 1` of block `l` with the values `live`. -/
+def chunkCall (indent : String) (l : String) (k : Nat) (live : Array String) : String :=
+  wrapWords (indent ++ chunkName l k) (live.map valName) (indent ++ "    ")
+
+/-- Cut the statements of a block into parts of at most `n` statements
+(`n = 0`: one part). Each part after the first becomes its own def, which
+the part before it calls in tail position, with the values live at the
+cut as arguments: the values that the rest of the block (its statements
+and its terminator, `termUses`) uses and does not define. This is the
+shape of a block that ends in `sea.br` to a block with one predecessor,
+so the parts mean what the whole block means, and a long block costs
+the elaborator and the compiler several short defs instead of one long
+one, whose cost grows faster than its length.
+
+`vals` gives, for each statement, the values it uses and defines. The
+result has, for each part, the live values at its start (sorted, empty
+for the first part) and its statements. -/
+def splitBlock (n : Nat) (stmts : Array Stmt) (vals : Array (Array String × Array String))
+    (termUses : Array String) : Array (Array String × Array Stmt) := Id.run do
+  if n == 0 || stmts.size ≤ n then return #[(#[], stmts)]
+  -- live values before each statement, from the end
+  let mut live : Std.HashSet String := Std.HashSet.ofArray termUses
+  let mut liveAt : Array (Std.HashSet String) := Array.replicate stmts.size {}
+  for j in (List.range stmts.size).reverse do
+    let (us, ds) := vals[j]!
+    for d in ds do live := live.erase d
+    for u in us do live := live.insert u
+    liveAt := liveAt.set! j live
+  let mut out : Array (Array String × Array Stmt) := #[]
+  let mut i := 0
+  while i < stmts.size do
+    let cut := if i == 0 then #[] else sortNames liveAt[i]!.toArray
+    out := out.push (cut, stmts.extract i (i + n))
+    i := i + n
+  return out
+
 /-- The generated Lean for one program, or the problems that prevent it. -/
 structure GenResult where
   /-- The Lean source, when the program is supported. -/
@@ -547,8 +587,13 @@ known; block arguments are logged with `Sea.observe` on entry to their
 block (integers first, then pointers, as sea-run binds them). The join
 contracts are left out (they are stated over `Sea`), and the `#eval`s
 print the traces.
-Without `trace` the output is as before. -/
-def genProgram (p : Program) (modName : String) (trace : Bool := false) : GenResult := Id.run do
+Without `trace` the output is as before.
+
+With `split = n > 0`, a block of more than `n` statements is written as
+a chain of defs of at most `n` statements each (`splitBlock`); with
+`split = 0` (the default) no block is split. -/
+def genProgram (p : Program) (modName : String) (trace : Bool := false) (split : Nat := 0) :
+    GenResult := Id.run do
   let act : GenM (Option String × Nat × Nat) := do
     let mut infos : Std.HashMap String BlockInfo := {}
     for b in p.blocks do
@@ -580,6 +625,8 @@ def genProgram (p : Program) (modName : String) (trace : Bool := false) : GenRes
       problem s!"the entry block uses undefined values {free.getD entry.label #[]}"
     -- statements, in program order so that asserts are numbered in order
     let mut stmts : Std.HashMap String (Array Stmt) := {}
+    -- the values each statement uses and defines, for `splitBlock`
+    let mut vals : Std.HashMap String (Array (Array String × Array String)) := {}
     -- after a loop, `order` is empty: translate every block, so that all
     -- the problems are reported at once
     let reach : Std.HashSet String :=
@@ -587,16 +634,20 @@ def genProgram (p : Program) (modName : String) (trace : Bool := false) : GenRes
     for b in p.blocks do
       if !reach.contains b.label then continue
       let mut ss := #[]
+      let mut vs := #[]
       if trace then
         -- sea-run binds the integer arguments first, then the pointers
         let args := b.args.zip (b.argLocs.map locText)
         for ((n, _), l) in args.filter (fun ((_, t), _) => t matches .int _) ++
             args.filter (fun ((_, t), _) => t matches .ptr _) do
           ss := ss.push (.observe l (valName n))
+          vs := vs.push (#[n], #[])
       for op in b.ops.pop do
         let st ← opStmt op
         ss := ss.push (if trace then st.traced (locText op.loc) else st)
+        vs := vs.push (op.operands, op.results)
       stmts := stmts.insert b.label ss
+      vals := vals.insert b.label vs
     if !(← get).errors.isEmpty then return (none, order.size, 0)
     let types := (← get).types
     let tyStr (v : String) : String := (leanTy (types.getD v (.other "?"))).getD "?"
@@ -622,12 +673,30 @@ def genProgram (p : Program) (modName : String) (trace : Bool := false) : GenRes
           if trace then s!"Sea.step {repr (locText term.loc)} Sea.unreachable"
           else "Sea.unreachable"
         | _, _ => if trace then s!"Sea.step {repr (locText term.loc)} (pure ())" else "pure ()"
-      let ss := (stmts.getD l #[]).push (.term termExpr)
+      let monad := if trace then " : SeaTr Unit := do" else " : Sea Unit := do"
       let ps := params l
-      let head := wrapWords s!"def {blockName l}" ps "    "
-        (if trace then " : SeaTr Unit := do" else " : Sea Unit := do")
       let argText := if bi.block.args.isEmpty then "" else
         "(" ++ ", ".intercalate (bi.block.args.toList.map fun (n, _) => "%" ++ n) ++ ")"
+      -- the values the terminator needs: its operands and the free values
+      -- of its successors
+      let termUses := term.operands ++ bi.succs.flatMap fun (s, _) => free.getD s #[]
+      let chunks := splitBlock split (stmts.getD l #[]) (vals.getD l #[]) termUses
+      -- the chunks after the first, last first, so that each def only
+      -- refers to earlier ones
+      for k in (List.range chunks.size).reverse do
+        if k == 0 then continue
+        let (live, ss) := chunks[k]!
+        let ss := ss.push (.term (if k + 1 < chunks.size then
+          chunkCall "  " l (k + 1) (chunks[k + 1]!.1) |>.drop 2 |>.toString else termExpr))
+        out := out.push s!"/-- Part {k + 1} of `^{l}`. -/"
+        out := out.push (wrapWords s!"def {chunkName l k}"
+          (live.map fun v => s!"({valName v} : {tyStr v})") "    " monad)
+        for s in ss do
+          out := out.push ("  " ++ s.line)
+        out := out.push ""
+      let ss := (chunks[0]?.map (·.2)).getD #[] |>.push (.term (if chunks.size > 1 then
+        chunkCall "  " l 1 (chunks[1]!.1) |>.drop 2 |>.toString else termExpr))
+      let head := wrapWords s!"def {blockName l}" ps "    " monad
       out := out.push s!"/-- `^{l}{argText}`. -/"
       out := out.push head
       for s in ss do
