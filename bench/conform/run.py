@@ -59,13 +59,15 @@ run of them halts and only a counterexample reaches the assert: a run that
 reaches the last assume has computed the whole program.
 
 With --reach, the inputs are chosen to reach those checks
-(bench/conform/reach.py): the fuzzing run also writes, for each check it
-reaches, the input of the first trial that reached it, and for each check
-no input other than the zero oracle reaches yet, and for each assert that
-no input fails, sea-vc --lower --reach=checks --reach-failures finds a
-model; its
+(bench/conform/reach.py). The fuzzing run also gets --keep-going (it
+fuzzes past the first failure) and writes, for each check it reaches, the
+input of the first trial that reached it. For each check that no input
+other than the zero oracle reaches yet, and for each assert that no input
+fails, sea-vc --lower --reach=checks --reach-failures finds a model. Its
 input, written for the lowered program, is translated to the program's
 sites and objects and kept if sea-run confirms that it reaches the check.
+The --out directory must not contain spaces (sea-vc's witness paths are
+read up to the first space).
 DIR/reach.tsv lists the checks the fuzzer missed with the solver's
 answer: reachable (`input` when a translated input reaches it),
 unreachable, unknown, or missing (the lowering removed the check).
