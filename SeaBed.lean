@@ -3,6 +3,7 @@ import SeaBed.Shallow.Memory
 import SeaBed.Shallow.Blocks
 import SeaBed.Shallow.Ops
 import SeaBed.Shallow.MemOps
+import SeaBed.Shallow.Guards
 import SeaBed.Deep.Syntax
 import SeaBed.Deep.Parse
 import SeaBed.Deep.Gen
@@ -11,6 +12,7 @@ import SeaBed.Deep.Trace
 import SeaBed.Deep.Core
 import SeaBed.Deep.Denote
 import SeaBed.Deep.Check
+import SeaBed.Deep.Passive
 import SeaBed.Deep.KernelRfl
 import SeaBed.Deep.GenGuard
 import SeaBed.Tests.PtrMem
@@ -19,6 +21,7 @@ import SeaBed.Tests.Ops
 import SeaBed.Tests.Trace
 import SeaBed.Tests.Deep
 import SeaBed.Tests.DeepOps
+import SeaBed.Tests.Passive
 import SeaBed.Examples.StoreLoad
 import SeaBed.Examples.Join
 import SeaBed.Examples.Diamonds
