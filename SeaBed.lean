@@ -14,6 +14,9 @@ import SeaBed.Deep.Denote
 import SeaBed.Deep.Check
 import SeaBed.Deep.Passive
 import SeaBed.Deep.PassiveSound
+import SeaBed.Deep.PassiveOps
+import SeaBed.Deep.PassivePrint
+import SeaBed.Deep.PassiveElab
 import SeaBed.Deep.KernelRfl
 import SeaBed.Deep.GenGuard
 import SeaBed.Tests.PtrMem
@@ -23,6 +26,7 @@ import SeaBed.Tests.Trace
 import SeaBed.Tests.Deep
 import SeaBed.Tests.DeepOps
 import SeaBed.Tests.Passive
+import SeaBed.Tests.PassiveElab
 import SeaBed.Examples.StoreLoad
 import SeaBed.Examples.Join
 import SeaBed.Examples.Diamonds

@@ -112,6 +112,11 @@ Status: experimental.
   `SeaBed/Deep/PassiveSound.lean`: the passive form of a core program
   (`passivize`), its run, and the proof that it has the program's outcome
   (`passivize_sound`); see "The passive form" below.
+- `SeaBed/Deep/PassivePrint.lean`, `PassiveOps.lean`, `PassiveElab.lean`,
+  `SeaBedElab.lean`: the passive form printed as typed shallow Lean
+  (`sea-bed-gen --passive`), and its elaboration by Lean's elaborator or
+  by a manual elaborator checked against it (`sea-bed-elab`); see
+  "Printing and elaborating the passive form" below.
 - `SeaBed/Tests/DeepOps.lean`: five small programs that use every op the
   checker decodes; for each, the denotation is proved equal to the
   generated program, and the evaluator's value traces are checked
@@ -262,11 +267,116 @@ SEA_BIN=<dir with sea-opt and sea-run> bench/conform/run.py <family-dir> --fuzz 
 fails on any such run. `SeaBed/Tests/Passive.lean` has crafted programs
 for the order of failures.
 
+### Printing and elaborating the passive form
+
+`SeaBed/Deep/PassivePrint.lean` prints a passive program as typed
+shallow Lean, and `SeaBed/Deep/PassiveElab.lean` elaborates that text,
+either by Lean's own elaborator or by a faster manual elaborator that is
+checked against it.
+
+**The text.** `sea-bed-gen --passive prog.generic.mlir Prog.lean` writes
+one `sea_passive SeaBed.Gen.<name>` command, one item per line with a
+leading keyword (`sea_block`, `sea_let`, `sea_check`, `sea_br`,
+`sea_cond`, `sea_halt`, `sea_unreachable`). Each block is one def,
+`bbI (o : Oracle) (t : ObjTable) <args> <live-ins> : Except Outcome Unit`,
+successors first, a branch a call, the values from dominating blocks
+passed as parameters. Every right-hand side is in an explicit fragment:
+a name, or `@f a₁ … aₙ` with `f` fully qualified and each argument a
+name, a literal or a constant; explicit widths, no notation that needs
+instance search, no pattern `let`, no proofs. The functions are those of
+`PureOp.eval`, `EffOp.value` and `EffOp.guard` (`BinK.eval`,
+`Mem.readBytes`, `ObjTable.alloc`, `Guard.load`, ...), or names that
+`SeaBed/Deep/PassiveOps.lean` gives to the core's own expressions where
+it writes notation or an `if`. Names are a reserved class (`o`, `t`,
+`tK`, `rK`, `kI`, `aN`, `vN`, `vN_b`/`_u`/`_i`). The checks are a `have`
+chain `k1 := g1`, `kI := chk k(I-1) gI`, and the block ends in `chk kN
+<terminator>`.
+
+The printer leaves out the operand-kind checks (the typed text cannot
+express them) and instead types every value: an operand of a type the
+op does not accept is an error, so the text exists only where those
+checks pass. It requires global single assignment (each slot written in
+one place, as a block argument or by the lets of one block, which the
+checker's SSA programs satisfy), names a use of a slot in a later block
+by the binder of that one write, and reports a slot written in two
+places, read before its write, read but never written, or not available
+on some path from the entry; also loops, a branch with the wrong number
+of values, and constants it cannot write (pointers other than null).
+The guards are those of the `check` mode.
+
+**Two elaborators for one `Syntax`.** `set_option sea_passive.mode
+"lean"` expands the items by a macro into ordinary `def`s for Lean's
+elaborator. The default, `manual`, builds each def directly: each
+right-hand side is an instance of a template keyed on its head, its
+arguments (which operand, static literals such as widths, constants,
+and value literals such as sites), its operand types and its let type;
+each template is elaborated once by Lean (`elabTermEnsuringType` in a
+context of its operands only) and instantiated by substitution. The
+glue (`have` nodes, the check chain, the calls) is built directly; the
+def has no level parameters, hints `regular (h + 1)` with `h` the
+greatest height of the template, type and glue constants, and is added
+by `addDecl` (the kernel checks it), `noncomputable`, with
+`enableRealizationsForConst`. Text outside the fragment is an error.
+
+**What it trusts.** The printed text is a second semantics of the
+passive form (the definition stays `Prog.denote`); that the defs mean
+`(passivize p).outcome` rests on the printer, which is one line per op
+of the core, and on tests. The manual elaborator is checked against
+Lean's elaborator on the same text:
+
+- in every run, each template key is elaborated by Lean as a one-item
+  `def` (its first item, operands as parameters), and its value and type
+  must be `Expr.equal` to the template's instance;
+- `set_option sea_passive.mode "diff"` runs both paths on the same
+  `Syntax` and requires `Expr.equal` types and values, equal hints,
+  level parameters and safety, for programs that Lean's elaborator can
+  take (it needs `maxRecDepth` and `maxHeartbeats` raised beyond a few
+  hundred lets; the nki gather N64 program, 10,852 items, passes in
+  187 s, nearly all of it Lean's elaborator);
+- the kernel checks every def.
+
+What remains trusted beyond Lean is the glue that the manual elaborator
+builds itself (binder order, de Bruijn indices, which operand goes
+where), which only the differential check covers, on small programs.
+`SeaBed/Tests/PassiveElab.lean` runs the differential check on every op
+(the five programs of `SeaBed/Tests/DeepOps.lean`), runs the manual
+defs, compiled, against `(passivize p).outcome` on a dozen oracles, and
+shows that faults injected into the manual elaborator are caught
+(`sea_passive.mutate`: swapped operands and a wrong table version by
+the differential check, a wrong width by the kernel, a template with
+swapped operands by the per-run key check).
+
+**Running it.** Lean runs a command defined in an imported module in
+its interpreter, which makes the manual elaborator about seven times
+slower per item. `sea-bed-elab` is Lean's frontend with the elaborator
+compiled in:
+
+```sh
+.lake/build/bin/sea-bed-gen --passive prog.generic.mlir Prog.lean
+lake env .lake/build/bin/sea-bed-elab Prog.lean   # or: lake env lean Prog.lean
+```
+
+`bench/passive/scale.sh` times both on given programs. On the nki
+gather programs (one block each; Lean 4.35.0, `LEAN_NUM_THREADS=8`,
+`Elab.async false`):
+
+| program | items | sea-bed-elab: wall, peak RSS | build | key check | addDecl + kernel | `lean`: wall |
+|---|---|---|---|---|---|---|
+| N64 | 10,852 | 2.5 s, 1.7 GB | 0.11 s | 0.03 s | 0.09 s | 3.1 s |
+| N256 | 160,108 | 18.0 s, 2.7 GB | 1.5 s | 0.02 s | 1.5 s | 26.7 s |
+| N512 | 320,202 | 34.4 s, 3.9 GB | 3.1 s | 0.03 s | 3.0 s | 52.2 s |
+
+22 template keys cover all three. From N256 to N512 (twice the items)
+the wall time grows 1.9 times; the rest is Lean's parser (about 27 s
+at N512) and the 1.3 s it takes to start and import. Generating the same
+programs as `do` code and elaborating that took 1401 s and 30 GB at
+N512.
+
 ## Build
 
 ```sh
 lake build
-lake build sea-bed-gen sea-bed-run
+lake build sea-bed-gen sea-bed-run sea-bed-elab
 ```
 
 ## Generating and checking programs

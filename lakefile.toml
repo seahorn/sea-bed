@@ -11,3 +11,8 @@ root = "SeaBedGen"
 [[lean_exe]]
 name = "sea-bed-run"
 root = "SeaBedRun"
+
+[[lean_exe]]
+name = "sea-bed-elab"
+root = "SeaBedElab"
+supportInterpreter = true

@@ -1,10 +1,13 @@
 import SeaBed.Deep.Parse
 import SeaBed.Deep.Gen
+import SeaBed.Deep.Check
+import SeaBed.Deep.PassivePrint
 
 /-!
 # `sea-bed-gen`: sea MLIR (generic form) to shallow Lean
 
     sea-bed-gen [--trace] [--split N] [--tail-closure] <input.mlir> <output.lean> [<module-name>]
+    sea-bed-gen --passive <input.mlir> <output.lean> [<module-name>]
 
 Reads a module in MLIR's generic form (`sea-opt --mlir-print-op-generic`)
 with one `sea.program`, and writes the program as a Lean file over the
@@ -25,6 +28,13 @@ With `--tail-closure`, a def that ends in a call builds the call first,
 as a closure of the values it passes on (`SeaBed.Deep.genProgram`,
 `tailClosure`): the same program, which Lean compiles much faster when
 a block passes many values on to its successors. The default is off.
+
+With `--passive`, it resolves and checks the program
+(`SeaBed.Deep.Check`), builds its passive form (`passivize`) and writes
+it as one `sea_passive SeaBed.Gen.<module-name>` command
+(`SeaBed.Deep.PassivePrint`), which `SeaBed.Deep.PassiveElab`
+elaborates; it prints `gen: ok passive blocks=<n>` or `gen: unsupported`
+and the reason.
 
 It prints one line, `gen: ok blocks=<n> joins=<n>`, or
 `gen: unsupported` followed by one line per problem; then it exits with
@@ -50,7 +60,26 @@ def splitArg : List String → Except String (Option Nat × List String)
   | ["--split"] => .error "--split expects a number"
   | a :: rest => do let (k, r) ← splitArg rest; return (k, a :: r)
 
+/-- `sea-bed-gen --passive`: the passive form of the program as text. -/
+def mainPassive (p : SeaBed.Deep.Program) (out name : String) : IO UInt32 := do
+  let r := checkProgram p
+  let some core := r.prog
+    | IO.println "gen: unsupported"
+      for m in r.problems.toList.eraseDups do IO.println s!"  {m}"
+      return 2
+  let pp := passivize core
+  match SeaBed.Deep.PassivePrint.passiveFile pp s!"SeaBed.Gen.{modIdent name}" with
+  | .ok src =>
+    IO.FS.writeFile out src
+    IO.println s!"gen: ok passive blocks={pp.blocks.size}"
+    return 0
+  | .error e =>
+    IO.println s!"gen: unsupported\n  passive: {e}"
+    return 2
+
 def main (args : List String) : IO UInt32 := do
+  let passive := args.contains "--passive"
+  let args := args.filter (· != "--passive")
   let trace := args.contains "--trace"
   let args := args.filter (· != "--trace")
   let tailClosure := args.contains "--tail-closure"
@@ -73,6 +102,7 @@ def main (args : List String) : IO UInt32 := do
       if ps.size > 1 then
         IO.println s!"gen: unsupported\n  {ps.size} programs in one module"
         return 2
+      if passive then return ← mainPassive p out name
       let r := genProgram p (modIdent name) trace split tailClosure
       match r.source with
       | some src =>
@@ -88,5 +118,5 @@ def main (args : List String) : IO UInt32 := do
           IO.println (s!"  {m}" ++ (if k > 1 then s!" (x{k})" else ""))
         return 2
   | _ =>
-    IO.eprintln "usage: sea-bed-gen [--trace] [--split N] [--tail-closure] <input.mlir> <output.lean> [<module-name>]"
+    IO.eprintln "usage: sea-bed-gen [--trace] [--split N] [--tail-closure] [--passive] <input.mlir> <output.lean> [<module-name>]"
     return 1
