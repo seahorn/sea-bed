@@ -107,6 +107,8 @@ def ghost : Instr := pur 13 (.const (.ptr ⟨.mk .stack 9 1, 0⟩)) []
 #guard agrees (prog [blk (setup ++ [ghost, eff (some 5) (.load 4) [2, 13], assertFalse])])
   (.error .stuck)
 #guard agrees (prog [blk (setup ++ [ghost, eff (some 5) .ptrDeref [13, 0]])]) (.error .stuck)
+-- the check reads the table at its op, not the block's last table
+#guard agrees (prog [blk (setup ++ [ghost, eff (some 5) (.load 4) [2, 13], eff (some 6) (.alloca 9) [0]])]) (.error .stuck)
 -- the same pointer is found once the table has the object (from an earlier block)
 def allocated : Prog :=
   prog [blk [pur 0 (.const (.bv 64 4)) [], eff (some 1) (.alloca 9) [0]] (.br 1 []),
