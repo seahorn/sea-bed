@@ -535,7 +535,6 @@ def printPassive (p : PassiveProg) (ns : String) : Except String String := do
     if b == 0 && !blk.params.isEmpty then throw "the entry block has arguments"
     for x in blk.params do
       if names.contains x then throw s!"slot {x} is written in two places (block {b})"
-      if fresh.contains x then throw s!"slot {x} is both an argument and a let"
       names := names.insert x (slotName x)
     for (x, f) in blk.exits do
       if names.contains x then throw s!"slot {x} is written in two places (block {b})"

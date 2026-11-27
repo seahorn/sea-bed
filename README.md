@@ -288,7 +288,8 @@ instance search, no pattern `let`, no proofs. The functions are those of
 `Mem.readBytes`, `ObjTable.alloc`, `Guard.load`, ...), or names that
 `SeaBed/Deep/PassiveOps.lean` gives to the core's own expressions where
 it writes notation or an `if`. Names are a reserved class (`o`, `t`,
-`tK`, `rK`, `kI`, `aN`, `vN`, `vN_b`/`_u`/`_i`). The checks are a `have`
+`tK`, `rK`, `kI`, `aN`, `vN`, `vN_b`/`_u`/`_i`); `kI` is only for the
+check binders, never a parameter or a let. The checks are a `have`
 chain `k1 := g1`, `kI := chk k(I-1) gI`, and the block ends in `chk kN
 <terminator>`.
 
@@ -316,35 +317,60 @@ glue (`have` nodes, the check chain, the calls) is built directly; the
 def has no level parameters, hints `regular (h + 1)` with `h` the
 greatest height of the template, type and glue constants, and is added
 by `addDecl` (the kernel checks it), `noncomputable`, with
-`enableRealizationsForConst`. Text outside the fragment is an error.
+`enableRealizationsForConst`. Text outside the fragment is an error, and
+so is text whose meaning could depend on the context, which Lean's
+elaborator sees and the manual one does not: a parameter or let `kI`, a
+type that names a binder (any identifier of the reserved class, or with
+such a root, `v1.foo`) or is a class, a constant with such a root
+(`t.foo`, a field access in Lean), and a template other than the text
+as written (`f` applied to the text's arguments, each operand and value
+literal its own variable: no coercion).
 
 **What it trusts.** The printed text is a second semantics of the
 passive form (the definition stays `Prog.denote`); that the defs mean
 `(passivize p).outcome` rests on the printer, which is one line per op
 of the core, and on tests. The manual elaborator is checked against
-Lean's elaborator on the same text:
+Lean's elaborator on the same text. In every run, on every program
+(also those too large for Lean's elaborator):
 
-- in every run, each template key is elaborated by Lean as a one-item
-  `def` (its first item, operands as parameters), and its value and type
-  must be `Expr.equal` to the template's instance;
-- `set_option sea_passive.mode "diff"` runs both paths on the same
-  `Syntax` and requires `Expr.equal` types and values, equal hints,
-  level parameters and safety, for programs that Lean's elaborator can
-  take (it needs `maxRecDepth` and `maxHeartbeats` raised beyond a few
-  hundred lets; the nki gather N64 program, 10,852 items, passes in
-  187 s, nearly all of it Lean's elaborator);
-- the kernel checks every def.
+- **the templates, against Lean:** each template key is elaborated by
+  Lean as a one-item `def` (its first item, operands as parameters), and
+  its value and type must be `Expr.equal` to the template's instance;
+  each template must be the text as written (above), so it means the
+  same at every item of its key;
+- **the glue, by reading the names back:** each def is walked from its
+  `Expr` and the text alone (not from the manual elaborator's own scope
+  or levels): its parameters must be the block's binders by name and
+  elaborated type, its `have`s the lets by name and elaborated type in
+  item order and then `k1 … kN`, and every bound variable at an
+  operand, in the check chain and in the terminator's call must be the
+  innermost binder whose name is the name in the text, the rule by
+  which Lean resolves it; the callee must be `<ns>.bbJ` of the text,
+  and each value literal (a site, a check number) the text's literal.
+  This is linear in the size of the def;
+- **the kernel** checks every def (the `have`s' values against their
+  types, the calls against the callees).
 
-What remains trusted beyond Lean is the glue that the manual elaborator
-builds itself (binder order, de Bruijn indices, which operand goes
-where), which only the differential check covers, on small programs.
+Checked only by the differential mode, on programs small enough for
+Lean's elaborator: that the def as a whole is `Expr.equal` to Lean's
+(`set_option sea_passive.mode "diff"` runs both paths on the same
+`Syntax` and compares types, values, hints, level parameters and
+safety; it needs `maxRecDepth` and `maxHeartbeats` raised beyond a few
+hundred lets; the nki gather N64 program, 10,852 items, passes in 187 s,
+nearly all of it Lean's elaborator). What the per-run checks leave to
+it: the reducibility hints (computed from the constants' heights), the
+glue's fixed terms (`chk`, `cond`, halt and unreachable, elaborated once
+by Lean from the macro path's text).
 `SeaBed/Tests/PassiveElab.lean` runs the differential check on every op
 (the five programs of `SeaBed/Tests/DeepOps.lean`), runs the manual
 defs, compiled, against `(passivize p).outcome` on a dozen oracles, and
 shows that faults injected into the manual elaborator are caught
-(`sea_passive.mutate`: swapped operands and a wrong table version by
-the differential check, a wrong width by the kernel, a template with
-swapped operands by the per-run key check).
+(`sea_passive.mutate`, only in mode `diff` or with
+`sea_passive.testing`): swapped operands, a wrong table version, a
+wrong site and a let `kI` shadowed by a check binder by the glue check
+in the default mode; the first two also by the differential check alone; a wrong width
+by the glue check and, with it off, by the kernel; a template with
+swapped operands by the key check.
 
 **Running it.** Lean runs a command defined in an imported module in
 its interpreter, which makes the manual elaborator about seven times
@@ -366,8 +392,10 @@ gather programs (one block each; Lean 4.35.0, `LEAN_NUM_THREADS=8`,
 | N256 | 160,108 | 18.0 s, 2.7 GB | 1.5 s | 0.02 s | 1.5 s | 26.7 s |
 | N512 | 320,202 | 34.4 s, 3.9 GB | 3.1 s | 0.03 s | 3.0 s | 52.2 s |
 
-22 template keys cover all three. From N256 to N512 (twice the items)
-the wall time grows 1.9 times; the rest is Lean's parser (about 27 s
+The glue check is not in these rows: at N512 it takes 1.2 s of the
+build (wall 33.7 s and 34.4 s in two runs, against 32.6 s without it;
+peak RSS unchanged at 3.9 GB). 22 template keys cover all three. From N256 to
+N512 (twice the items) the wall time grows 1.9 times; the rest is Lean's parser (about 27 s
 at N512) and the 1.3 s it takes to start and import. Generating the same
 programs as `do` code and elaborating that took 1401 s and 30 GB at
 N512.

@@ -52,11 +52,26 @@ literal itself.
 
 ## What the manual elaborator trusts, and how it is checked
 
-* **Every run:** each template key used is checked against Lean's
-  elaborator: the key's first item is elaborated by Lean as a one-item
-  `def` (its operands as parameters, its let type as the type), and its
-  value and type must be `Expr.equal` to the template instantiated with
-  that item's operands and literals. A difference stops the command.
+* **Every run, the templates:** each template key used is checked
+  against Lean's elaborator: the key's first item is elaborated by Lean
+  as a one-item `def` (its operands as parameters, its let type as the
+  type), and its value and type must be `Expr.equal` to the template
+  instantiated with that item's operands and literals. A difference
+  stops the command. Each template must also be the text as written,
+  `mkAppN (.const f us) args` with one argument per argument of the
+  text and each operand and value literal its own variable (no
+  coercion, nothing taken from the context), so that it means the same
+  at every item of its key.
+* **Every run, the glue** (`checkGlue`, linear): each def is read back
+  from its `Expr` and the text alone, not from the builder's scope or
+  levels. The `fun` binders must be the block's parameters by name and
+  elaborated type, the `have` binders the lets by name and elaborated
+  type in item order and then `k1 … kN`; every bound variable at an item's argument must be the
+  innermost binder whose user name is the argument's name (the rule by
+  which Lean resolves the name), every other argument closed; the check
+  chain `chk k(I-1)`, the terminator's callee `<ns>.bbJ` and its
+  arguments likewise; a value literal must be the literal of the text. With the template check this gives, per item, the
+  term that Lean's elaborator gives the item in the block's context.
 * **Differential** (`set_option sea_passive.mode "diff"`): the macro
   path elaborates the same `Syntax` into `<ns>.ref`, the manual path
   into `<ns>`, and each pair of defs must have `Expr.equal` types and
@@ -65,18 +80,21 @@ literal itself.
   Lean's elaborator.
 * The kernel checks every def.
 
-It fails closed: a right-hand side outside the fragment (a name of the
-reserved class bound earlier in the block, a fully qualified constant,
-or `@f` applied to such names, constants and literals), a name used
-before it is bound or bound twice, a template whose elaboration fails
-or leaves metavariables, level parameters or `sorry`, a head or
-constant argument that Lean resolves to another constant, a let whose
-type is not the operand's type, a call to a block not defined earlier
-in the command or with arguments of other types: each is an error at
-the item.
+It fails closed on text whose meaning could depend on the context
+Lean's elaborator sees and the manual one does not: a right-hand side
+outside the fragment (a name of the reserved class bound earlier in the
+block, a fully qualified constant whose root component is not a name of
+the reserved class, or `@f` applied to such names, constants and
+literals), a name used before it is bound or bound twice, a parameter or
+let named `kN`, a type that contains a name of the reserved class (or
+one with such a root component) or that is a class, a template whose
+elaboration fails, leaves metavariables, level parameters or `sorry`, or
+is not the text as written (above), a let whose type is not the
+operand's type, a call to a block not defined earlier in the command or
+with arguments of other types: each is an error at the item.
 
 Names of the reserved class: `o`, `t`, `tN`, `rN`, `kN`, `aN`, `vN`,
-`vN_b`, `vN_u`, `vN_i`.
+`vN_b`, `vN_u`, `vN_i`. `kN` is only for the check binders.
 
 ## Options
 
@@ -90,7 +108,12 @@ Names of the reserved class: `o`, `t`, `tN`, `rN`, `kN`, `aN`, `vN`,
   that reads table `tK`, `K ≥ 1`, reads the table before it),
   `width` (the `have` node of the first let of type `BitVec n` says
   `BitVec (2 * n)`), `tmplswap` (templates with two operands of one
-  type are abstracted with them swapped).
+  type are abstracted with them swapped), `kname` (a let named `kN` is
+  accepted), `lit` (the first `Nat` value literal is one more).
+* `sea_passive.glue_check` (default `true`): `false` turns the glue
+  check off, for the tests of the differential check.
+* `sea_passive.testing`: `mutate` and `glue_check false` are errors
+  unless the mode is `diff` or this option is set.
 -/
 
 namespace SeaBed.Passive.Elab
@@ -111,7 +134,15 @@ register_option sea_passive.stats : Bool := {
 }
 register_option sea_passive.mutate : String := {
   defValue := ""
-  descr := "sea_passive: inject a fault into the manual elaborator (tests only)"
+  descr := "sea_passive: inject a fault into the manual elaborator (tests only; needs mode diff or sea_passive.testing)"
+}
+register_option sea_passive.glue_check : Bool := {
+  defValue := true
+  descr := "sea_passive: check the glue of each manual def by name (false: tests only; needs mode diff or sea_passive.testing)"
+}
+register_option sea_passive.testing : Bool := {
+  defValue := false
+  descr := "sea_passive: allow sea_passive.mutate and glue_check false outside mode diff (tests only)"
 }
 
 /-! ## Syntax -/
@@ -177,6 +208,11 @@ def isReservedStr (s : String) : Bool :=
 
 def isReserved : Name → Bool
   | .str .anonymous s => isReservedStr s
+  | _ => false
+
+/-- A name `kN`, kept for the check binders. -/
+def isCheckName : Name → Bool
+  | .str .anonymous s => s.startsWith "k" && allDigits (s.drop 1).toString
   | _ => false
 
 private def callOf (stx : Syntax) : Ident × Array Ident :=
@@ -260,7 +296,7 @@ inductive ArgK where
   /-- A value literal of type `Nat`, or `String`. -/
   | natv
   | strv
-  deriving BEq, Hashable
+  deriving BEq, Hashable, Inhabited
 
 /-- A template key. `head` is anonymous for a right-hand side that is a
 single name. -/
@@ -314,6 +350,7 @@ structure BuildState where
   mutate : String := ""
   mutated : Bool := false
   tmplMs : Nat := 0
+  glueMs : Nat := 0
 
 abbrev BuildM := StateRefT BuildState TermElabM
 
@@ -338,11 +375,27 @@ def elabClosed (stx : Syntax) (ty? : Option Expr) (asType := true) : TermElabM E
       throwErrorAt stx "sea_passive: not closed (metavariables, level parameters, sorry or free variables): {e}"
     return e
 
-/-- A type of the program, elaborated once per text. -/
+/-- The first identifier in `stx` that is a name of the reserved class
+or whose root component is one. -/
+partial def reservedIdent? (stx : Syntax) : Option Syntax :=
+  match stx with
+  | .ident _ _ n _ => if isReserved n.getRoot then some stx else none
+  | .node _ _ args => args.findSome? reservedIdent?
+  | _ => none
+
+/-- A type of the program, elaborated once per text. The manual
+elaborator elaborates it in an empty local context, Lean's elaborator in
+the block's: a type that names a binder of the block (or could resolve
+to one), or that is a class (an instance argument would be found from
+the context), is an error. -/
 def typeOf (stx : Term) : BuildM (Expr × UInt32) := do
   let k := stxKey stx
   if let some r := (← get).types[k]? then return r
+  if let some id := reservedIdent? stx then
+    throwErrorAt id "sea_passive: a type names {id.getId}, a name of the reserved class"
   let e ← elabClosed stx none
+  if (← isClass? e).isSome then
+    throwErrorAt stx "sea_passive: the type {e} is a class"
   let r := (e, getMaxHeight (← getEnv) e)
   modify fun s => { s with types := s.types.insert k r }
   return r
@@ -381,11 +434,11 @@ structure Rhs where
   lits : Array Expr := #[]
   litTys : Array Name := #[]
   tmplStx : Syntax
-  cnstPos : Array (Nat × Name) := #[]
 
 def constIdent (env : Environment) (id : Syntax) : Option Name :=
   let n := id.getId
-  if n.hasMacroScopes || !env.contains n then none else some n
+  -- `t.foo` or `v1.foo` is a field access when `t` or `v1` is bound
+  if n.hasMacroScopes || isReserved n.getRoot || !env.contains n then none else some n
 
 /-- Analyse a right-hand side against the scope. -/
 def analyze (scope : Std.HashMap Name Bnd) (rhs : Syntax) : BuildM Rhs := do
@@ -425,7 +478,7 @@ def analyze (scope : Std.HashMap Name Bnd) (rhs : Syntax) : BuildM Rhs := do
         let (r', j) ← operand r a
         r := { r' with args := r'.args.push (.op j) }
       else match constIdent env a with
-        | some c => r := { r with args := r.args.push (.cnst c), cnstPos := r.cnstPos.push (i, c) }
+        | some c => r := { r with args := r.args.push (.cnst c) }
         | none => throwErrorAt a "sea_passive: {a.getId} is neither a name bound in the block nor a fully qualified constant"
     else if let some n := a.isNatLit? then
       if !dep && dom == some ``Nat then
@@ -451,14 +504,7 @@ def mkTmpl (ref : Syntax) (r : Rhs) (letTy : Expr) : BuildM Tmpl := do
   let mutate := (← get).mutate
   let body ← withRef ref <| withLCtx {} {} <| withLocalDeclsD (opDecls ++ litDecls) fun xs => do
     let v ← elabTmpl r.tmplStx letTy xs
-    -- the head and the constant arguments must be the constants named
-    if !r.head.isAnonymous then
-      unless v.getAppFn.isConstOf r.head do
-        throwErrorAt ref "sea_passive: {r.head} elaborates to {v.getAppFn}"
-      let args := v.getAppArgs
-      for (i, c) in r.cnstPos do
-        unless (args[i]?.map (·.isConstOf c)).getD false do
-          throwErrorAt ref "sea_passive: argument {i} is not the constant {c}"
+    checkShape ref r v xs
     let mut xs := xs
     if mutate == "tmplswap" then
       if let some j := (List.range r.ops.size).find? fun j =>
@@ -469,6 +515,38 @@ def mkTmpl (ref : Syntax) (r : Rhs) (letTy : Expr) : BuildM Tmpl := do
   modify fun s => { s with tmplMs := s.tmplMs + (t1 - t0) }
   return { body, height := getMaxHeight (← getEnv) body }
 where
+  /-- The template must be the text as written, nothing that depends on
+  the context: an operand alone is its variable; otherwise
+  `mkAppN (.const head us) args` with one argument per argument of the
+  text, an operand or a value literal its own variable (no coercion), a
+  constant that constant, a static literal without variables. -/
+  checkShape (ref : Syntax) (r : Rhs) (v : Expr) (xs : Array Expr) : TermElabM Unit := do
+    if r.head.isAnonymous then
+      unless v == xs[0]! do
+        throwErrorAt ref "sea_passive: the operand elaborates to {v}, not to itself"
+      return
+    unless v.getAppFn.isConstOf r.head do
+      throwErrorAt ref "sea_passive: {r.head} elaborates to {v.getAppFn}"
+    let args := v.getAppArgs
+    unless args.size == r.args.size do
+      throwErrorAt ref "sea_passive: {r.head} elaborates to an application to {args.size} arguments, not {r.args.size}"
+    let mut lit := r.ops.size
+    for h : i in [0:args.size] do
+      let a := args[i]
+      match r.args[i]! with
+      | .op j =>
+        unless a == xs[j]! do
+          throwErrorAt ref "sea_passive: argument {i} elaborates to {a}, not to its operand"
+      | .natv | .strv =>
+        unless a == xs[lit]! do
+          throwErrorAt ref "sea_passive: argument {i} elaborates to {a}, not to its literal"
+        lit := lit + 1
+      | .cnst c =>
+        unless a.isConstOf c do
+          throwErrorAt ref "sea_passive: argument {i} is not the constant {c}"
+      | .stat _ =>
+        if a.hasFVar then
+          throwErrorAt ref "sea_passive: the static argument {i} elaborates to {a}"
   /-- `elabClosed` in a context of operands. -/
   elabTmpl (stx : Syntax) (ty : Expr) (xs : Array Expr) : TermElabM Expr :=
     withCurrHeartbeats <| Term.withoutErrToSorry do
@@ -501,6 +579,12 @@ def buildRhs (scope : Std.HashMap Name Bnd) (depth : Nat) (ref : Syntax) (rhs : 
             r := { r with ops := r.ops.set! j (id, b) }
             modify fun s => { s with mutated := true }
             break
+  -- mutation `lit`: the first `Nat` value literal is one more
+  if mutate == "lit" && !(← get).mutated then
+    if let some j := (List.range r.lits.size).find? fun j => r.litTys[j]! == ``Nat then
+      if let some n := r.lits[j]!.nat? then
+        r := { r with lits := r.lits.set! j (← natLit (n + 1)) }
+        modify fun s => { s with mutated := true }
   let opTys := r.ops.map (·.2.ty)
   let key : Key := { head := r.head, args := r.args, opTys, letTy }
   let tmpl ← match (← get).tmpls[key]? with
@@ -571,6 +655,10 @@ def buildBlock (ns : Name) (g : Glue) (b : BlockS) : BuildM (Name × Expr × Exp
   let bind (scope : Std.HashMap Name Bnd) (id : Ident) (b : Bnd) : BuildM (Std.HashMap Name Bnd) := do
     let n := id.getId
     unless isReserved n do throwErrorAt id "sea_passive: {n} is not a name of the reserved class"
+    -- `kN` is a check binder; a let or parameter `kN` would be shadowed by it in
+    -- Lean's elaborator (mutation `kname`: allowed, for the glue check's test)
+    if isCheckName n && (← get).mutate != "kname" then
+      throwErrorAt id "sea_passive: {n} is the name of a check binder"
     if scope.contains n then throwErrorAt id "sea_passive: {n} is bound twice"
     return scope.insert n b
   for (x, tyStx) in b.binders do
@@ -648,6 +736,125 @@ def buildBlock (ns : Name) (g : Glue) (b : BlockS) : BuildM (Name × Expr × Exp
   modify fun s => { s with blocks := s.blocks.insert b.name.getId (cn, tys.extract 0 nParams, h + 1) }
   return (cn, ty, e, h + 1)
 
+/-! ## The glue check -/
+
+/-- The binders of a def's spine read back by name: the depth, and per
+user name the de Bruijn level of the innermost binder of that name. -/
+structure Names where
+  depth : Nat := 0
+  level : Std.HashMap Name Nat := {}
+
+def Names.push (s : Names) (n : Name) : Names :=
+  { depth := s.depth + 1, level := s.level.insert n s.depth }
+
+/-- `e` must be the bound variable that Lean resolves the name `n` to:
+the innermost binder named `n`. -/
+def Names.resolve (s : Names) (ref : Syntax) (n : Name) (e : Expr) : Except (Syntax × MessageData) Unit := do
+  let .bvar i := e | throw (ref, m!"{n} is {e}, not a bound variable")
+  let some l := s.level[n]? | throw (ref, m!"no binder named {n}")
+  unless i < s.depth && s.depth - 1 - i == l do
+    throw (ref, m!"{n} is #{i}, but the innermost binder named {n} is #{s.depth - 1 - l}")
+
+/-- An item's value against its text: an operand alone is the variable
+its name resolves to; `@f a₁ … aₙ` is `f` applied to `n` arguments, each
+bound variable among them at an argument that is a name and the variable
+of that name, each other argument without loose bound variables and not
+at a name of the reserved class, and a `Nat` or `String` literal in the
+value (every value literal is one) at a literal of the text is that
+literal. -/
+def checkItem (s : Names) (rhs : Syntax) (v : Expr) : Except (Syntax × MessageData) Unit := do
+  if rhs.isIdent then
+    if isReserved rhs.getId then return ← s.resolve rhs rhs.getId v
+    unless v.isConstOf rhs.getId do throw (rhs, m!"the value {v} is not the constant {rhs.getId}")
+    return
+  let fn := rhs[0][1]
+  let argStx := rhs[1].getArgs
+  unless v.getAppFn.isConstOf fn.getId do throw (rhs, m!"the head of the value is not {fn.getId}")
+  let args := v.getAppArgs
+  unless args.size == argStx.size do
+    throw (rhs, m!"the value has {args.size} arguments, the text {argStx.size}")
+  for h : i in [0:args.size] do
+    let a := argStx[i]!
+    let e := args[i]
+    if e.isBVar then
+      unless a.isIdent do throw (a, m!"argument {i} is a bound variable, the text no name")
+      s.resolve a a.getId e
+    else
+      if e.hasLooseBVars then throw (a, m!"argument {i} has loose bound variables")
+      if a.isIdent && isReserved a.getId then throw (a, m!"argument {i} is not a bound variable")
+      -- a literal of the text, where the value is a `Nat` or `String` literal, is that literal
+      if let some n := a.isNatLit? then
+        if let some m := e.nat? then
+          unless m == n do throw (a, m!"argument {i} is the literal {m}, the text {n}")
+      if let some str := a.isStrLit? then
+        if let .lit (.strVal str') := e then
+          unless str == str' do throw (a, m!"argument {i} is the literal {str'.quote}, the text {str.quote}")
+
+/-- The glue check of one def, from its `Expr` and the text alone (not
+the builder's scope or levels): the `fun` binders are the block's
+parameters by name and type, the `have` binders the lets by name and
+type and then `k1 … kN`; every operand of every item, the check chain and the
+terminator's arguments are the variables their names resolve to by
+Lean's rule (the innermost binder of that name); the def is `ns.b` and
+the callee `ns.f` for the text's `b` and `f`; the type is the parameters' `∀` and `Except Outcome Unit`. -/
+def checkGlue (ns : Name) (g : Glue) (types : Std.HashMap String (Expr × UInt32)) (b : BlockS)
+    (name : Name) (type value : Expr) : Except (Syntax × MessageData) Unit := do
+  unless name == ns ++ b.name.getId do throw (b.name.raw, m!"the def is {name}, not {ns ++ b.name.getId}")
+  let mut s : Names := {}
+  let mut e := value
+  let mut ty := type
+  for (x, tyStx) in b.binders do
+    let some (t, _) := types[stxKey tyStx]? | throw (tyStx.raw, m!"no elaborated type")
+    match e, ty with
+    | .lam n d body _, .forallE n' d' tb _ =>
+      unless n == x.getId && n' == n do throw (x.raw, m!"the binder is {n}, not {x.getId}")
+      unless d == t && d' == t do throw (x.raw, m!"the binder {n} has type {d}, not {t}")
+      s := s.push n
+      e := body
+      ty := tb
+    | _, _ => throw (x.raw, m!"no binder for {x.getId}")
+  unless ty == g.exc do throw (b.name.raw, m!"the type ends in {ty}")
+  for l in b.lets do
+    let .letE n t v body true := e | throw (l.ref, m!"no `have` for {l.name.getId}")
+    unless n == l.name.getId do throw (l.ref, m!"the `have` is {n}, not {l.name.getId}")
+    let some (lt, _) := types[stxKey l.ty]? | throw (l.ty.raw, m!"no elaborated type")
+    unless t == lt do throw (l.ref, m!"the `have` {n} has type {t}, not {lt}")
+    checkItem s l.rhs v
+    s := s.push n
+    e := body
+  for h : i in [0:b.checks.size] do
+    let (ref, gStx) := b.checks[i]
+    let .letE n t v body true := e | throw (ref, m!"no `have` for check {i + 1}")
+    unless n == checkName (i + 1) && t == g.exc do
+      throw (ref, m!"the `have` is {n} : {t}, not {checkName (i + 1)}")
+    if i == 0 then checkItem s gStx v
+    else
+      unless v.isAppOfArity ``SeaBed.Passive.chk 2 do throw (ref, m!"not a `chk`")
+      s.resolve ref (checkName i) v.appFn!.appArg!
+      checkItem s gStx v.appArg!
+    s := s.push n
+    e := body
+  if !b.checks.isEmpty then
+    unless e.isAppOfArity ``SeaBed.Passive.chk 2 do throw (b.termRef, m!"the body is not a `chk`")
+    s.resolve b.termRef (checkName b.checks.size) e.appFn!.appArg!
+    e := e.appArg!
+  let call (c : Ident × Array Ident) (e : Expr) : Except (Syntax × MessageData) Unit := do
+    unless e.getAppFn.isConstOf (ns ++ c.1.getId) do
+      throw (c.1.raw, m!"the callee is {e.getAppFn}, not {ns ++ c.1.getId}")
+    let args := e.getAppArgs
+    unless args.size == c.2.size do throw (c.1.raw, m!"{args.size} arguments, not {c.2.size}")
+    for h : j in [0:c.2.size] do s.resolve c.2[j] c.2[j].getId args[j]!
+  match b.term with
+  | .halt => unless e == g.halt do throw (b.termRef, m!"not the halt term")
+  | .unreachable => unless e == g.unreachable do throw (b.termRef, m!"not the unreachable term")
+  | .br f args => call (f, args) e
+  | .cond c x y =>
+    unless e.isApp && e.appFn!.isApp && e.appFn!.appFn!.isApp && e.appFn!.appFn!.appFn! == g.condPre do
+      throw (b.termRef, m!"not a `cond`")
+    s.resolve c.raw c.getId e.appFn!.appFn!.appArg!
+    call x e.appFn!.appArg!
+    call y e.appArg!
+
 /-- Check each template key against Lean's elaborator on its first
 item, as a one-item `def`. -/
 def checkKeys (items : Array KeyItem) : CommandElabM Unit := do
@@ -682,7 +889,16 @@ def elabManual (ns : Name) (items : Array Syntax) : CommandElabM Unit := do
   let t0 ← IO.monoMsNow
   let (decls, st) ← liftTermElabM do
     let g ← mkGlue
-    let run : BuildM (Array (Name × Expr × Expr × UInt32)) := blocks.mapM (buildBlock ns g)
+    let glue := sea_passive.glue_check.get opts
+    let run : BuildM (Array (Name × Expr × Expr × UInt32)) := blocks.mapM fun b => do
+      let d ← buildBlock ns g b
+      if glue then
+        let t0 ← IO.monoMsNow
+        if let .error (ref, msg) := checkGlue ns g (← get).types b d.1 d.2.1 d.2.2.1 then
+          throwErrorAt ref "sea_passive: the glue check fails: {msg}"
+        let t1 ← IO.monoMsNow
+        modify fun s => { s with glueMs := s.glueMs + (t1 - t0) }
+      return d
     run.run { mutate := sea_passive.mutate.get opts }
   let t1 ← IO.monoMsNow
   checkKeys st.keyItems
@@ -698,7 +914,7 @@ def elabManual (ns : Name) (items : Array Syntax) : CommandElabM Unit := do
       enableRealizationsForConst name
   let t3 ← IO.monoMsNow
   if sea_passive.stats.get opts then
-    logInfo m!"sea_passive {ns}: {blocks.size} blocks, {st.items} items, {st.tmpls.size} keys; build {t1 - t0} ms (templates {st.tmplMs} ms), key check {t2 - t1} ms, addDecl {t3 - t2} ms"
+    logInfo m!"sea_passive {ns}: {blocks.size} blocks, {st.items} items, {st.tmpls.size} keys; build {t1 - t0} ms (templates {st.tmplMs} ms, glue check {st.glueMs} ms), key check {t2 - t1} ms, addDecl {t3 - t2} ms"
 
 /-- Rename the constants `ref ++ b` to `ns ++ b`. -/
 def renameRefs (ref ns : Name) (e : Expr) : Expr :=
@@ -736,7 +952,14 @@ def noLint (o : Options) : Options := Linter.linter.unusedVariables.set o false
 @[command_elab seaPassive] def elabSeaPassive : CommandElab := fun stx => do
   let ns := stx[1].getId
   let items := stx[2].getArgs
-  match sea_passive.mode.get (← getOptions) with
+  let opts ← getOptions
+  let mode := sea_passive.mode.get opts
+  if mode != "diff" && !sea_passive.testing.get opts then
+    if sea_passive.mutate.get opts != "" then
+      throwError "sea_passive: sea_passive.mutate is for tests: it needs sea_passive.mode \"diff\" or sea_passive.testing"
+    if !sea_passive.glue_check.get opts then
+      throwError "sea_passive: sea_passive.glue_check false is for tests: it needs sea_passive.mode \"diff\" or sea_passive.testing"
+  match mode with
   | "manual" => elabManual ns items
   | "lean" =>
     withScope (fun sc => { sc with opts := noLint sc.opts }) do

@@ -15,12 +15,17 @@ import SeaBed.Tests.Passive
 * **Semantics:** the manual defs, compiled (`sea_passive.compile`), run
   on several oracles and agree with `(passivize p).outcome`.
 * **Mutations:** faults injected into the manual elaborator
-  (`sea_passive.mutate`) are caught: swapped operands and a wrong table
-  version by the differential check, a wrong width by the kernel, a
-  template with swapped operands by the key check.
-* **Fail closed:** text outside the fragment is an error, and so is a
-  program the printer cannot type (an operand of the wrong kind, a slot
-  written in two blocks, ...).
+  (`sea_passive.mutate`) are caught: swapped operands, a wrong table
+  version, a wrong width, a wrong site and a let `kN` shadowed by a
+  check binder by the glue check in the default (manual) mode, swapped
+  operands and a wrong table version also by the differential check
+  alone, a wrong width by the glue check
+  and the kernel, a template with swapped operands by the key check.
+* **Fail closed:** text outside the fragment, or whose meaning could
+  depend on the context (a let `kN`, a type naming a binder, a constant
+  `t.foo`, a coercion), is an error, and so is a program the printer
+  cannot type (an operand of the wrong kind, a slot written in two
+  blocks, ...).
 -/
 
 namespace SeaBed.Tests.PassiveElab
@@ -170,28 +175,83 @@ sea_halt
 set_option sea_passive.mode "diff" in
 #sea_passive_text mutText "M0"
 
--- swapped operands: the differential check
+-- swapped operands: the glue check, in every run
+#sea_expect_error "the glue check fails: v1 is #0, but the innermost binder named v1 is #1" in
+set_option sea_passive.testing true in
+set_option sea_passive.mutate "swap" in
+#sea_passive_text mutText "M5"
+
+-- a check on the table before the one it reads: the glue check, in every run
+#sea_expect_error "the glue check fails: t1 is #8, but the innermost binder named t1 is #2" in
+set_option sea_passive.testing true in
+set_option sea_passive.mutate "table" in
+#sea_passive_text mutText "M6"
+
+-- the same two, the glue check off: the differential check alone
 #sea_expect_error "differ" in
 set_option sea_passive.mode "diff" in
+set_option sea_passive.glue_check false in
 set_option sea_passive.mutate "swap" in
 #sea_passive_text mutText "M1"
 
--- a check on the table before the one it reads: the differential check
 #sea_expect_error "differ" in
 set_option sea_passive.mode "diff" in
+set_option sea_passive.glue_check false in
 set_option sea_passive.mutate "table" in
 #sea_passive_text mutText "M2"
 
--- a wrong width: the kernel
+-- a wrong width: the glue check, in every run
+#sea_expect_error "the glue check fails: the `have` v1 has type BitVec 128, not BitVec 64" in
+set_option sea_passive.testing true in
+set_option sea_passive.mutate "width" in
+#sea_passive_text mutText "M10"
+
+-- and with the glue check off, the kernel
 #sea_expect_error "kernel" in
 set_option Elab.async false in
+set_option sea_passive.testing true in
+set_option sea_passive.glue_check false in
 set_option sea_passive.mutate "width" in
 #sea_passive_text mutText "M3"
 
--- a template with its operands swapped: the key check, in every run
+-- a template with its operands swapped: the key check, in every run (the glue
+-- check, which also catches it, off)
 #sea_expect_error "differs from Lean's elaboration" in
+set_option sea_passive.testing true in
+set_option sea_passive.glue_check false in
 set_option sea_passive.mutate "tmplswap" in
 #sea_passive_text mutText "M4"
+
+/-- A let `k1` read by the second check: Lean resolves the name to the
+check binder `k1`, which shadows the let. -/
+def kText (ns : String) : String := s!"sea_passive SeaBed.Tests.PassiveElab.{ns}
+sea_block bb0 (o : SeaBed.Oracle) (t : SeaBed.ObjTable)
+sea_let k1 : Except SeaBed.Outcome Unit := @Except.error SeaBed.Outcome Unit SeaBed.Outcome.blocked
+sea_check @Except.ok SeaBed.Outcome Unit Unit.unit
+sea_check k1
+sea_halt
+"
+
+-- the let `k1` accepted (mutation): the glue check, in every run
+#sea_expect_error "the glue check fails: k1 is #1, but the innermost binder named k1 is #0" in
+set_option sea_passive.testing true in
+set_option sea_passive.mutate "kname" in
+#sea_passive_text kText "M7"
+
+-- a wrong value literal (the site of the first nondet): the glue check, in every run
+#sea_expect_error "the glue check fails: argument 1 is the literal 2, the text 1" in
+set_option sea_passive.testing true in
+set_option sea_passive.mutate "lit" in
+#sea_passive_text mutText "M11"
+
+-- a mutation or the glue check off is for tests
+#sea_expect_error "sea_passive.mutate is for tests" in
+set_option sea_passive.mutate "swap" in
+#sea_passive_text mutText "M8"
+
+#sea_expect_error "sea_passive.glue_check false is for tests" in
+set_option sea_passive.glue_check false in
+#sea_passive_text mutText "M9"
 
 /-! ## Fail closed -/
 
@@ -254,6 +314,61 @@ sea_halt
 sea_block bb0 (o : SeaBed.Oracle) (t : SeaBed.ObjTable)
 sea_let v2 : BitVec 64 := @BitVec.ofNat 64 1
 sea_br bb1 o t v2
+
+-- a let named `k1` (a check binder would shadow it)
+#sea_expect_error "k1 is the name of a check binder" in
+#sea_passive_text kText "F10"
+
+def _root_.v9.seaPassiveTest : Nat := 8
+def _root_.t.seaPassiveTest : Bool := Bool.true
+
+-- a name of the block in a let type (Lean reads the binder `v1`, the manual
+-- elaborator's empty context would read the constant)
+#sea_expect_error "a type names v9, a name of the reserved class" in
+sea_passive SeaBed.Tests.PassiveElab.F11
+sea_block bb0 (o : SeaBed.Oracle) (t : SeaBed.ObjTable) (v9 : Nat)
+sea_let v2 : @Function.const Type Nat Nat v9 := Nat.zero
+sea_halt
+
+-- a name whose root is reserved, in a type
+#sea_expect_error "a type names v9.seaPassiveTest, a name of the reserved class" in
+sea_passive SeaBed.Tests.PassiveElab.F12
+sea_block bb0 (o : SeaBed.Oracle) (t : SeaBed.ObjTable)
+sea_let v2 : BitVec v9.seaPassiveTest := @BitVec.ofNat 8 0
+sea_halt
+
+-- a constant `t.foo` (Lean reads a field of the binder `t`)
+#sea_expect_error "t.seaPassiveTest is neither a name bound in the block nor a fully qualified constant" in
+sea_passive SeaBed.Tests.PassiveElab.F13
+sea_block bb0 (o : SeaBed.Oracle) (t : SeaBed.ObjTable)
+sea_let v1 : Bool := t.seaPassiveTest
+sea_halt
+
+#sea_expect_error "t.seaPassiveTest is neither a name bound in the block nor a fully qualified constant" in
+sea_passive SeaBed.Tests.PassiveElab.F14
+sea_block bb0 (o : SeaBed.Oracle) (t : SeaBed.ObjTable)
+sea_let v1 : Bool := @Bool.not t.seaPassiveTest
+sea_halt
+
+-- a class as a type
+#sea_expect_error "is a class" in
+sea_passive SeaBed.Tests.PassiveElab.F15
+sea_block bb0 (o : SeaBed.Oracle) (t : SeaBed.ObjTable)
+sea_let v1 : Inhabited Nat := @Inhabited.mk Nat 0
+sea_halt
+
+-- a coercion inserted at an operand, or at the whole right-hand side
+#sea_expect_error "not to its operand" in
+sea_passive SeaBed.Tests.PassiveElab.F16
+sea_block bb0 (o : SeaBed.Oracle) (t : SeaBed.ObjTable) (v1 : Nat)
+sea_let v2 : Int := @Int.neg v1
+sea_halt
+
+#sea_expect_error "not to itself" in
+sea_passive SeaBed.Tests.PassiveElab.F17
+sea_block bb0 (o : SeaBed.Oracle) (t : SeaBed.ObjTable) (v1 : Nat)
+sea_let v2 : Int := v1
+sea_halt
 
 /-! ## The printer refuses what the typed text cannot express -/
 

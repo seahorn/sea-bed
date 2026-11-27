@@ -34,7 +34,8 @@ With `--passive`, it resolves and checks the program
 it as one `sea_passive SeaBed.Gen.<module-name>` command
 (`SeaBed.Deep.PassivePrint`), which `SeaBed.Deep.PassiveElab`
 elaborates; it prints `gen: ok passive blocks=<n>` or `gen: unsupported`
-and the reason.
+and the reason. `--passive` with `--trace`, `--split` or `--tail-closure`
+is a usage error.
 
 It prints one line, `gen: ok blocks=<n> joins=<n>`, or
 `gen: unsupported` followed by one line per problem; then it exits with
@@ -84,9 +85,13 @@ def main (args : List String) : IO UInt32 := do
   let args := args.filter (· != "--trace")
   let tailClosure := args.contains "--tail-closure"
   let args := args.filter (· != "--tail-closure")
-  let (split, args) ← match splitArg args with
-    | .ok (k, r) => pure (k.getD defaultSplit, r)
+  let (split?, args) ← match splitArg args with
+    | .ok (k, r) => pure (k, r)
     | .error e => do IO.eprintln s!"sea-bed-gen: {e}"; return 1
+  let split := split?.getD defaultSplit
+  if passive && (trace || tailClosure || split?.isSome) then
+    IO.eprintln "sea-bed-gen: --passive does not take --trace, --split or --tail-closure"
+    return 1
   match args with
   | inp :: out :: rest =>
     let stem := (System.FilePath.mk inp).fileStem.getD "program"
