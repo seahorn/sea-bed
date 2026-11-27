@@ -420,8 +420,6 @@ structure PState where
   next : Nat
   /-- The fresh slot of the last write of each slot in this block. -/
   cur : Std.HashMap Nat Nat := {}
-  /-- The slots written in this block, last write first (no duplicates). -/
-  written : List Nat := []
   /-- The current table slot, and the number of tables. -/
   table : Nat := 0
   lets : Array PLet := #[]
@@ -439,8 +437,7 @@ def passivizeBlock (slots : Nat) (next : Nat) (blk : CBlock) : PBlock × Nat :=
     if d < slots then
       (some s.next, { s with
         next := s.next + 1
-        cur := s.cur.insert d s.next
-        written := d :: s.written.erase d })
+        cur := s.cur.insert d s.next })
     else (none, s)
   let step (s : PState) (i : Instr) : PState :=
     match i with
@@ -472,7 +469,7 @@ def passivizeBlock (slots : Nat) (next : Nat) (blk : CBlock) : PBlock × Nat :=
      tables := s.table + 1
      lets := s.lets.toList
      checks := s.checks.toList
-     exits := s.written.reverse.map fun d => (d, s.cur.getD d d)
+     exits := (s.cur.toArray.qsort (·.1 < ·.1)).toList
      tableOut := s.table
      term }, s.next)
 
