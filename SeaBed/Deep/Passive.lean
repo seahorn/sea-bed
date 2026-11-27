@@ -469,7 +469,7 @@ def passivizeBlock (slots : Nat) (next : Nat) (blk : CBlock) : PBlock × Nat :=
      tables := s.table + 1
      lets := s.lets.toList
      checks := s.checks.toList
-     exits := (s.cur.toArray.qsort (·.1 < ·.1)).toList
+     exits := s.cur.toList
      tableOut := s.table
      term }, s.next)
 
