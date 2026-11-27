@@ -29,14 +29,14 @@ fails, the terminator goes on, with the block's last table, to the next
 block, on fuel as `Prog.denoteBlocks`.
 
 `passivize : Prog → PassiveProg` builds the passive form of a core
-program. It is meant to satisfy, for every program, oracle and table,
+program. It satisfies, for every program, oracle and table,
 
     (passivize p).outcome o t = (p.denote o t).map (·.1)
 
-(the generic theorem; not proved here). For that it does not rely on
-the checker: values are renamed so that a check reads the value its op
-read, whatever order the program writes its slots in (below), and the
-`stuck` cases of the denotation are checks too.
+(the generic theorem, `passivize_sound` in `SeaBed.Deep.PassiveSound`).
+For that it does not rely on the checker: values are renamed so that a
+check reads the value its op read, whatever order the program writes its
+slots in (below), and the `stuck` cases of the denotation are checks too.
 
 ## The parts of an op
 

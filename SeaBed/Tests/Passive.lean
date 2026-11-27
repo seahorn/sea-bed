@@ -1,4 +1,5 @@
 import SeaBed.Deep.Passive
+import SeaBed.Deep.PassiveSound
 import SeaBed.Tests.DeepOps
 
 /-!
@@ -168,5 +169,13 @@ open SeaBed.Tests.DeepOps in
 #guard [intsCore, cmpsCore, ptrsCore, memsCore].all fun p =>
   agreesOn p .zero && agreesOn p (oracleOf "0=-75\n1=3\n2=1\n") &&
     agreesOn p (oracleOf "1=-2\n2=1\n0@stack.3+0=7\n")
+
+/-! ## The generic theorem uses only the standard axioms -/
+
+/--
+info: 'SeaBed.Deep.passivize_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms passivize_sound
 
 end SeaBed.Tests.Passive

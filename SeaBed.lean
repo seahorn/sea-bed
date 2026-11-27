@@ -13,6 +13,7 @@ import SeaBed.Deep.Core
 import SeaBed.Deep.Denote
 import SeaBed.Deep.Check
 import SeaBed.Deep.Passive
+import SeaBed.Deep.PassiveSound
 import SeaBed.Deep.KernelRfl
 import SeaBed.Deep.GenGuard
 import SeaBed.Tests.PtrMem
