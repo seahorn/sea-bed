@@ -108,6 +108,9 @@ Status: experimental.
 - `SeaBed/Examples/Deep.lean`: two imported programs whose denotation is
   proved equal to the generated shallow program, and to the hand-written
   example, and so proved safe.
+- `SeaBed/Shallow/Guards.lean`, `SeaBed/Deep/Passive.lean`: the passive
+  form of a core program (`passivize`) and its run; see "The passive
+  form" below.
 - `SeaBed/Tests/DeepOps.lean`: five small programs that use every op the
   checker decodes; for each, the denotation is proved equal to the
   generated program, and the evaluator's value traces are checked
@@ -209,6 +212,52 @@ says nothing about the op that computes it (the programs of
 `SeaBed/Tests/DeepOps.lean` use every value for that reason). How to
 prove `core.denote = bb0`, or the safety of the denotation, for the
 large benchmark programs is open.
+
+### The passive form
+
+`SeaBed/Deep/Passive.lean` gives a second form of a core program, meant
+as the input of a fast elaborator: in each block, every op is first a
+total **let** (in program order), then the block's **checks** decide how
+it ends (the first that fails, in program order), then the terminator.
+
+- **Guards and values** (`SeaBed/Shallow/Guards.lean`). Each shallow op
+  that can fail is a guard, an `Except Outcome Unit` of the object table
+  at the op and its operands, with the op's failures in the op's order
+  (a load: the cells' checks, then pointer pieces; a memset, memmove or
+  memhavoc: nothing for length 0, `limit` before the ranges, the source
+  before the destination), and a total value built from the shallow
+  functions (`Mem.readBytes`, `Mem.writeBytes`, `Mem.fill`, ...). One
+  lemma per op says that the op is its guard followed by its value,
+  e.g. `Sea.load n m p o t = (Guard.load t m p n).map fun _ =>
+  (m.readBytes p n, t)`; `EffOp.eval_eq_guard` says the same of every
+  op of the core at once, operand decoding included.
+- **The table is a value.** A block starts with its entry table; each
+  op that adds an object (`alloca`, `malloc`, `ptr.nondet`, `global`,
+  `func_addr`) makes the next one, and each check reads the table at
+  its op.
+- **`stuck` is a check.** An operand of the wrong kind, a `poison`
+  operand, and an object that is not in the table are part of the op's
+  check, in program order, so the passive form needs no typing
+  hypothesis.
+- **Renaming.** Every let writes a fresh slot, and the last write of a
+  slot is copied back at the block's end, so that a check reads the
+  value its op read even in a program the checker rejects (a read
+  before the write, a slot written twice).
+- **Modes.** `PassiveProg.outcome` is sea-run's semantics;
+  `outcomeIn .assume` turns a guard's memory-safety error into
+  `blocked` (`limit` and `stuck` stay).
+
+`passivize : Prog → PassiveProg` is total. The intended theorem is
+`∀ p o t, (passivize p).outcome o t = (p.denote o t).map (·.1)`; it is
+not proved yet. It is tested: `sea-bed-run --passive` runs both on every
+oracle and reports each run where they differ, and
+
+```sh
+SEA_BIN=<dir with sea-opt and sea-run> bench/conform/run.py <family-dir> --fuzz 3000 --engine passive
+```
+
+fails on any such run. `SeaBed/Tests/Passive.lean` has crafted programs
+for the order of failures.
 
 ## Build
 

@@ -51,6 +51,16 @@ column is `-`, since nothing is split. An unsupported program is still
 fuzzed by sea-run first, which only costs time.
 The default engine, `gen`, is the generated shallow program.
 
+With --engine passive, sea-bed-run runs with --passive: it also builds
+the program's passive form (SeaBed/Deep/Passive.lean) and runs it on the
+same oracles. The statuses compared with sea-run are the passive form's,
+and every run where the passive form and the evaluator (`Prog.run`) end
+differently is a `passive-mismatch`: the program is `mismatch`, the
+mismatch is listed, and the exit code is 1, flagged or not (the two are
+Lean definitions of the same run, so no flag excuses a difference).
+results.tsv gets the column passive (`<runs>/<mismatches>`). The words
+are those of --engine deep. --values is not supported with it.
+
 Every sea-run run of the comparison also reports which checks (sea.assume,
 sea.assert) it reaches (--reach-targets); the summary counts the checks
 reached by some compared run. The programs of the benchmark families end
@@ -85,7 +95,7 @@ Environment:
 Usage: bench/conform/run.py <family-dir> [--out DIR] [--jobs 4] [--fuzz N]
                             [--values] [--tier smoke,quick] [--only a,b]
                             [--timeout 2400] [--split 250] [--no-tail-closure]
-                            [--engine gen|deep]
+                            [--engine gen|deep|passive]
                             [--reach] [--reach-rlimit N] [--reach-timeout 300]
 --timeout is the elaboration limit per program in seconds; the largest
 programs need about 25 minutes and about 30 GB each, so run them with
@@ -161,6 +171,7 @@ WORDS = {
     "deep": {"check": "check", "checked": "checked", "ran": "ran",
              "timeout": "run-timeout", "error": "run-error", "seconds": "run seconds"},
 }
+WORDS["passive"] = WORDS["deep"]
 
 
 def die(msg):
@@ -297,7 +308,8 @@ def one(name, src, cfg):
     out = cfg["out"]
     row = {"name": name, "stage": "", "sea_run": "", "lean": "", "verdict": "",
            "flags": "", "elab_s": "", "detail": "", "fuzz": [], "values": [],
-           "checks": "", "reached": "", "unreached": "", "reach": [], "reach_error": ""}
+           "checks": "", "reached": "", "unreached": "", "reach": [], "reach_error": "",
+           "passive": "", "passive_mismatch": []}
     values = cfg["values"]
     trace = ["--trace"] if values else []
     generic = out / f"{name}.mlir"
@@ -316,7 +328,8 @@ def one(name, src, cfg):
     lean_file = out / f"{name}.lean"
     if values:
         lean_file = out / f"{name}.trace.lean"
-    deep = cfg["engine"] == "deep"
+    deep = cfg["engine"] in ("deep", "passive")
+    passive = ["--passive"] if cfg["engine"] == "passive" else []
     words = WORDS[cfg["engine"]]
 
     def front_end(rc, so, se):
@@ -383,7 +396,8 @@ def one(name, src, cfg):
         env["SEA_BED_INPUTS"] = "\n".join(fuzz)
     if deep:
         # one call: parse, check and run (exit 1: parse error, 2: unsupported)
-        rc, so, se, dt = run([cfg["run"]] + trace + [str(generic)], cfg["timeout"], env=env)
+        rc, so, se, dt = run([cfg["run"]] + trace + passive + [str(generic)], cfg["timeout"],
+                             env=env)
         if rc is not None and not front_end(rc, so, se):
             return row
         row["stage"] = words["checked"]
@@ -401,6 +415,12 @@ def one(name, src, cfg):
         row.update(verdict=words["error"], detail=err)
         return row
     row["stage"] = words["ran"]
+    if passive:
+        row["passive_mismatch"] = re.findall(r"^passive-mismatch (.*)$", so, re.M)
+        m = re.search(r"^passive: runs (\d+) mismatches (\d+)$", so, re.M)
+        row["passive"] = f"{m.group(1)}/{m.group(2)}" if m else "missing"
+        if not m:
+            row["passive_mismatch"].append("no passive summary line")
     if values:
         runs = lean_traces(so)
         for key, ((sv, sat), sst) in sea_runs.items():
@@ -431,6 +451,8 @@ def one(name, src, cfg):
     row["verdict"] = "match" if row["lean"] == row["sea_run"] else "mismatch"
     if values and any(v["verdict"] == "mismatch" and not v["flags"] for v in row["values"]):
         row["verdict"] = "mismatch"  # a value mismatch on the zero oracle or a fuzz input
+    if row["passive_mismatch"]:
+        row["verdict"] = "mismatch"  # the passive form and the evaluator disagree
     for path, (sr, flags, source) in fuzz.items():
         ls, detail = lean_in.get(path, ("missing", ""))
         ls = lean_status(ls, detail)
@@ -455,9 +477,10 @@ def main():
                     help="split blocks longer than N statements (sea-bed-gen --split; 0: never)")
     ap.add_argument("--no-tail-closure", action="store_true",
                     help="do not pass --tail-closure to sea-bed-gen")
-    ap.add_argument("--engine", choices=["gen", "deep"], default="gen",
+    ap.add_argument("--engine", choices=["gen", "deep", "passive"], default="gen",
                     help="gen: generate and elaborate shallow Lean; deep: run the "
-                         "denotation with the compiled sea-bed-run")
+                         "denotation with the compiled sea-bed-run; passive: also run the "
+                         "passive form and compare it with the evaluator (sea-bed-run --passive)")
     ap.add_argument("--reach", action="store_true",
                     help="add inputs that reach the program's checks: the fuzzer's witness per "
                          "check, then sea-vc --reach models for the checks it misses "
@@ -467,6 +490,8 @@ def main():
     ap.add_argument("--reach-timeout", type=int, default=300,
                     help="seconds for the sea-vc reach run of one program (--reach)")
     args = ap.parse_args()
+    if args.engine == "passive" and args.values:
+        die("--values is not supported with --engine passive")
 
     sea_bin = os.environ.get("SEA_BIN") or die("set SEA_BIN to the directory with sea-opt and sea-run")
     cfg = {
@@ -475,7 +500,7 @@ def main():
         "sea_vc": str(Path(sea_bin) / "sea-vc"),
         "gen": os.environ.get("SEA_BED_GEN") or str(ROOT / ".lake/build/bin/sea-bed-gen"),
         "lake": os.environ.get("LAKE") or shutil.which("lake")
-                or ("" if args.engine == "deep" else die("lake not found: set LAKE")),
+                or ("" if args.engine != "gen" else die("lake not found: set LAKE")),
         "timeout": args.timeout,
         "fuzz": args.fuzz,
         "values": args.values,
@@ -489,7 +514,7 @@ def main():
     }
     if args.engine == "gen" and not Path(cfg["gen"]).exists():
         die(f"{cfg['gen']} not found: run `lake build sea-bed-gen` or set SEA_BED_GEN")
-    if args.engine == "deep" and not Path(cfg["run"]).exists():
+    if args.engine != "gen" and not Path(cfg["run"]).exists():
         die(f"{cfg['run']} not found: run `lake build sea-bed-run` or set SEA_BED_RUN")
     fam = args.family_dir.resolve()
     out = (args.out or ROOT / ".lake/conform" / fam.name).resolve()
@@ -517,9 +542,10 @@ def main():
                   f"lean={r['lean']:15} {r['elab_s']:>7} {r['flags']}", flush=True)
     rows.sort(key=lambda r: r["name"])
     cols = ["name", "stage", "verdict", "sea_run", "lean", "flags", "elab_s", "detail", "split",
-            "engine", "checks", "reached", "unreached"]
+            "engine", "checks", "reached", "unreached"] + (
+                ["passive"] if args.engine == "passive" else [])
     words = WORDS[args.engine]
-    split = "-" if args.engine == "deep" else args.split
+    split = "-" if args.engine != "gen" else args.split
     for r in rows:
         r["split"] = split
         r["engine"] = args.engine
@@ -554,6 +580,13 @@ def main():
         print(f"{words['seconds']}: median {statistics.median(times):.2f}  max {max(times):.2f}")
     for r in mism:
         print(f"  mismatch {r['name']}: sea-run {r['sea_run']}, lean {r['lean']} ({r['detail']})")
+    pm = [(r["name"], x) for r in rows for x in r["passive_mismatch"]]
+    if args.engine == "passive":
+        pruns = sum(int(r["passive"].split("/")[0]) for r in rows
+                    if r["passive"] and r["passive"] != "missing")
+        print(f"passive form against the evaluator: runs {pruns}  mismatches {len(pm)}")
+        for name, x in pm:
+            print(f"  passive-mismatch {name} {x}")
     if fz:
         fclean = [x for x in fz if not x["flags"]]
         fflag = [x for x in fz if x["flags"]]
@@ -639,7 +672,7 @@ def main():
             print(f"  {r['verdict']} {r['name']}: {r['detail']}")
     print(f"results: {out / 'results.tsv'}")
     failed = bool(mism) or any(x["verdict"] == "mismatch" for x in fz if not x["flags"]) \
-        or any(v["verdict"] == "mismatch" and not v["flags"] for v in vs)
+        or any(v["verdict"] == "mismatch" and not v["flags"] for v in vs) or bool(pm)
     broken = any(r["verdict"] in (words["error"], "parse-error", "error") for r in rows)
     sys.exit(1 if failed else 3 if broken else 0)
 

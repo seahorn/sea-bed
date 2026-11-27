@@ -1,10 +1,11 @@
 import SeaBed.Deep.Parse
 import SeaBed.Deep.Check
+import SeaBed.Deep.Passive
 
 /-!
 # `sea-bed-run`: run a sea program by its denotation
 
-    sea-bed-run [--trace | --check] <input.mlir>
+    sea-bed-run [--trace | --check | --passive] <input.mlir>
 
 Reads a module in MLIR's generic form (`sea-opt --mlir-print-op-generic`)
 with one `sea.program`, resolves and checks it (`SeaBed.Deep.Check`),
@@ -20,6 +21,14 @@ elaborates it, so a conformance driver reads either:
   `Sea.reportInputs`);
 * with `--trace`: per run, `trace: zero` or `trace: <path>`, then the
   `value:` lines, `status:` and `at:` (`Sea.reportTraces`).
+
+With `--passive` it also builds the program's passive form
+(`SeaBed.Deep.Passive`) and runs it on the same oracles: the `status:`
+lines are the passive form's outcomes, and each run whose outcome differs
+from the evaluator's (`Prog.run`) adds a line
+`passive-mismatch <run> run: <outcome> passive: <outcome>`, where `<run>`
+is `zero` or the input path. A last line
+`passive: runs <n> mismatches <m>` counts them.
 
 With `--check` it only resolves and checks the program, and prints
 `run: ok blocks=<n>`. `bench/conform/run.py --engine deep` does not use
@@ -50,12 +59,37 @@ def printTrace (out : IO.FS.Stream) (p : Prog) (o : Oracle) : IO Unit := do
   | .error e => out.putStrLn s!"status: {e.seaRunStatus} ({reprStr e})"
   out.putStrLn s!"at: {log.last}"
 
+/-- The status line of an outcome, as `Sea.report` prints it. -/
+def statusOf : Except Outcome Unit → String
+  | .ok _ => "status: halted"
+  | .error e => s!"status: {e.seaRunStatus} ({reprStr e})"
+
+/-- Run the passive form `pp` of `p` on `o`, print its status line (after
+`pre`), and a `passive-mismatch` line if the evaluator ends otherwise.
+Returns whether they agree. -/
+def passiveRun (out : IO.FS.Stream) (p : Prog) (pp : PassiveProg) (key pre : String)
+    (o : Oracle) : IO Bool := do
+  let r := (p.run o .empty).map (·.1)
+  let q := pp.outcome o .empty
+  out.putStrLn (pre ++ statusOf q)
+  let same := match r, q with
+    | .ok (), .ok () => true
+    | .error a, .error b => decide (a = b)
+    | _, _ => false
+  unless same do
+    out.putStrLn s!"passive-mismatch {key} run: {statusOf r} passive: {statusOf q}"
+  return same
+
 def main (args : List String) : IO UInt32 := do
   let trace := args.contains "--trace"
   let checkOnly := args.contains "--check"
-  let args := args.filter (fun a => a != "--trace" && a != "--check")
+  let passive := args.contains "--passive"
+  let args := args.filter (fun a => a != "--trace" && a != "--check" && a != "--passive")
+  let usage := "usage: sea-bed-run [--trace | --check | --passive] <input.mlir>"
   let [inp] := args
-    | IO.eprintln "usage: sea-bed-run [--trace | --check] <input.mlir>"; return 1
+    | IO.eprintln usage; return 1
+  if passive && (trace || checkOnly) then
+    IO.eprintln usage; return 1
   let text ← IO.FS.readFile inp
   let ps ← match parsePrograms text with
     | .error e => IO.println s!"run: parse-error {e}"; return 1
@@ -79,6 +113,21 @@ def main (args : List String) : IO UInt32 := do
   let out ← IO.getStdout
   let inputs := ((← IO.getEnv "SEA_BED_INPUTS").getD "").splitOn "\n"
     |>.filter (!·.trimAscii.isEmpty)
+  if passive then
+    let pp := passivize p
+    let mut runs := 1
+    let mut bad := if ← passiveRun out p pp "zero" "" Oracle.zero then 0 else 1
+    for path in inputs do
+      let text ← IO.FS.readFile path
+      match Inputs.parse text with
+      | .error e => out.putStrLn s!"input {path} error: {e}"
+      | .ok i =>
+        runs := runs + 1
+        unless ← passiveRun out p pp path s!"input {path} " (Oracle.ofInputs i) do
+          bad := bad + 1
+    out.putStrLn s!"passive: runs {runs} mismatches {bad}"
+    out.flush
+    return 0
   if trace then
     out.putStrLn "trace: zero"
     printTrace out p Oracle.zero
