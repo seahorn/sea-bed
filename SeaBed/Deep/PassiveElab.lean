@@ -729,16 +729,21 @@ def compareDefs (ref ns : Name) (names : Array Name) : CommandElabM Unit := do
     throwError "sea_passive: the macro path and the manual elaborator differ:{indentD (MessageData.joinSep bad.toList Format.line)}"
   logInfo m!"sea_passive {ns}: {names.size} blocks, macro path and manual elaborator equal"
 
+/-- Options without the unused-variable linter (the macro path binds `o`
+and `t` in every block, used or not). -/
+def noLint (o : Options) : Options := Linter.linter.unusedVariables.set o false
+
 @[command_elab seaPassive] def elabSeaPassive : CommandElab := fun stx => do
   let ns := stx[1].getId
   let items := stx[2].getArgs
   match sea_passive.mode.get (← getOptions) with
   | "manual" => elabManual ns items
   | "lean" =>
-    for d in ← liftMacroM (expandPassive ns items) do elabCommand d
+    withScope (fun sc => { sc with opts := noLint sc.opts }) do
+      for d in ← liftMacroM (expandPassive ns items) do elabCommand d
   | "diff" =>
     let ref := ns ++ `ref
-    withScope (fun sc => { sc with opts := (Lean.Elab.async.set sc.opts false) }) do
+    withScope (fun sc => { sc with opts := noLint (Lean.Elab.async.set sc.opts false) }) do
       for d in ← liftMacroM (expandPassive ref items) do elabCommand d
       elabManual ns items
     let names := match parseBlocks items with
