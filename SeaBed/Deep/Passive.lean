@@ -337,19 +337,20 @@ theorem Mode.apply_check (r : Except Outcome Unit) : Mode.check.apply r = r := r
 /-- The tables of a block, by table slot. -/
 abbrev Tables := Array ObjTable
 
-/-- Run one let. -/
-def PLet.eval (o : Oracle) (s : Env × Tables) : PLet → Env × Tables
-  | .pure dst op args => (s.1.set! dst (op.value (s.1.gets args)), s.2)
-  | .eff dst op args tin tout =>
-    let (v, t') := op.value o (s.2.getD tin .empty) (s.1.gets args)
-    (s.1.setDst dst v, match tout with
-      | some k => s.2.set! k t'
-      | none => s.2)
-
-/-- Run the lets of a block in order. -/
-def evalLets (o : Oracle) : List PLet → Env × Tables → Env × Tables
-  | [], s => s
-  | l :: ls, s => evalLets o ls (l.eval o s)
+/-- Run the lets of a block in order, from the environment and the
+tables on entry. (The environment and the tables are separate arguments,
+not a pair, so that each is updated in place when compiled.) -/
+def evalLets (o : Oracle) : List PLet → Env → Tables → Env × Tables
+  | [], env, ts => (env, ts)
+  | .pure dst op args :: ls, env, ts =>
+    let v := op.value (env.gets args)
+    evalLets o ls (env.set! dst v) ts
+  | .eff dst op args tin tout :: ls, env, ts =>
+    let (v, t') := op.value o (ts.getD tin .empty) (env.gets args)
+    let ts := match tout with
+      | some k => ts.set! k t'
+      | none => ts
+    evalLets o ls (env.setDst dst v) ts
 
 /-- The outcome of one check, in a mode. -/
 def PCheck.eval (mode : Mode) (env : Env) (ts : Tables) : PCheck → Except Outcome Unit
@@ -384,7 +385,7 @@ def PassiveProg.runBlocks (p : PassiveProg) (mode : Mode) (o : Oracle) :
     match p.blocks[b]? with
     | none => .error .stuck
     | some blk =>
-      let (env, ts) := evalLets o blk.lets (env, Array.replicate blk.tables t)
+      let (env, ts) := evalLets o blk.lets env (Array.replicate blk.tables t)
       match runChecks mode env ts blk.checks with
       | .error e => .error e
       | .ok () =>
