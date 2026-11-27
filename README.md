@@ -108,9 +108,10 @@ Status: experimental.
 - `SeaBed/Examples/Deep.lean`: two imported programs whose denotation is
   proved equal to the generated shallow program, and to the hand-written
   example, and so proved safe.
-- `SeaBed/Shallow/Guards.lean`, `SeaBed/Deep/Passive.lean`: the passive
-  form of a core program (`passivize`) and its run; see "The passive
-  form" below.
+- `SeaBed/Shallow/Guards.lean`, `SeaBed/Deep/Passive.lean`,
+  `SeaBed/Deep/PassiveSound.lean`: the passive form of a core program
+  (`passivize`), its run, and the proof that it has the program's outcome
+  (`passivize_sound`); see "The passive form" below.
 - `SeaBed/Tests/DeepOps.lean`: five small programs that use every op the
   checker decodes; for each, the denotation is proved equal to the
   generated program, and the evaluator's value traces are checked
@@ -247,9 +248,11 @@ it ends (the first that fails, in program order), then the terminator.
   `outcomeIn .assume` turns a guard's memory-safety error into
   `blocked` (`limit` and `stuck` stay).
 
-`passivize : Prog → PassiveProg` is total. The intended theorem is
-`∀ p o t, (passivize p).outcome o t = (p.denote o t).map (·.1)`; it is
-not proved yet. It is tested: `sea-bed-run --passive` runs both on every
+`passivize : Prog → PassiveProg` is total. `passivize_sound`
+(`SeaBed/Deep/PassiveSound.lean`) proves
+`∀ p o t, (passivize p).outcome o t = (p.denote o t).map (·.1)` for every
+program, with no typing or SSA hypothesis, using only the standard
+axioms. It is also tested: `sea-bed-run --passive` runs both on every
 oracle and reports each run where they differ, and
 
 ```sh
