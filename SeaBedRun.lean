@@ -42,11 +42,14 @@ program is outside the slice.
 
 open SeaBed SeaBed.Deep
 
-/-- The report of one plain run, as `Sea.report` prints it. -/
-def plainReport (p : Prog) (o : Oracle) : String :=
-  match p.run o .empty with
+/-- The status line of an outcome, as `Sea.report` prints it. -/
+def statusOf : Except Outcome Unit → String
   | .ok _ => "status: halted"
   | .error e => s!"status: {e.seaRunStatus} ({reprStr e})"
+
+/-- The report of one plain run, as `Sea.report` prints it. -/
+def plainReport (p : Prog) (o : Oracle) : String :=
+  statusOf ((p.run o .empty).map (·.1))
 
 /-- Print one traced run, as `Sea.reportTrace` prints it. -/
 def printTrace (out : IO.FS.Stream) (p : Prog) (o : Oracle) : IO Unit := do
@@ -58,11 +61,6 @@ def printTrace (out : IO.FS.Stream) (p : Prog) (o : Oracle) : IO Unit := do
   | .ok _ => out.putStrLn "status: halted"
   | .error e => out.putStrLn s!"status: {e.seaRunStatus} ({reprStr e})"
   out.putStrLn s!"at: {log.last}"
-
-/-- The status line of an outcome, as `Sea.report` prints it. -/
-def statusOf : Except Outcome Unit → String
-  | .ok _ => "status: halted"
-  | .error e => s!"status: {e.seaRunStatus} ({reprStr e})"
 
 /-- Run the passive form `pp` of `p` on `o`, print its status line (after
 `pre`), and a `passive-mismatch` line if the evaluator ends otherwise.
