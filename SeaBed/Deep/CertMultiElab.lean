@@ -526,7 +526,7 @@ def certifyProg (ns : Name) (p : Prog) (userTerm : Option Expr := none) : Comman
 by the compiler, is the checked program `core`. -/
 unsafe def checkBuiltProg (ns : Name) (core : Prog) : CommandElabM Unit := do
   let nb := core.blocks.size
-  liftCoreM <| withOptions (fun o => o.setBool `compiler.extract_closed false) do
+  liftCoreM <| noLimit <| withOptions (fun o => o.setBool `compiler.extract_closed false) do
     let compile (n : Name) : CoreM Unit := do
       unless (IR.findEnvDecl (← getEnv) n).isSome do compileDecls #[n]
     for b in [0:nb] do

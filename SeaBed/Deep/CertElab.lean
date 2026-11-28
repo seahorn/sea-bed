@@ -882,10 +882,16 @@ def certify (ns : Name) (p : Prog) (userTerm : Option Expr := none) : CommandEla
   if sea_cert.stats.get (← getOptions) then
     logInfo m!"sea_cert {ns}: {stats.ops} ops in {stats.chunks} chunks, {stats.vals} lets ({stats.checks} checks), {stats.haves} proof steps, at most {stats.maxLive} values and {stats.maxFacts} facts into a chunk; build {stats.buildMs} ms; kernel: lists {stats.listMs} ms, wf {stats.wfMs} ms{if native then " (native)" else ""}, defs {stats.defMs} ms, theorems {stats.thmMs} ms, top {stats.topMs} ms"
 
+/-- Run without a heartbeat limit: the compilation of the program's
+constants grows with the program, and the heartbeats of a command count
+from its start, the builder's included. -/
+def noLimit (x : CoreM α) : CoreM α :=
+  withTheReader Core.Context (fun ctx => { ctx with maxHeartbeats := 0 }) x
+
 /-- Fail closed: the constant `<ns>.A` that the builder added, evaluated
 by the compiler, is the checked program `core`. -/
 unsafe def checkBuilt (ns : Name) (core : Prog) : CommandElabM Unit := do
-  liftCoreM <| withOptions (fun o => o.setBool `compiler.extract_closed false) do
+  liftCoreM <| noLimit <| withOptions (fun o => o.setBool `compiler.extract_closed false) do
     -- the lists `Rc` (compiled already with `sea_cert.native`), last first
     let env ← getEnv
     let mut m := 0
