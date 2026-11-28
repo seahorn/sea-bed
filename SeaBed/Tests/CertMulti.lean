@@ -131,6 +131,27 @@ sea_cert_multi_prog SeaBed.Tests.CertMulti.LaterDom laterDomProg
 #guard_msgs in
 #print axioms LaterDom.cert
 
+/-- Arguments that the block does not read are not its def's
+parameters: block 1 reads only its second argument. -/
+def deadArgProg : Prog :=
+  { slots := 4
+    blocks := #[
+      ⟨[], [], [.eff (some 0) (.nondet 8 0) [] true "1:1"], .br 1 [0, 0]⟩,
+      ⟨[1, 2], [], [.pure 3 (.icmp .eq 8) [2, 0] true "2:1", .eff none (.check 0) [3] false "3:1"],
+        .halt "4:1"⟩] }
+
+sea_cert_multi_prog SeaBed.Tests.CertMulti.DeadArg deadArgProg
+
+/--
+info: SeaBed.Tests.CertMulti.DeadArg.bb1 (o : Oracle) (t : ObjTable) (v0 v2 : BitVec 8) : Except Outcome Unit
+-/
+#guard_msgs in
+#check DeadArg.bb1
+
+/-- info: 'SeaBed.Tests.CertMulti.DeadArg.cert' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms DeadArg.cert
+
 /-! ## Refused programs -/
 
 /-- error: sea_cert: block 0 branches on slot 0 : BitVec 8, where Bool is expected -/

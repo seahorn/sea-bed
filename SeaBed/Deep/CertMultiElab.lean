@@ -318,15 +318,19 @@ def edgeProof (cx : Ctx) (H d : Nat) (as : List Nat) : B (Expr × Expr) := do
   -- the facts of the arguments, one `ParSat` step each
   let mut parFact : Std.HashMap Nat (Expr × Expr) := {}
   let mut hs := Expr.proj ``Entered 1 e
+  let liveD : Std.HashSet Nat := pd.live.foldl (fun acc (a, _) => acc.insert a) {}
   for i in [0:psA.size] do
     let si ← operand asA[i]!
     let q := psA[i]!
-    let rd ← app ``ParSat.rd [(`ρ, s.ρ), (`σ', σ'), (`q, mkRawNatLit q), (`a, mkRawNatLit asA[i]!),
-      (`ps, psT[i + 1]!), (`as, asT[i + 1]!), (`w, wrap si.ty si.val), (`h, hs), (`ha, si.rd)]
-    parFact := parFact.insert q (si.val, rd)
+    if liveD.contains q then
+      let rd ← app ``ParSat.rd [(`ρ, s.ρ), (`σ', σ'), (`q, mkRawNatLit q), (`a, mkRawNatLit asA[i]!),
+        (`ps, psT[i + 1]!), (`as, asT[i + 1]!), (`w, wrap si.ty si.val), (`h, hs), (`ha, si.rd)]
+      parFact := parFact.insert q (si.val, rd)
     if i + 1 < psA.size then
-      hs ← app ``ParSat.tail [(`ρ, s.ρ), (`σ', σ'), (`q, mkRawNatLit q), (`a, mkRawNatLit asA[i]!),
-        (`ps, psT[i + 1]!), (`as, asT[i + 1]!), (`h, hs)]
+      -- a `have` per step: each fact is then O(1) terms, not a chain
+      hs ← addPrf (mkAppN (mkConst ``ParSat) #[s.ρ, σ', psT[i + 1]!, asT[i + 1]!])
+        (← app ``ParSat.tail [(`ρ, s.ρ), (`σ', σ'), (`q, mkRawNatLit q), (`a, mkRawNatLit asA[i]!),
+          (`ps, psT[i + 1]!), (`as, asT[i + 1]!), (`h, hs)])
   let mut vals : Array Expr := #[]
   let mut rds : Array Expr := #[]
   for (a, ty) in pd.live do
