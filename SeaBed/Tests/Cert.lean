@@ -105,6 +105,49 @@ error: sea_cert: the checked program has a pointer constant, which has no term t
 #guard_msgs in
 run_cmd SeaBed.Deep.Cert.Check.checkBuilt `SeaBed.Tests.Cert.Mem ptrConstProg
 
+/-! The encoder of the final check is trusted: every constructor of
+`Val`, `PureOp`, `EffOp`, `Term` and `CBlock` goes through it and back
+(by evaluation and by the kernel). -/
+
+def rtOps : List Instr :=
+  let ps : List PureOp := [.const (.bool true), .const (.bv 7 100), .bin .add 3, .bin .sub 4, .bin .mul 5, .bin .and 6,
+    .bin .or 7, .bin .xor 8, .bin .shl 9, .bin .lshr 10, .bin .urem 11, .bin .udiv 12, .bin .sdiv 13,
+    .bin .srem 14, .bin .ashr 15, .bin .umin 16, .bin .umax 17, .bin .smin 18, .bin .smax 19,
+    .boolBin .xor, .boolBin .and, .boolBin .or, .ovf .uadd 1, .ovf .sadd 2, .ovf .usub 3, .ovf .ssub 4,
+    .ovf .umul 5, .ovf .smul 6, .icmp .eq 1, .icmp .ne 2, .icmp .slt 3, .icmp .sle 4, .icmp .sgt 5,
+    .icmp .sge 6, .icmp .ult 7, .icmp .ule 8, .icmp .ugt 9, .icmp .uge 10, .boolCmp true, .boolCmp false,
+    .select .bool, .select (.bv 9), .select .ptr, .select .mem, .zext 3 8, .sext 4 9, .truncBool 5,
+    .trunc 9 2, .bswap 16, .fshl 8, .fshr 9, .ctpopBool, .ctpop 7, .concat 3 5, .extractBool 9 2,
+    .extract 10 3 4, .ptrNull, .ptrAdd, .ptrBase, .ptrIndex [-3, 0, 5] (-7), .ptrIndex [] 4, .ptrEq, .ptrNe,
+    .isModified, .resetModified]
+  let es : List EffOp := [.nondet 8 3, .nondetBool 4, .assume, .check 2, .ptrCmp .sgt, .ptrDeref,
+    .ptrNondet 5, .ptrToInt, .ptrFromInt, .global "g" 123, .funcAddr "f", .alloca 6, .malloc 7,
+    .memNondet 8, .load 4, .loadPtr, .store 2 true, .store 3 false, .storePtr true, .memset false,
+    .memmove true, .memhavoc 9 false]
+  (ps.zipIdx.map fun (op, i) => Instr.pure (i+1) op [i, i+2] (i % 2 == 0) s!"l{i}") ++
+  (es.zipIdx.map fun (op, i) => Instr.eff (if i % 3 == 0 then none else some (i+100)) op [i, 1] (i % 2 == 1) s!"e{i}")
+
+def rtProg : Prog := { slots := 321, blocks := #[
+  { params := [1, 2], observe := [(3, "x"), (4, "y")], body := rtOps, term := .condBr 1 2 [3] 4 [5, 6] },
+  { params := [], observe := [], body := [], term := .br 0 [7] },
+  { params := [9], observe := [], body := [], term := .halt "h" },
+  { params := [], observe := [(0, "")], body := [], term := .unreachable "u" }] }
+
+/-- info: round trip ok (eval and kernel) -/
+#guard_msgs in
+open Lean Meta in
+run_meta do
+  let .ok e := SeaBed.Deep.Cert.Check.progExpr rtProg | throwError "encode failed"
+  check e
+  let ty ← inferType e
+  unless ← isDefEq ty (mkConst ``Prog) do throwError "type {ty}"
+  let p' ← unsafe evalExpr Prog (mkConst ``Prog) e
+  unless p' == rtProg do throwError "round trip differs"
+  -- kernel: progExpr rtProg is defeq to the elaborated program
+  let pf ← mkEqRefl e
+  addDecl (.thmDecl { name := `SeaBed.Tests.Cert.rt_kernel, levelParams := [], type := ← mkEq e (mkConst ``rtProg), value := pf })
+  logInfo "round trip ok (eval and kernel)"
+
 /-- The certificate transfers a fact about the shallow term to the
 program: here, that the denotation is the term on every oracle. -/
 example (o : Oracle) (t : ObjTable) (h : Mem.bb0 o t = .ok ()) :

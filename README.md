@@ -443,7 +443,7 @@ The theorems use the standard axioms only. Options: `sea_cert.chunk`
 (ops per chunk, default 250), `sea_cert.stats` (counts and times;
 kernel times need `Elab.async false`). The builder runs with no
 heartbeat limit, as its work grows with the program; the final check is
-linear in the program and counts no heartbeats.
+linear in the program and is not subject to the heartbeat limit.
 
 Cost (Lean 4.35, `Elab.async false`, `sea_cert.chunk` 250): the nki
 gather N512 program takes 51 s of kernel time, 72 s wall, 2.9 GB peak
@@ -485,7 +485,7 @@ live-ins, plus a term quadratic in the live-ins of a block (about
 
 `bench/passive/cert.sh <out-dir> <prog.mlir | chain:N>...` times the
 certificate of programs and chains (see the script for `SEA_BIN`, `CHUNK`,
-`NATIVE`, `ASYNC`); run `lake build sea-bed-elab` first.
+`ASYNC`); run `lake build sea-bed-elab` first.
 
 ## Build
 
