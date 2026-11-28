@@ -1,5 +1,5 @@
 import Lean
-import SeaBed.Deep.Cert
+import SeaBed.Deep.CertOps
 import SeaBed.Deep.Check
 import SeaBed.Deep.Parse
 import SeaBed.Deep.PassivePrint
@@ -100,7 +100,14 @@ the slots the block reads from before it, with their types (the
 arguments of the first chunk); `SeaBed.Deep.CertMultiElab` uses them
 for programs with several blocks.
 
-Only the ops of the test programs are covered (`pureStep`, `effStep`).
+Ops: every constructor of `PureOp` and `EffOp` (`pureStep`, `effStep`;
+the step lemmas are in `SeaBed.Deep.Cert` and `SeaBed.Deep.CertOps`).
+An operand that the op converts is first made a converted fact: a size,
+length or offset narrower than 64 bits or an `i1` (`Cert.U64`), an
+index of `sea.ptr.index` (`Cert.I64`); an `i1` operand of `sea.icmp`,
+`sea.zext` or `sea.sext` has its own lemma. Not covered, with a
+message: `sea.concat` and `sea.extract` of an `i1`, and `sea.ptr.index`
+with more than two indices.
 -/
 
 namespace SeaBed.Deep.Cert.Elab
@@ -254,6 +261,199 @@ def chkE (k g : Expr) : Expr := mkApp2 (mkConst ``SeaBed.Passive.chk) k g
 
 /-! ## The ops -/
 
+def intE (i : Int) : Expr :=
+  if i ≥ 0 then mkApp (mkConst ``Int.ofNat) (mkRawNatLit i.toNat)
+  else mkApp (mkConst ``Int.negSucc) (mkRawNatLit (-i - 1).toNat)
+
+def rflFalse : Expr := mkApp2 (mkConst ``Eq.refl [l1]) (mkConst ``Bool) (mkConst ``Bool.false)
+
+def ofBoolE (x : Expr) : Expr := mkApp (mkConst ``SeaBed.Bv.ofBool) x
+def setWidthE (w v : Nat) (x : Expr) : Expr :=
+  mkApp3 (mkConst ``BitVec.setWidth) (mkRawNatLit w) (mkRawNatLit v) x
+def signExtendE (w v : Nat) (x : Expr) : Expr :=
+  mkApp3 (mkConst ``BitVec.signExtend) (mkRawNatLit w) (mkRawNatLit v) x
+
+/-- Slot `a` as a size, length or offset (`Val.getU64`, `Cert.U64`):
+its value zero-extended to 64 bits and the fact, converted from its
+`Rd` fact. -/
+def u64Of (a : Nat) : B (Expr × Expr) := do
+  let s ← operand a
+  let ρ := (← get).ρ
+  let base := [(`ρ, ρ), (`a, mkRawNatLit a), (`x, s.val), (`h, s.rd)]
+  match s.ty with
+  | .bv 64 => return (s.val, ← app ``U64.bv64 base)
+  | .bv w =>
+    if w > 64 then throwError "sea_cert: slot {a} : {s.ty.text} where an integer of at most 64 bits is expected"
+    return (setWidthE w 64 s.val, ← app ``U64.bv ((`w, mkRawNatLit w) :: (`hw, rflFalse) :: base))
+  | .bool => return (setWidthE 1 64 (ofBoolE s.val), ← app ``U64.bool base)
+  | ty => throwError "sea_cert: slot {a} : {ty.text} where an integer is expected"
+
+/-- Slot `a` as an index of `sea.ptr.index` (`Val.getI64`, `Cert.I64`). -/
+def i64Of (a : Nat) : B (Expr × Expr) := do
+  let s ← operand a
+  let ρ := (← get).ρ
+  let base := [(`ρ, ρ), (`a, mkRawNatLit a), (`x, s.val), (`h, s.rd)]
+  match s.ty with
+  | .bv 64 => return (s.val, ← app ``I64.bv64 base)
+  | .bv w =>
+    if w > 64 then throwError "sea_cert: slot {a} : {s.ty.text} where an integer of at most 64 bits is expected"
+    return (signExtendE w 64 s.val, ← app ``I64.bv ((`w, mkRawNatLit w) :: (`hw, rflFalse) :: base))
+  | .bool => return (signExtendE 1 64 (ofBoolE s.val), ← app ``I64.bool base)
+  | ty => throwError "sea_cert: slot {a} : {ty.text} where an integer is expected"
+
+/-- The pure ops of `SeaBed.Deep.CertOps` (see `pureStep`). -/
+def pureStep2 (op : PureOp) (args : List Nat) :
+    B (Expr × Expr × Ty × Name × List (Name × Expr)) := do
+  let n := mkRawNatLit
+  let P (c : Name) : Expr := mkConst (`SeaBed.Passive ++ c)
+  match op, args with
+  | .ptrNull, [] => return (mkConst ``PureOp.ptrNull, mkConst ``SeaBed.Ptr.null, .ptr, ``S.ptrNull, [])
+  | .ovf kk w, [a, b] =>
+    let sa ← expect a (.bv w); let sb ← expect b (.bv w)
+    let kE := mkConst (Name.str ``OvfK (PassivePrint.ovfKName kk))
+    return (mkApp2 (mkConst ``PureOp.ovf) kE (n w),
+      mkApp4 (mkConst ``OvfK.eval) (n w) kE sa.val sb.val, .bool, ``S.ovf,
+      [(`a, n a), (`b, n b), (`kk, kE), (`w, n w), (`x, sa.val), (`y, sb.val),
+       (`ha, sa.rd), (`hb, sb.rd)])
+  | .boolCmp ne, [a, b] =>
+    let sa ← expect a .bool; let sb ← expect b .bool
+    return (mkApp (mkConst ``PureOp.boolCmp) (boolE ne),
+      mkApp3 (P `boolCmp) (boolE ne) sa.val sb.val, .bool, ``S.boolCmp,
+      [(`a, n a), (`b, n b), (`ne, boolE ne), (`x, sa.val), (`y, sb.val), (`ha, sa.rd), (`hb, sb.rd)])
+  | .select kd, [a, b, c] =>
+    let sa ← expect a .bool
+    let (ty, kE, f, lem) : Ty × Expr × Expr × Name := match kd with
+      | .bool => (.bool, mkConst ``Kind.bool, P `selectBool, ``S.selectBool)
+      | .bv w => (.bv w, mkApp (mkConst ``Kind.bv) (n w), mkApp (P `selectBv) (n w), ``S.selectBv)
+      | .ptr => (.ptr, mkConst ``Kind.ptr, P `selectPtr, ``S.selectPtr)
+      | .mem => (.mem, mkConst ``Kind.mem, P `selectMem, ``S.selectMem)
+    if ty == .bv 1 then throwError "sea_cert: not covered: select of i1 as a bit vector"
+    let sb ← expect b ty; let sc ← expect c ty
+    let w := match ty with | .bv w => w | _ => 0
+    return (mkApp (mkConst ``PureOp.select) kE, mkApp3 f sa.val sb.val sc.val, ty, lem,
+      [(`a, n a), (`b, n b), (`c, n c), (`w, n w), (`x, sa.val), (`y, sb.val), (`z, sc.val),
+       (`ha, sa.rd), (`hb, sb.rd), (`hc, sc.rd)])
+  | .zext src w, [a] =>
+    let opE := mkApp2 (mkConst ``PureOp.zext) (n src) (n w)
+    let s ← operand a
+    if src == 1 && s.ty == .bool then
+      return (opE, setWidthE 1 w (ofBoolE s.val), .bv w, ``S.zextB,
+        [(`a, n a), (`w, n w), (`x, s.val), (`ha, s.rd)])
+    let sa ← expect a (.bv src)
+    return (opE, setWidthE src w sa.val, .bv w, ``S.zext,
+      [(`a, n a), (`src, n src), (`w, n w), (`x, sa.val), (`ha, sa.rd)])
+  | .sext 1 w, [a] =>
+    let sa ← expect a .bool
+    return (mkApp2 (mkConst ``PureOp.sext) (n 1) (n w), signExtendE 1 w (ofBoolE sa.val), .bv w,
+      ``S.sextB, [(`a, n a), (`w, n w), (`x, sa.val), (`ha, sa.rd)])
+  | .icmp p 1, [a, b] =>
+    let sa ← expect a .bool; let sb ← expect b .bool
+    let pE := mkConst (Name.str ``SeaBed.Sea.Pred (PassivePrint.predName p))
+    return (mkApp2 (mkConst ``PureOp.icmp) pE (n 1),
+      mkApp4 (mkConst ``SeaBed.Sea.Pred.eval) (n 1) pE (ofBoolE sa.val) (ofBoolE sb.val), .bool,
+      ``S.icmpB,
+      [(`a, n a), (`b, n b), (`p, pE), (`x, sa.val), (`y, sb.val), (`ha, sa.rd), (`hb, sb.rd)])
+  | .truncBool src, [a] =>
+    let sa ← expect a (.bv src)
+    return (mkApp (mkConst ``PureOp.truncBool) (n src),
+      mkApp3 (mkConst ``BitVec.getLsbD) (n src) sa.val (n 0), .bool, ``S.truncBool,
+      [(`a, n a), (`src, n src), (`x, sa.val), (`ha, sa.rd)])
+  | .trunc src w, [a] =>
+    let sa ← expect a (.bv src)
+    return (mkApp2 (mkConst ``PureOp.trunc) (n src) (n w), setWidthE src w sa.val, .bv w, ``S.trunc,
+      [(`a, n a), (`src, n src), (`w, n w), (`x, sa.val), (`ha, sa.rd)])
+  | .bswap w, [a] =>
+    let sa ← expect a (.bv w)
+    return (mkApp (mkConst ``PureOp.bswap) (n w), mkApp2 (mkConst ``SeaBed.Bv.bswap) (n w) sa.val,
+      .bv w, ``S.bswap, [(`a, n a), (`w, n w), (`x, sa.val), (`ha, sa.rd)])
+  | .fshl w, [a, b, c] | .fshr w, [a, b, c] =>
+    let sa ← expect a (.bv w); let sb ← expect b (.bv w); let sc ← expect c (.bv w)
+    let (opC, f, lem) := match op with
+      | .fshl _ => (``PureOp.fshl, ``SeaBed.Bv.fshl, ``S.fshl)
+      | _ => (``PureOp.fshr, ``SeaBed.Bv.fshr, ``S.fshr)
+    return (mkApp (mkConst opC) (n w), mkApp4 (mkConst f) (n w) sa.val sb.val sc.val, .bv w, lem,
+      [(`a, n a), (`b, n b), (`c, n c), (`w, n w), (`x, sa.val), (`y, sb.val), (`z, sc.val),
+       (`ha, sa.rd), (`hb, sb.rd), (`hc, sc.rd)])
+  | .ctpopBool, [a] =>
+    let sa ← expect a .bool
+    return (mkConst ``PureOp.ctpopBool, sa.val, .bool, ``S.ctpopBool,
+      [(`a, n a), (`x, sa.val), (`ha, sa.rd)])
+  | .ctpop w, [a] =>
+    let sa ← expect a (.bv w)
+    return (mkApp (mkConst ``PureOp.ctpop) (n w), mkApp2 (mkConst ``BitVec.cpop) (n w) sa.val,
+      .bv w, ``S.ctpop, [(`a, n a), (`w, n w), (`x, sa.val), (`ha, sa.rd)])
+  | .concat w1 w2, [a, b] =>
+    if w1 == 1 || w2 == 1 then throwError "sea_cert: not covered: concat of an i1"
+    let sa ← expect a (.bv w1); let sb ← expect b (.bv w2)
+    return (mkApp2 (mkConst ``PureOp.concat) (n w1) (n w2),
+      mkApp4 (P `concat) (n w1) (n w2) sa.val sb.val, .bv (w1 + w2), ``S.concat,
+      [(`a, n a), (`b, n b), (`w1, n w1), (`w2, n w2), (`x, sa.val), (`y, sb.val),
+       (`ha, sa.rd), (`hb, sb.rd)])
+  | .extractBool src low, [a] =>
+    if src == 1 then throwError "sea_cert: not covered: extract of an i1"
+    let sa ← expect a (.bv src)
+    return (mkApp2 (mkConst ``PureOp.extractBool) (n src) (n low),
+      mkApp3 (mkConst ``BitVec.getLsbD) (n src) sa.val (n low), .bool, ``S.extractBool,
+      [(`a, n a), (`src, n src), (`low, n low), (`x, sa.val), (`ha, sa.rd)])
+  | .extract src low w, [a] =>
+    let sa ← expect a (.bv src)
+    return (mkApp3 (mkConst ``PureOp.extract) (n src) (n low) (n w),
+      mkApp4 (mkConst ``BitVec.extractLsb') (n src) (n low) (n w) sa.val, .bv w, ``S.extract,
+      [(`a, n a), (`src, n src), (`low, n low), (`w, n w), (`x, sa.val), (`ha, sa.rd)])
+  | .ptrAdd, [a, b] =>
+    let sa ← expect a .ptr
+    let (x, hb) ← u64Of b
+    return (mkConst ``PureOp.ptrAdd, mkApp2 (mkConst ``SeaBed.Ptr.add) sa.val x, .ptr, ``S.ptrAddU,
+      [(`a, n a), (`b, n b), (`p, sa.val), (`x, x), (`ha, sa.rd), (`hb, hb)])
+  | .ptrBase, [a] =>
+    let sa ← expect a .ptr
+    return (mkConst ``PureOp.ptrBase, mkApp (P `ptrBase) sa.val, .ptr, ``S.ptrBase,
+      [(`a, n a), (`p, sa.val), (`ha, sa.rd)])
+  | .ptrEq, [a, b] | .ptrNe, [a, b] =>
+    let sa ← expect a .ptr; let sb ← expect b .ptr
+    let (opC, f, lem) := match op with
+      | .ptrEq => (``PureOp.ptrEq, P `ptrEq, ``S.ptrEq)
+      | _ => (``PureOp.ptrNe, P `ptrNe, ``S.ptrNe)
+    return (mkConst opC, mkApp2 f sa.val sb.val, .bool, lem,
+      [(`a, n a), (`b, n b), (`p, sa.val), (`q, sb.val), (`ha, sa.rd), (`hb, sb.rd)])
+  | .isModified, [a, b] =>
+    let sa ← expect a .mem; let sb ← expect b .ptr
+    return (mkConst ``PureOp.isModified, mkApp2 (mkConst ``SeaBed.Mem.isModified) sa.val sb.val,
+      .bool, ``S.isModified, [(`a, n a), (`b, n b), (`m, sa.val), (`p, sb.val), (`ha, sa.rd), (`hb, sb.rd)])
+  | .resetModified, [a, b] =>
+    let sa ← expect a .mem; let sb ← expect b .ptr
+    return (mkConst ``PureOp.resetModified, mkApp2 (mkConst ``SeaBed.Mem.resetModified) sa.val sb.val,
+      .mem, ``S.resetModified, [(`a, n a), (`b, n b), (`m, sa.val), (`p, sb.val), (`ha, sa.rd), (`hb, sb.rd)])
+  | .ptrIndex strides cc, a :: idx =>
+    let sa ← expect a .ptr
+    let intT := mkConst ``Int
+    let opE := mkApp2 (mkConst ``PureOp.ptrIndex) (mkList intT (strides.map intE)) (intE cc)
+    unless idx.length == strides.length do
+      throwError "sea_cert: ptr.index with {idx.length} indices and {strides.length} strides"
+    let add (x y : Expr) := mkApp6 (mkConst ``HAdd.hAdd [l0, l0, l0]) (mkApp (mkConst ``BitVec) (n 64))
+      (mkApp (mkConst ``BitVec) (n 64)) (mkApp (mkConst ``BitVec) (n 64))
+      (mkApp2 (mkConst ``instHAdd [l0]) (mkApp (mkConst ``BitVec) (n 64))
+        (mkApp (mkConst ``BitVec.instAdd) (n 64))) x y
+    let term (x : Expr) (s : Int) := mkApp2 (mkConst ``SeaBed.Deep.indexTerm) x (intE s)
+    let cE := mkApp2 (mkConst ``BitVec.ofInt) (n 64) (intE cc)
+    let hc := if cc ≥ 0 then mkApp (mkConst ``ne0pos) (n (cc.toNat - 1))
+      else mkApp (mkConst ``ne0neg) (n (-cc - 1).toNat)
+    let mut xs : List (Name × Expr) := [(`a, n a), (`p, sa.val), (`ha, sa.rd), (`cc, intE cc), (`hc, hc)]
+    let mut terms : Array Expr := #[]
+    let names := #[(`b, `x, `s, `hb), (`c, `y, `s', `hc')]
+    if idx.length > 2 then throwError "sea_cert: not covered: ptr.index with {idx.length} indices"
+    for j in [0:idx.length] do
+      let (x, hx) ← i64Of idx[j]!
+      let (nb, nx, ns, nh) := names[j]!
+      xs := xs ++ [(nb, n idx[j]!), (nx, x), (ns, intE strides[j]!), (nh, hx)]
+      terms := terms.push (term x strides[j]!)
+    if cc != 0 then terms := terms.push cE
+    let lem := Name.str `SeaBed.Deep.Cert.S s!"ptrIndex{idx.length}{if cc == 0 then "Z" else ""}"
+    if terms.isEmpty then return (opE, sa.val, .ptr, lem, xs)
+    let sum := terms.extract 1 terms.size |>.foldl add terms[0]!
+    return (opE, mkApp2 (mkConst ``SeaBed.Ptr.add) sa.val sum, .ptr, lem, xs)
+  | _, _ => throwError "sea_cert: not covered: {reprStr op} with {args.length} operands"
+
 /-- A pure op: its term, its value, the type of its value, and the
 lemma of its step with the lemma's own arguments. -/
 def pureStep (op : PureOp) (args : List Nat) :
@@ -282,6 +482,7 @@ def pureStep (op : PureOp) (args : List Nat) :
       [(`a, mkRawNatLit a), (`b, mkRawNatLit b), (`kk, kE),
        (`x, sa.val), (`y, sb.val), (`ha, sa.rd), (`hb, sb.rd)])
   | .icmp p w, [a, b] =>
+    if w == 1 then return ← pureStep2 op args
     let sa ← expect a (.bv w); let sb ← expect b (.bv w)
     let pE := mkConst (Name.str ``SeaBed.Sea.Pred (PassivePrint.predName p))
     return (mkApp2 (mkConst ``PureOp.icmp) pE (mkRawNatLit w),
@@ -289,17 +490,19 @@ def pureStep (op : PureOp) (args : List Nat) :
       [(`a, mkRawNatLit a), (`b, mkRawNatLit b), (`p, pE), (`w, mkRawNatLit w),
        (`x, sa.val), (`y, sb.val), (`ha, sa.rd), (`hb, sb.rd)])
   | .sext src w, [a] =>
+    if src == 1 then return ← pureStep2 op args
     let sa ← expect a (.bv src)
     return (mkApp2 (mkConst ``PureOp.sext) (mkRawNatLit src) (mkRawNatLit w),
       mkApp3 (mkConst ``BitVec.signExtend) (mkRawNatLit src) (mkRawNatLit w) sa.val, .bv w, ``S.sext,
       [(`a, mkRawNatLit a), (`src, mkRawNatLit src), (`w, mkRawNatLit w), (`x, sa.val), (`ha, sa.rd)])
   | .ptrAdd, [a, b] =>
+    unless (← operand b).ty == .bv 64 do return ← pureStep2 op args
     let sa ← expect a .ptr; let sb ← expect b (.bv 64)
     return (mkConst ``PureOp.ptrAdd, mkApp2 (mkConst ``SeaBed.Ptr.add) sa.val sb.val, .ptr,
       ``S.ptrAdd,
       [(`a, mkRawNatLit a), (`b, mkRawNatLit b), (`p, sa.val), (`x, sb.val),
        (`ha, sa.rd), (`hb, sb.rd)])
-  | _, _ => throwError "sea_cert: not covered: {reprStr op} with {args.length} operands"
+  | _, _ => pureStep2 op args
 
 /-- What an op with an effect gives: its term, the lets of its value
 (the `Val` it writes and its slot's value and type, if it has one), the
@@ -313,6 +516,150 @@ structure EffRes where
   guard : Option Expr
   lem : Name
   xs : List (Name × Expr)
+
+/-- The ops with an effect of `SeaBed.Deep.CertOps` (see `effStep`). -/
+def effStep2 (dst : Option Nat) (op : EffOp) (args : List Nat) : B EffRes := do
+  let s ← get
+  let o := s.o; let t := s.tcur
+  let n := mkRawNatLit
+  let P (c : Name) : Expr := mkConst (`SeaBed.Passive ++ c)
+  let vname := Name.mkSimple s!"v{dst.getD 0}"
+  -- an op that adds an object: the pair, the table after it, the pointer
+  let alloc (pair : Expr) : B (Expr × Expr) := do
+    let tn := (← get).tn + 1
+    modify fun (s : S) => { s with tn }
+    let r ← addVal (Name.mkSimple s!"r{tn}") pairT pair
+    let t' ← addVal (Name.mkSimple s!"t{tn}") tableT
+      (mkApp3 (mkConst ``Prod.snd [l0, l0]) (mkConst ``SeaBed.Ptr) tableT r)
+    let v ← addVal vname (tyExpr .ptr)
+      (mkApp3 (mkConst ``Prod.fst [l0, l0]) (mkConst ``SeaBed.Ptr) tableT r)
+    return (t', v)
+  match op, args with
+  | .nondetBool site, [] =>
+    let v ← addVal vname (tyExpr .bool) (mkApp2 (P `nondetBool) o (n site))
+    return { opE := mkApp (mkConst ``EffOp.nondetBool) (n site), W := wrap .bool v,
+             slot := some (v, .bool), t' := t, guard := none, lem := ``S.nondetBool,
+             xs := [(`site, n site)] }
+  | .assume, [a] =>
+    let sa ← expect a .bool
+    return { opE := mkConst ``EffOp.assume, W := wrap .bool (boolE true), slot := none, t' := t,
+             guard := some (mkApp (mkConst ``SeaBed.Guard.assume) sa.val), lem := ``S.assume,
+             xs := [(`a, n a), (`x, sa.val), (`ha, sa.rd)] }
+  | .ptrCmp pr, [a, b] =>
+    let sa ← expect a .ptr; let sb ← expect b .ptr
+    let pE := mkConst (Name.str ``SeaBed.Sea.Pred (PassivePrint.predName pr))
+    let v ← addVal vname (tyExpr .bool) (mkApp3 (mkConst ``SeaBed.Total.ptrCmp) pE sa.val sb.val)
+    return { opE := mkApp (mkConst ``EffOp.ptrCmp) pE, W := wrap .bool v, slot := some (v, .bool),
+             t' := t, guard := some (mkApp2 (mkConst ``SeaBed.Guard.ptrCmp) sa.val sb.val),
+             lem := ``S.ptrCmp,
+             xs := [(`pr, pE), (`a, n a), (`b, n b), (`p, sa.val), (`q, sb.val), (`ha, sa.rd), (`hb, sb.rd)] }
+  | .ptrDeref, [a, b] =>
+    let sa ← expect a .ptr
+    let (x, hb) ← u64Of b
+    let v ← addVal vname (tyExpr .bool) (mkApp3 (mkConst ``SeaBed.Total.ptrDeref) t sa.val x)
+    return { opE := mkConst ``EffOp.ptrDeref, W := wrap .bool v, slot := some (v, .bool), t' := t,
+             guard := some (mkApp2 (mkConst ``SeaBed.Guard.ptrDeref) t sa.val), lem := ``S.ptrDeref,
+             xs := [(`a, n a), (`b, n b), (`p, sa.val), (`x, x), (`ha, sa.rd), (`hb, hb)] }
+  | .ptrNondet site, [] =>
+    let (t', v) ← alloc (mkApp2 (P `ptrNondet) t (n site))
+    return { opE := mkApp (mkConst ``EffOp.ptrNondet) (n site), W := wrap .ptr v,
+             slot := some (v, .ptr), t', guard := none, lem := ``S.ptrNondet, xs := [(`site, n site)] }
+  | .ptrToInt, [a] =>
+    let sa ← expect a .ptr
+    let v ← addVal vname (tyExpr (.bv 64)) (mkApp2 (mkConst ``BitVec.ofNat) (n 64) (n 0))
+    return { opE := mkConst ``EffOp.ptrToInt, W := wrap (.bv 64) v, slot := some (v, .bv 64),
+             t' := t, guard := some (mkApp (mkConst ``SeaBed.Guard.ptrToInt) sa.val),
+             lem := ``S.ptrToInt, xs := [(`a, n a), (`p, sa.val), (`ha, sa.rd)] }
+  | .ptrFromInt, [a] =>
+    let sa ← expect a (.bv 64)
+    let v ← addVal vname (tyExpr .ptr) (mkConst ``SeaBed.Ptr.null)
+    return { opE := mkConst ``EffOp.ptrFromInt, W := wrap .ptr v, slot := some (v, .ptr),
+             t' := t, guard := some (mkApp (mkConst ``SeaBed.Guard.ptrFromInt) sa.val),
+             lem := ``S.ptrFromInt, xs := [(`a, n a), (`x, sa.val), (`ha, sa.rd)] }
+  | .global name size, [] =>
+    let sizeE := mkApp2 (mkConst ``BitVec.ofNat) (n 64) (n size.toNat)
+    let (t', v) ← alloc (mkApp3 (P `global) t (mkStrLit name) sizeE)
+    return { opE := mkApp2 (mkConst ``EffOp.global) (mkStrLit name) sizeE, W := wrap .ptr v,
+             slot := some (v, .ptr), t', guard := none, lem := ``S.global,
+             xs := [(`name, mkStrLit name), (`size, sizeE)] }
+  | .funcAddr name, [] =>
+    let (t', v) ← alloc (mkApp2 (P `funcAddr) t (mkStrLit name))
+    return { opE := mkApp (mkConst ``EffOp.funcAddr) (mkStrLit name), W := wrap .ptr v,
+             slot := some (v, .ptr), t', guard := none, lem := ``S.funcAddr,
+             xs := [(`name, mkStrLit name)] }
+  | .alloca site, [a] | .malloc site, [a] =>
+    let (x, ha) ← u64Of a
+    let (opC, kind, lem) := match op with
+      | .alloca _ => (``EffOp.alloca, ``SeaBed.ObjKind.stack, ``S.allocaU)
+      | _ => (``EffOp.malloc, ``SeaBed.ObjKind.heap, ``S.malloc)
+    let (t', v) ← alloc (mkApp4 (mkConst ``SeaBed.ObjTable.alloc) t (mkConst kind) x (n site))
+    return { opE := mkApp (mkConst opC) (n site), W := wrap .ptr v, slot := some (v, .ptr), t',
+             guard := none, lem, xs := [(`site, n site), (`a, n a), (`x, x), (`ha, ha)] }
+  | .loadPtr, [a, b] =>
+    let sa ← expect a .mem; let sb ← expect b .ptr
+    let v ← addVal vname (tyExpr .ptr) (mkApp2 (mkConst ``SeaBed.Total.loadPtr) sa.val sb.val)
+    return { opE := mkConst ``EffOp.loadPtr, W := wrap .ptr v, slot := some (v, .ptr), t' := t,
+             guard := some (mkApp3 (mkConst ``SeaBed.Guard.loadPtr) t sa.val sb.val),
+             lem := ``S.loadPtr,
+             xs := [(`a, n a), (`b, n b), (`m, sa.val), (`p, sb.val), (`ha, sa.rd), (`hb, sb.rd)] }
+  | .store k tracked, [a, b, c] =>
+    let sa ← expect a .mem; let sb ← expect b .ptr; let sc ← expect c (.bv (8 * k))
+    let wr := mkApp4 (mkConst ``SeaBed.Mem.writeBytes) sa.val sb.val (n k) sc.val
+    let val := if tracked then mkApp2 (mkConst ``SeaBed.Mem.track) wr sb.val else wr
+    let v ← addVal vname (tyExpr .mem) val
+    return { opE := mkApp2 (mkConst ``EffOp.store) (n k) (boolE tracked), W := wrap .mem v,
+             slot := some (v, .mem), t' := t,
+             guard := some (mkApp3 (mkConst ``SeaBed.Guard.store) t sb.val (n k)),
+             lem := if tracked then ``S.storeTr else ``S.store,
+             xs := [(`n, n k), (`a, n a), (`b, n b), (`c, n c), (`m, sa.val), (`p, sb.val),
+               (`v, sc.val), (`ha, sa.rd), (`hb, sb.rd), (`hc, sc.rd)] }
+  | .storePtr tracked, [a, b, c] =>
+    let sa ← expect a .mem; let sb ← expect b .ptr; let sc ← expect c .ptr
+    let wr := mkApp3 (mkConst ``SeaBed.Mem.writePtr) sa.val sb.val sc.val
+    let val := if tracked then mkApp2 (mkConst ``SeaBed.Mem.track) wr sb.val else wr
+    let v ← addVal vname (tyExpr .mem) val
+    return { opE := mkApp (mkConst ``EffOp.storePtr) (boolE tracked), W := wrap .mem v,
+             slot := some (v, .mem), t' := t,
+             guard := some (mkApp3 (mkConst ``SeaBed.Guard.store) t sb.val (n 8)),
+             lem := if tracked then ``S.storePtrTr else ``S.storePtr,
+             xs := [(`a, n a), (`b, n b), (`c, n c), (`m, sa.val), (`p, sb.val),
+               (`q, sc.val), (`ha, sa.rd), (`hb, sb.rd), (`hc, sc.rd)] }
+  | .memset tracked, [a, b, c, e] =>
+    let sa ← expect a .mem; let sb ← expect b .ptr; let sc ← expect c (.bv 8)
+    let (x, he) ← u64Of e
+    let v ← addVal vname (tyExpr .mem)
+      (mkApp5 (mkConst ``SeaBed.Total.memset) sa.val sb.val sc.val x (boolE tracked))
+    return { opE := mkApp (mkConst ``EffOp.memset) (boolE tracked), W := wrap .mem v,
+             slot := some (v, .mem), t' := t,
+             guard := some (mkApp3 (mkConst ``SeaBed.Guard.memset) t sb.val x), lem := ``S.memset,
+             xs := [(`tracked, boolE tracked), (`a, n a), (`b, n b), (`c, n c), (`e, n e),
+               (`m, sa.val), (`p, sb.val), (`v, sc.val), (`x, x),
+               (`ha, sa.rd), (`hb, sb.rd), (`hc, sc.rd), (`he, he)] }
+  | .memmove tracked, [a, b, c, e, f] =>
+    let sa ← expect a .mem; let sb ← expect b .ptr; let sc ← expect c .mem
+    let se ← expect e .ptr
+    let (x, hf) ← u64Of f
+    let v ← addVal vname (tyExpr .mem)
+      (mkApp6 (mkConst ``SeaBed.Total.memmove) sa.val sb.val sc.val se.val x (boolE tracked))
+    return { opE := mkApp (mkConst ``EffOp.memmove) (boolE tracked),
+             W := wrap .mem v, slot := some (v, .mem), t' := t,
+             guard := some (mkApp4 (mkConst ``SeaBed.Guard.memmove) t sb.val se.val x),
+             lem := ``S.memmoveU,
+             xs := [(`tracked, boolE tracked), (`a, n a),
+               (`b, n b), (`c, n c), (`e, n e), (`f, n f),
+               (`m, sa.val), (`p, sb.val), (`src, sc.val), (`q, se.val), (`x, x),
+               (`ha, sa.rd), (`hb, sb.rd), (`hc, sc.rd), (`he, se.rd), (`hf, hf)] }
+  | .memhavoc site tracked, [a, b, c] =>
+    let sa ← expect a .mem; let sb ← expect b .ptr
+    let (x, hc) ← u64Of c
+    let v ← addVal vname (tyExpr .mem)
+      (mkAppN (P `memhavoc) #[o, n site, sa.val, sb.val, x, boolE tracked])
+    return { opE := mkApp2 (mkConst ``EffOp.memhavoc) (n site) (boolE tracked), W := wrap .mem v,
+             slot := some (v, .mem), t' := t,
+             guard := some (mkApp3 (mkConst ``SeaBed.Guard.memhavoc) t sb.val x), lem := ``S.memhavoc,
+             xs := [(`site, n site), (`tracked, boolE tracked), (`a, n a), (`b, n b), (`c, n c),
+               (`m, sa.val), (`p, sb.val), (`x, x), (`ha, sa.rd), (`hb, sb.rd), (`hc, hc)] }
+  | _, _ => throwError "sea_cert: not covered: {reprStr op} with {args.length} operands"
 
 def effStep (dst : Option Nat) (op : EffOp) (args : List Nat) : B EffRes := do
   let s ← get
@@ -331,6 +678,7 @@ def effStep (dst : Option Nat) (op : EffOp) (args : List Nat) : B EffRes := do
              W := wrap .mem v, slot := some (v, .mem), t' := t, guard := none,
              lem := ``S.memNondet, xs := [(`site, mkRawNatLit site)] }
   | .alloca site, [a] =>
+    unless (← operand a).ty == .bv 64 do return ← effStep2 dst op args
     let sa ← expect a (.bv 64)
     let tn := s.tn + 1
     modify fun (s : S) => { s with tn }
@@ -355,6 +703,7 @@ def effStep (dst : Option Nat) (op : EffOp) (args : List Nat) : B EffRes := do
              xs := [(`n, mkRawNatLit n), (`a, mkRawNatLit a), (`b, mkRawNatLit b),
                (`m, sa.val), (`p, sb.val), (`ha, sa.rd), (`hb, sb.rd)] }
   | .memmove tracked, [a, b, c, e, f] =>
+    unless (← operand f).ty == .bv 64 do return ← effStep2 dst op args
     let sa ← expect a .mem; let sb ← expect b .ptr; let sc ← expect c .mem
     let se ← expect e .ptr; let sf ← expect f (.bv 64)
     let v ← addVal vname (tyExpr .mem)
@@ -374,7 +723,7 @@ def effStep (dst : Option Nat) (op : EffOp) (args : List Nat) : B EffRes := do
              guard := some (mkApp2 (mkConst ``SeaBed.Guard.check) (mkRawNatLit n) sa.val),
              lem := ``S.check,
              xs := [(`n, mkRawNatLit n), (`a, mkRawNatLit a), (`x, sa.val), (`ha, sa.rd)] }
-  | _, _ => throwError "sea_cert: not covered: {reprStr op} with {args.length} operands"
+  | _, _ => effStep2 dst op args
 
 
 /-- The term of an op (no proof). -/

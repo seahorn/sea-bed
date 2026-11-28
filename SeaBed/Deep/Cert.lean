@@ -46,7 +46,7 @@ is then the chunk size, not the block size.
   application per op; `wfB`/`wfB_sound`: the same by evaluation.
 
 `SeaBed.Deep.CertElab` builds the per-program proofs, one theorem per
-chunk. Covered: the ops of the test programs.
+chunk. The step lemmas of the other ops are in `SeaBed.Deep.CertOps`.
 -/
 
 namespace SeaBed.Deep.Cert

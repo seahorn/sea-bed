@@ -412,8 +412,15 @@ sea_cert_file <ns> "<prog.generic.mlir>"  -- a sea program, parsed and checked
 sea_cert_chain <ns> <n>       -- a synthetic chain of n adds, for measurements
 ```
 
-Scope: one block, ending in `halt`; the op shapes are those of `pureStep`
-and `effStep` in `SeaBed/Deep/CertElab.lean`; anything else is an error.
+Scope: one block, ending in `halt`; every op of the core (`PureOp`,
+`EffOp`), with a step lemma per op shape (`SeaBed/Deep/Cert.lean`,
+`SeaBed/Deep/CertOps.lean`). Operands the op converts are covered: sizes,
+lengths and offsets narrower than 64 bits or `i1`, indices of
+`sea.ptr.index`, `i1` operands of `sea.icmp`, `sea.zext` and `sea.sext`.
+Not covered, with a message: `sea.concat` and `sea.extract` of an `i1`,
+`sea.ptr.index` with more than two indices. `SeaBed/Tests/CertOps.lean`
+certifies a program per kind of op and checks that every constructor of
+`PureOp` and `EffOp` and every step lemma occurs in a test certificate.
 
 The theorem has the form
 `<ns>.cert : ∀ o t, (P.denote o t).map (·.1) = <ns>.bb0 o t`, where `bb0`
