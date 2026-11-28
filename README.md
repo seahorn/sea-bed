@@ -443,7 +443,9 @@ command logs a note). Options: `sea_cert.chunk` (ops per chunk, default
 heartbeat limit; its work grows with the program.
 
 Cost (Lean 4.35, `Elab.async false`, `sea_cert.chunk` 250): the nki
-gather N512 program takes 51 s of kernel time, 68 s wall, 2.8 GB peak; an
+gather N512 program takes 51 s of kernel time, 150 s wall, 4.2 GB peak
+(about 70 s of the wall time and 1.3 GB are the final check, which
+compiles and evaluates `<ns>.A`); an
 add chain of 102,400 ops takes 16 s of kernel time. For `sea_cert_prog`
 the kernel also unfolds `<ns>.A` against `p`; when `p` is a computed term
 (not a literal) this costs more than the proof itself, and grows faster than
