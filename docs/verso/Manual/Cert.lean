@@ -31,7 +31,7 @@ correct, and Lean's kernel checks every proof. The compiler itself is
 therefore not trusted: if it builds a wrong term, the kernel rejects the
 theorem.
 
-The hard part is cost. A proof for a program of 300,000 ops is a large
+The hard part is cost. A proof for a program of 270,000 ops is a large
 term, and the kernel must check it in time close to linear. Most of this
 chapter is about the shape of proof that makes this possible.
 
@@ -185,12 +185,12 @@ four further decisions, each a response to how Lean's kernel spends time.
 ## Chunks
 
 The proof of a block is a chain of `have`s under the binders `o`, `ρ`, `X`:
-one `have` per op, whose value is one application of a step lemma. The
-kernel checks such a chain in linear time only when later types do not
-depend on earlier `have`s. Where they do, the kernel's work for a value
-grows with the distance between the value's definition and its last use.
-The same holds when the kernel unfolds the shallow term to compare it with
-the end of the proof.
+one `have` per op, whose value is one application of a step lemma. The kernel
+checks such a chain in linear time only when later types do not depend on
+earlier `have`s. When a later type depends on an earlier `have`, the kernel's
+work on that value grows with the distance to its last use. The kernel pays
+the same cost when it unfolds the shallow term to compare it with the proof's
+conclusion.
 
 The builder therefore cuts a block into _chunks_ of 250 ops (the option
 `sea_cert.chunk`). Each chunk gets its own definition `c0`, `c1`, … for the
@@ -249,10 +249,11 @@ kernel one instantiation per parameter of the structure.
 
 # Programs with several blocks
 
-The commands `sea_cert_multi_prog` and `sea_cert_multi_file` handle any
-loop-free program. The shallow side has one definition per block, and a
-branch is a call of the target's definition, as in the generated code of the
-earlier chapters. Here it is applied to the join example of
+The commands `sea_cert_multi_prog` and `sea_cert_multi_file` handle loop-free
+programs, within the limits listed at the end of this section. The shallow
+side has one definition per block, and a branch is a call of the target's
+definition, as in the generated code of the earlier chapters. Here it is
+applied to the join example of
 [`SeaBed/Examples/Deep.lean`](source/SeaBed/Examples/Deep.lean.html), a
 program of six blocks in which block 3 has two predecessors.
 
@@ -314,11 +315,12 @@ Finally the entry block's theorem gives the certificate.
 
 {docstring SeaBed.Deep.Cert.cert_of_entry}
 
-The builder refuses, with a message, what the proof does not cover: a loop,
-an unreachable block, a slot written twice, a read that is not written on
-every path, a branch with the wrong number or types of values. The kernel
-would reject the proof in any case. The builder's checks turn a kernel
-error into a readable one.
+The builder refuses, with a message, what the proof does not cover: a loop, an
+entry block with arguments, results or arguments that do not increase, an
+unreachable block, a slot written twice, a read that is not written on every
+path, a branch with the wrong number or types of values. The kernel would
+reject the proof in any case. The builder's checks turn a kernel error into a
+readable one.
 
 # From a file: the final check
 
@@ -326,11 +328,11 @@ error into a readable one.
 re-encodes the program as a constant `A`, and the kernel checks that `A`
 unfolds to `P`. Nothing but the kernel and `Prog.denote` is trusted.
 
-A file offers no term `P` to state the theorem about. The commands `sea_cert_file` and `sea_cert_multi_file` parse and check a file,
-build the certificate, and state it about the builder's constant `A`. This
-leaves a gap: is `A` the program that the parser and checker produced? A bug
-in the builder's encoding would yield a valid theorem about a different
-program.
+A file offers no term `P` to state the theorem about. The commands
+`sea_cert_file` and `sea_cert_multi_file` parse and check a file, build the
+certificate, and state it about the builder's constant `A`. This leaves a gap:
+is `A` the program that the parser and checker produced? A bug in the
+builder's encoding would yield a valid theorem about a different program.
 
 The _final check_ closes the gap without evaluating anything.
 
@@ -348,4 +350,6 @@ fails.
 
 The comparison is linear in the program. On the largest benchmark program it
 takes 1.3 s. An earlier version compiled `A` and evaluated it instead, which
-took 84 s and put Lean's compiler among the trusted parts.
+took 84 s and trusted Lean's compiler to evaluate `A`. The parser, the
+checker, the encoder and the comparison still run as compiled code and stay
+trusted.

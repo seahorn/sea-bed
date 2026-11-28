@@ -54,7 +54,7 @@ names the module that implements it.
 
 ```
 prog.mlir
-   │  sea-opt --mlir-print-op-generic          (sea-mlir)
+   │  sea-opt --sea-apply-tracking --mlir-print-op-generic  (sea-mlir)
    ▼
 generic MLIR text
    │  parsePrograms                            SeaBed/Deep/Parse.lean
@@ -78,19 +78,19 @@ Prog: slots, block indices, decoded ops        SeaBed/Deep/Core.lean
                                                (P.denote o t).map (·.1) = bb0 o t
 ```
 
-The parser and the checker are ordinary compiled Lean functions. Everything
-below `Prog` is defined in Lean's logic, and `Prog.denote` is the meaning of
-the program. The four branches at the bottom are four uses of that meaning.
+The parser and the checker are ordinary compiled Lean functions. `Prog.denote`
+is defined in Lean's logic and is the meaning of the program; the four
+branches below it are four uses of that meaning.
 
-The evaluator runs a program on concrete inputs, so that sea-bed can be
-tested against `sea-run` on benchmark programs. The generator writes a
-program as readable shallow Lean, for proofs by `vcgen`. The passive form
-and the certifying compiler exist because the first two do not scale: Lean
-needs minutes and gigabytes to elaborate a generated block of ten thousand
-ops, and benchmark programs have hundreds of thousands. The passive form
-makes elaboration fast; the certifying compiler also produces a theorem,
-checked by Lean's kernel, that the shallow term it builds is the outcome of
-the deep program.
+The evaluator runs a program on concrete inputs, so that sea-bed can be tested
+against `sea-run` on benchmark programs. The generator writes a program as
+readable shallow Lean, for proofs by `vcgen`. The passive form and the
+_certifying compiler_ (`sea_cert_file` in the picture) exist because the first
+two do not scale: Lean needs minutes and gigabytes to elaborate a generated
+block of ten thousand ops, and benchmark programs have hundreds of thousands.
+The passive form makes elaboration fast; the certifying compiler also produces
+a theorem, checked by Lean's kernel, that the shallow term it builds is the
+outcome of the deep program.
 
 # How to read this manual
 

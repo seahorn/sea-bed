@@ -41,14 +41,13 @@ minute. Even so, the largest benchmark program, one block of about 270,000
 ops, took 1401 s and 30 GB to elaborate as `do` code.
 
 A `do` block asks a lot of Lean. For every line the elaborator expands
-notation, searches for instances and unifies types; each op adds a bind and
-a continuation, so the term nests as deep as the block is long; and the
-compiler then turns each line into a closure. sea-bed has not profiled which
-of these dominates. It has established that simpler text alone is not
-enough. On the explicit text introduced below, where each line is one fully
-annotated application, Lean's elaborator still needs 187 s for a program of
-10,852 lines, and it needs its recursion and heartbeat limits raised beyond
-a few hundred lines.
+notation, searches for instances and unifies types; each op adds a bind and a
+continuation, so the term nests as deep as the block is long; and the compiler
+then turns each line into a closure. sea-bed has not profiled which of these
+dominates. One fact is known: simpler text is not enough. On the explicit text
+introduced below, where each line is one fully annotated application, Lean's
+elaborator still needs 187 s for a program of 10,852 lines, and it needs its
+recursion and heartbeat limits raised beyond a few hundred lines.
 
 sea-bed therefore does not ask Lean's elaborator to elaborate a large
 program at all. It puts the program into a form so regular that a small
@@ -122,7 +121,8 @@ runs, but in the passive form all lets run before the first check. A check
 must still read the values its op read. So each let gets a slot of its own,
 and at the end of the block the last value of each original slot is copied
 back. For a checked program, in which each slot is written once, this is a
-renaming.
+renaming. Fresh slots are numbered after the program's own slots, from `slots
++ 2` (here 9).
 
 The function `passivize` builds the passive form.
 
@@ -265,17 +265,17 @@ fun o t =>
   Passive.chk k3 (Except.ok ())
 ```
 
-The second implementation, the default, is the _manual elaborator_. It
-builds the same term without running Lean's term elaborator on the program.
-It rests on one observation: the right-hand sides of a large program are
-instances of a few shapes. All 64-bit additions look alike, and so do all
-8-byte loads. The manual elaborator calls such a shape a _template_. Its key
-is the function at the head, the static arguments such as widths, and the
-types of the operands. Lean's elaborator elaborates each template once; the
-manual elaborator then instantiates it by substitution for every item with
-that key. It builds the rest of the definition directly: the chain of
-`have`s, the chain of checks, and the calls. The three largest benchmark
-programs need 22 templates between them.
+The second implementation, the default, is the _manual elaborator_. It builds
+the same term without running Lean's term elaborator on the program. It rests
+on one observation: the right-hand sides of a large program are instances of a
+few shapes. All 64-bit additions look alike, and so do all 8-byte loads. The
+manual elaborator calls such a shape a _template_. Its key is the function at
+the head, the static arguments such as widths, and the types of the operands.
+Lean's elaborator elaborates each template once; the manual elaborator then
+instantiates it by substitution for every item with that key. It builds the
+rest of the definition directly: the chain of `have`s, the chain of checks,
+and the calls. The three nki gather programs of the last chapter's table need
+22 templates between them.
 
 Lean's kernel checks every definition the manual elaborator adds, so the
 result is always a well-typed term. The kernel cannot tell whether it is the
@@ -319,5 +319,5 @@ are meant to compute `(passivize p).outcome`. No theorem connects the two.
 The link is the printer, which writes one line per op, and tests that run
 both on the same inputs.
 
-The next chapter closes this gap. It builds a term of the same shape
-together with a proof.
+The next chapter gives a route without this gap: it builds a term of the same
+shape together with a proof.

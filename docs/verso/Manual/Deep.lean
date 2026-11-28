@@ -64,7 +64,7 @@ Two steps turn this text into a `Prog`.
 
 The parser, `parsePrograms`, reads the text into a small generic syntax tree
 (`Program`): values and blocks are still names, and an op is a name with
-attributes. The parser knows nothing about sea.
+attributes. The parser knows the sea types but no sea op.
 
 The checker, `checkProgram`, resolves the tree into the _core_. It gives
 every SSA value a slot number and every block an index, and decodes each op
@@ -100,10 +100,10 @@ def Demo.core : Prog :=
 
 Read one line: `.eff (some 4) (.store 8 false) [3, 2, 0] false "9:10"` is an
 op with an effect, whose result goes to slot 4. The op is a store of eight
-bytes, not tracked. Its operands are slots 3, 2 and 0: the memory, the
-pointer and the value. The last two fields serve value traces, described
-below: whether a trace logs the result, and the op's line and column in the
-file.
+bytes, not tracked. Its operands are slots 3, 2 and 0: the memory, the pointer
+and the value. `observe` lists the block arguments a trace logs, with their
+locations. The last two fields serve value traces, described below: whether a
+trace logs the result, and the op's line and column in the file.
 
 # The core
 
@@ -243,13 +243,15 @@ theorem Demo.core_safe : Sea.Safe Demo.core.denote :=
 This route works for small programs only. The kernel unfolds the whole
 denotation, and its cost grows faster than the program: 2.9 s for a
 straight-line program of 100 ops, 25.7 s for 400, and more than 140 s for
-1,600. The chapter on certificates replaces `kernel_rfl` with a proof that
-the kernel checks in linear time.
+1,600. The chapter on certificates proves the outcome of the program equal to
+a shallow term instead, with a proof whose kernel time grew about linearly in
+the measurements.
 
-The theorems above are about the literal `Demo.core`, not about the text.
-The parser is a `partial def`, which the kernel cannot unfold, so no theorem
-can mention the result of parsing. The link from the text to the literal is
-the `#guard` shown earlier: a run of the compiled parser and checker.
+The theorems above are about the literal `Demo.core`, not about the text. The
+parser and the checker call `partial def`s, which the kernel cannot unfold, so
+no proof can compute what a file parses to. The link from the text to the
+literal is the `#guard` shown earlier: a run of the compiled parser and
+checker.
 
 # The evaluator
 
@@ -306,13 +308,13 @@ final status of each run, which says little when most runs are blocked. With
 pointer value, in order, with its location, then the place where the run
 ended, then the status. It reports the first divergence.
 
-One class of runs is set apart. When `sea-run` warns that a load read an
-earlier memory version, the two semantics may differ by design, as the
-overview explains. The script counts such runs separately and does not fail
-on them.
+One class of runs is set apart. When `sea-run` warns that a load, a `memmove`
+or an `is_modified` read an earlier memory version, the two semantics may
+differ by design, as the overview explains. The script counts such runs
+separately and does not fail on them.
 
 The script can drive sea-bed in three ways (`--engine`). The engine `gen`
-generates shallow Lean with `sea-bed-gen` and elaborates it. The engine
-`deep` calls `sea-bed-run`. The engine `passive` also runs the passive form
-of the next chapter and fails on any run where it differs from the
-denotation.
+generates shallow Lean with `sea-bed-gen` and elaborates it. The engine `deep`
+calls `sea-bed-run`. The engine `passive` also runs the passive form of the
+next chapter and fails on any run where it differs from the evaluator
+`Prog.run`.

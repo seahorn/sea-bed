@@ -95,3 +95,6 @@ other.
   `SeaBed.Tests`.
 - Source links have the form `source/<path from the root>.html`, with an
   optional `#L<line>`; `check.py` verifies them.
+- `check.py` verifies that each `#L<line>` anchor exists, not that it still
+  points at the intended declaration; recheck line links after editing a
+  linked source file.

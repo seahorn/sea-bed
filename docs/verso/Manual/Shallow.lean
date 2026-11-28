@@ -263,20 +263,21 @@ A program is _safe_ when every run halts or is blocked.
 
 {docstring SeaBed.Sea.Safe}
 
-`Sea.Safe` is a Hoare triple of Lean's standard library (`Std.WP`): from any oracle and
-object table, the program either returns, or raises an outcome that is
-`Benign`, and only `blocked` is benign. The next theorem says that the
+`Sea.Safe` is a Hoare triple of Lean's standard library (`Std.WP`): from any
+oracle and object table, the program either returns, or raises an outcome that
+is `Benign`, and only `blocked` is benign. The next theorem says that the
 triple means what it should about runs.
 
 {docstring SeaBed.Sea.benign_of_safe}
 
-Because safety is a Hoare triple, Lean's `vcgen` tactic can prove it. Each
-shallow op has a specification lemma marked `@[spec]`; `vcgen` applies them
-along the program and leaves verification conditions: one for the
-assertion, and one for each way an access can fail. For the first program
-the assertion's condition follows from the read-over-write rule, and the
-tactic `sea_access` closes the others by showing that the accesses stay
-inside the object just allocated.
+Because safety is a Hoare triple, Lean's `vcgen` tactic can prove it. `vcgen`
+is experimental in Lean 4.35; a file that uses it sets `set_option
+experimental.vcgen true`. Each shallow op has a specification lemma marked
+`@[spec]`; `vcgen` applies them along the program and leaves verification
+conditions: one for the assertion, and one for each way an access can fail.
+For the first program the assertion's condition follows from the
+read-over-write rule, and the tactic `sea_access` closes the others by showing
+that the accesses stay inside the object just allocated.
 
 ```lean
 open Std.WP Lean.Order in

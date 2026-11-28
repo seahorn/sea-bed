@@ -9,11 +9,10 @@ set_option verso.code.warnLineLength 100
 
 #doc (Manual) "Trust" =>
 
-sea-bed offers several routes from a sea program to a Lean term, and they
-differ in what a reader must believe before accepting that the term is the
-outcome of the program. This chapter lists the trusted parts of each route. "Trusted" means: if this part is wrong, a theorem proved with
-sea-bed may say something other than what its reader thinks, and no check
-inside sea-bed will notice.
+Each route from a sea program to a Lean term asks the reader to believe some
+parts without proof. A part is _trusted_ when an error in it can make a
+theorem say something other than what its reader thinks, and no check in
+sea-bed would notice. This chapter lists the trusted parts of each route.
 
 # What every route trusts
 
@@ -31,7 +30,7 @@ that were run, and it excludes by design the runs in which `sea-run` reads
 an overwritten memory version.
 
 *`Prog.denote`*, for any statement about a core program. With `PureOp.eval`
-and `EffOp.denote` it is about 150 lines, one case per op, and each case
+and `EffOp.denote` it is about 200 lines, one case per op, and each case
 applies the shallow op directly.
 
 # What each route adds
@@ -64,7 +63,7 @@ applies the shallow op directly.
 *
   * `sea_cert_file`, `sea_cert_multi_file`
   * a shallow term and the theorem `cert`
-  * the parser, the checker, and the final check (its encoder and its comparison)
+  * the parser, the checker, and the final check (its encoder and its comparison), all run as compiled code
 :::
 
 Three remarks on the table.
@@ -80,8 +79,9 @@ definitions, and a few fixed terms of the glue. The differential mode
 compares them with Lean's elaborator on small programs.
 
 The certificate routes do not trust the certifying compiler. The builder is
-about 1,800 lines of metaprogramming, and none of it needs to be right: it produces a term and a proof, and the kernel accepts the pair only
-if the proof proves that the term is the outcome of the program.
+about 1,800 lines of metaprogramming, and none of it needs to be right: it
+produces a term and a proof, and the kernel accepts the pair only if the proof
+proves that the term is the outcome of the program.
 
 On the file routes the parser and the checker are trusted because nothing
 in Lean's logic describes the MLIR text. They decide which `Prog` a file
@@ -93,9 +93,11 @@ which the ill-typed op is `stuck`.
 
 # Axioms
 
-The theorems of the library, and the certificates, depend on Lean's three
-standard axioms and nothing else. In particular they do not use
-`native_decide`, which would add Lean's compiler to the trusted base.
+The theorems of the library's default target, and the certificates, depend on
+Lean's three standard axioms and nothing else. In particular they do not use
+`native_decide`, which would add Lean's compiler to the trusted base. The
+`bv_decide` baselines in `SeaBed/Bench/Arith/BvDecide`, outside that target,
+may add `bv_decide`'s own axiom.
 
 ```lean (name := axSound)
 #print axioms passivize_sound
@@ -133,6 +135,8 @@ tested.
 The printed passive text is tested against `(passivize p).outcome` on a
 dozen oracles for a set of programs that covers every op.
 
-The executables `sea-bed-run` and `sea-bed-elab` are compiled Lean. They
-serve testing and elaboration; no theorem depends on their output except
-through the kernel.
+The executables `sea-bed-run` and `sea-bed-elab` are compiled Lean.
+`sea-bed-run` serves testing only. In `sea-bed-elab` the kernel checks every
+definition and theorem it adds; the parser, the checker and the final check of
+`sea_cert_file`, and the parts of the manual elaborator that its per-run
+checks leave out, are trusted as compiled code.

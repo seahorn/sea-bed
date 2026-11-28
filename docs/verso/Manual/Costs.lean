@@ -8,10 +8,11 @@ set_option verso.code.warnLineLength 100
 
 # Measured costs
 
-The numbers below come from the repository's `README.md`. They were measured
-with Lean 4.35.0, `LEAN_NUM_THREADS=8` and `Elab.async false`. The "nki
-gather" programs are one block each; N512 is the largest program of the
-benchmarks, with about 270,000 ops.
+The numbers below come from the repository's `README.md`, with Lean 4.35.0.
+The elaboration rows used `LEAN_NUM_THREADS=8` and `Elab.async false`; the
+certificate rows used `Elab.async false`. The "nki gather" programs are one
+block each; N512 is the largest program of the benchmarks, with about 270,000
+ops.
 
 ## Elaborating a program
 
@@ -53,11 +54,12 @@ benchmarks, with about 270,000 ops.
   * 3.9 GB
 :::
 
-An item is one line of the passive text. Nearly all of the 187 s in the
-second row is Lean's elaborator. Of the 34.4 s at N512, Lean's parser takes
-about 27 s. The manual elaborator
-builds the definitions in 3.1 s, and the kernel checks them in 3.0 s. From
-N256 to N512 the input doubles and the time grows 1.9 times.
+An item is one line of the passive text. Nearly all of the 187 s in the second
+row is Lean's elaborator. Of the 34.4 s at N512, Lean's parser takes about 27
+s. The manual elaborator builds the definitions in 3.1 s, and the kernel
+checks them in 3.0 s. These rows predate the glue check, which adds about 1.2
+s to the build at N512. From N256 to N512 the input doubles and the time grows
+1.9 times.
 
 ## Certificates
 
@@ -112,7 +114,8 @@ placement of objects at addresses; steps that need an address end the run as
 The certificate commands cover every op of the core with three exceptions,
 each reported with a message: `sea.concat` and `sea.extract` on an `i1`, and
 `sea.ptr.index` with more than two indices. The printer of the passive text
-and the final check cannot write a pointer constant other than null.
+cannot write a pointer constant other than null, and the final check none; the
+checker never produces one (it decodes `sea.ptr.null` as an op).
 
 A certificate equates a deep program with a shallow term. It does not prove
 the program safe. sea-bed has safety proofs for its examples; it has none
@@ -157,9 +160,11 @@ lake env .lake/build/bin/sea-bed-elab Prog.lean
 ```
 
 Build a certificate. Write a file with these two lines and elaborate it with
-`sea-bed-elab`, or with `lake env lean` for a small program. For a program
-of one block that ends in `halt`, `sea_cert_file` can replace
-`sea_cert_multi_file`.
+`sea-bed-elab`, or with `lake env lean` for a small program. For a program of
+one block that ends in `halt`, `sea_cert_file` can replace
+`sea_cert_multi_file`. `sea-bed-elab` compiles `CertElab` but not
+`CertMultiElab`, so `sea_cert_multi_file` runs in the interpreter even under
+`sea-bed-elab`.
 
 ```
 import SeaBed.Deep.CertMultiElab
