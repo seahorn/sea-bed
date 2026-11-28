@@ -7,31 +7,63 @@ import SeaBed.Deep.PassivePrint
 /-!
 # A proof-producing compiler for one-block programs (spike)
 
-`sea_cert_chain <ns> <n>` (a synthetic chain of `n` adds) and
-`sea_cert_file <ns> "<prog.generic.mlir>"` (a checked sea program) take
-a core program `p : Prog` with one block that ends in `halt` and add
+`sea_cert_chain <ns> <n>` (a synthetic chain of `n` adds),
+`sea_cert_file <ns> "<prog.generic.mlir>"` (a checked sea program) and
+`sea_cert_prog <ns> <term>` (a term of type `Prog`) take
+a core program `p : Prog` with one block that ends in `halt`, cut its
+ops into chunks of `sea_cert.chunk` ops (250), and add, each as an
+`Expr` that the kernel checks (`addDecl`):
 
-* `<ns>.body : List Instr`, the block's ops in chunks,
-  `c₁ ++ (c₂ ++ … ++ [])`, and `<ns>.A : Prog`, the program;
-* `<ns>.wf`, the proof that the block writes increasing slots
-  (`Cert.WF`);
-* `<ns>.bb0 (o : Oracle) (t : ObjTable) : Except Outcome Unit`, the
-  shallow term: a `have` per value and per check, as
-  `SeaBed.Deep.PassiveElab` builds it;
-* `<ns>.cert_tel : ∀ o t, let v₁ := e₁; …; let k_N := …;
-  (A.denote o t).map (·.1) = chk k_N (.ok ())`, the certificate, with
-  the lets of `bb0` that the checks use in front of the equation;
+* for each chunk `c`:
+  * `<ns>.Rc : List Instr`, the ops from the chunk on,
+    `[i, …] ++ <ns>.R(c+1)`;
+  * `<ns>.wfc : Cert.WF slots <ns>.Rc b`: the ops write increasing
+    slots;
+  * `<ns>.cc (o : Oracle) (t : ObjTable) (k : Except Outcome Unit)
+    (v… : the values it takes from earlier chunks) : Except Outcome
+    Unit`, the shallow term of the chunk: a `have` per value and per
+    check (`k' := chk k g`), then the next chunk with the table, the
+    checks and the values it takes (the last one: `chk k (.ok ())`);
+  * `<ns>.sc : ∀ o ρ X t k v…, Rd ρ a (.bv 64 v) → … → St o ρ X
+    <ns>.Rc t k → chk X.2 (.ok ()) = <ns>.cc o t k v…`: the chunk's
+    term is the checks of its ops, on any environment `ρ` that holds
+    the values it takes. A constant of an earlier chunk is not an
+    argument: the chunk writes it out where it is used, and takes only
+    its fact `Rd ρ a (.bv 64 c)` (a hypothesis that mentions no
+    argument costs the kernel nothing to pass; an argument costs it the
+    binders after it);
+* `<ns>.A : Prog`, the program, with body `<ns>.R0`;
+* `<ns>.bb0 o t := <ns>.c0 o t (.ok ())`;
 * `<ns>.cert : ∀ o t, (A.denote o t).map (·.1) = bb0 o t`, from
-  `cert_tel` by unfolding `bb0` and its lets (option `sea_cert.bridge`).
+  `Cert.single_halt`, `Cert.single_sat` and `<ns>.s0`.
 
-Every declaration is built as an `Expr` and checked by the kernel
-(`addDecl`). The proof of `cert_tel` is one flat telescope: after the
-lets of an op, a `have` for `Cert.Rd ρ dst v` (the op's slot holds its
-value in the final environment `ρ`) and a `have` for the next
-`Cert.St` (the equations and checks of the remaining ops), each one
-application of a lemma of `SeaBed.Deep.Cert` to the op, the rest of the
-block and the `Rd` facts of the operands. See `SeaBed.Deep.Cert` for
-why this is linear for the kernel.
+The proof of `<ns>.sc` is one flat telescope under its binders: after
+the lets of an op, one `have` for a `Cert.Stp` (the op's slot holds its
+value in `ρ`, and the state at the remaining ops), which is one
+application of a lemma `Cert.S.*` to the op, the rest of the chunk and
+the `Rd` facts of the operands; it ends with `<ns>.s(c+1)` on the
+values the next chunk takes.
+
+## Why chunks
+
+The kernel checks a `let` telescope in linear time when the type of its
+body does not mention the lets, and not otherwise: at every `have` that
+the type does not use it rebuilds the part of the type that mentions an
+earlier let (`local_ctx::mk_binding`), and unfolding the lets of a
+definition (to compare `chk k_N …` with `bb0 o t`) substitutes them one
+at a time. Both cost the sum, over the values, of the distance from a
+value's let to its last use. In a chunk that distance is at most the
+chunk; between chunks a value is an argument. With one telescope for
+the whole block, the nki gather N64 program (8,922 ops) takes 35 s for
+the certificate and the last step fails on the kernel's recursion
+depth; in chunks it takes 3 s in all.
+
+A theorem's type must also stay small: the kernel checks the type as it
+is given and the proof after sharing common subterms
+(`sharecommon_persistent_fn` in `environment::add_theorem`), so a term
+that occurs in both is two terms to the type checker's caches, which
+compare them structurally on every lookup. Hence `<ns>.Rc` are
+constants.
 
 Only the ops of the test programs are covered (`pureStep`, `effStep`).
 -/
@@ -46,12 +78,12 @@ def l0 : Level := .zero
 def l1 : Level := .succ .zero
 
 register_option sea_cert.chunk : Nat := {
-  defValue := 1000
+  defValue := 250
   descr := "sea_cert: the number of ops in a chunk of the body"
 }
-register_option sea_cert.bridge : Bool := {
-  defValue := true
-  descr := "sea_cert: also add <ns>.cert (unfolds the lets of bb0)"
+register_option sea_cert.stats : Bool := {
+  defValue := false
+  descr := "sea_cert: log the counts and the times (kernel times need Elab.async false)"
 }
 
 instance : Inhabited Instr := ⟨.eff none .assume [] false ""⟩
@@ -345,16 +377,11 @@ def step (i : Instr) (isE RE : Expr) : B Unit := do
     let r ← effStep dst op args
     let bs ← base dst r.opE (listNat args) (boolE tr) (mkStrLit loc) isE RE
     let s ← get
-    let mut prf ← app r.lem (bs ++ r.xs)
+    let prf ← app r.lem (bs ++ r.xs)
     modify fun (s : S) => { s with tcur := r.t' }
     if let some g := r.guard then
-      let first := s.kn == 0
       let kn := s.kn + 1
-      let k ← addVal (Name.mkSimple s!"k{kn}") excT (if first then g else chkE s.kcur g)
-      if first then
-        let fs := [(`o, s.o), (`ρ, s.ρ), (`X, s.X), (`is, L), (`t, r.t'), (`g, g),
-          (`d, mkNatLit (dst.getD 0)), (`w, r.W), (`st, prf), (`s, prf)]
-        prf ← app (if dst.isSome then ``Stp.first else ``St.first) fs
+      let k ← addVal (Name.mkSimple s!"k{kn}") excT (chkE s.kcur g)
       modify fun (s : S) => { s with kcur := k, kn }
     match dst, r.slot with
     | some d, some (v, ty) =>
@@ -397,58 +424,82 @@ def mkTele (lvl : Std.HashMap FVarId Nat) (start : Nat) (decls : Array Decl) (bo
     acc := .letE d.name (toB lvl (start + i) d.type) (toB lvl (start + i) d.value) acc nondep
   return acc
 
-/-- The fvars of a small term. -/
-def fvarsOf (e : Expr) (acc : Std.HashSet FVarId) : Std.HashSet FVarId :=
-  (e.foldConsts acc fun _ a => a) |> fun acc =>
-    Id.run do
-      let mut acc := acc
-      let mut stack := #[e]
-      while !stack.isEmpty do
-        let x := stack.back!
-        stack := stack.pop
-        if !x.hasFVar then continue
-        match x with
-        | .fvar f => acc := acc.insert f
-        | .app f a => stack := (stack.push f).push a
-        | _ => pure ()
-      return acc
+/-- Close `decls; body` under binders `(name, type, fvar)`, as lambdas
+or as a Pi. -/
+def mkClosed (bs : Array (Name × Expr × Expr)) (decls : Array Decl) (body : Expr) (lam : Bool) :
+    Expr := Id.run do
+  let mut lvl : Std.HashMap FVarId Nat := {}
+  for h : i in [0:bs.size] do lvl := lvl.insert bs[i].2.2.fvarId! i
+  let mut acc := mkTele lvl bs.size decls body true
+  for j in [0:bs.size] do
+    let i := bs.size - 1 - j
+    let (n, ty, _) := bs[i]!
+    acc := if lam then .lam n (toB lvl i ty) acc .default else .forallE n (toB lvl i ty) acc .default
+  return acc
 
 /-! ## The program and the certificate -/
 
 structure Stats where
-  ops : Nat
-  vals : Nat
-  haves : Nat
-  checks : Nat
-  buildMs : Nat
-  aMs : Nat
-  wfMs : Nat
-  bbMs : Nat
-  certMs : Nat
-  bridgeMs : Nat
+  ops : Nat := 0
+  chunks : Nat := 0
+  vals : Nat := 0
+  haves : Nat := 0
+  checks : Nat := 0
+  maxLive : Nat := 0
+  maxFacts : Nat := 0
+  buildMs : Nat := 0
+  listMs : Nat := 0
+  wfMs : Nat := 0
+  defMs : Nat := 0
+  thmMs : Nat := 0
+  topMs : Nat := 0
 
 def timeDecl (decl : Declaration) : CoreM Nat := do
   let t0 ← IO.monoMsNow
   addDecl decl
   return (← IO.monoMsNow) - t0
 
+def mkThm (name : Name) (type value : Expr) : Declaration :=
+  .thmDecl { name := name, levelParams := [], type := type, value := value }
+
+def mkDef (env : Environment) (name : Name) (type value : Expr) (isAbbrev := false) : Declaration :=
+  .defnDecl { name := name, levelParams := [], type := type, value := value,
+              hints := if isAbbrev then .abbrev else .regular (getMaxHeight env value + 1),
+              safety := .safe }
+
+def argsOf : Instr → List Nat
+  | .pure _ _ args .. => args
+  | .eff _ _ args .. => args
+
+def dstOf : Instr → Option Nat
+  | .pure d .. => some d
+  | .eff d .. => d
+
+/-- The value of a constant op: a later chunk writes it out again
+instead of taking it as an argument. -/
+def constVal : Instr → Option Expr
+  | .pure _ (.const (.bv w x)) [] .. => some (mkApp2 (mkConst ``BitVec.ofNat) (mkNatLit w)
+      (mkNatLit x.toNat))
+  | .pure _ (.const (.bool b)) [] .. => some (boolE b)
+  | _ => none
+
 def certify (ns : Name) (p : Prog) : CommandElabM Unit := do
   let some blk := p.blocks[0]? | throwError "sea_cert: no block"
   unless p.blocks.size == 1 do throwError "sea_cert: the spike takes one block"
   let .halt loc := blk.term | throwError "sea_cert: the spike takes a block that ends in halt"
-  let chunk := max 1 (sea_cert.chunk.get (← getOptions))
-  let bridge := sea_cert.bridge.get (← getOptions)
+  let K := max 1 (sea_cert.chunk.get (← getOptions))
   let stats ← liftTermElabM do
-    let t0 ← IO.monoMsNow
+    let tStart ← IO.monoMsNow
     let body := blk.body.toArray
     let n := body.size
-    let (res, s) ← ((do
-      let o ← fresh; let t0 ← fresh; let ρ ← fresh; let h ← fresh; let hr ← fresh
+    if n == 0 then throwError "sea_cert: the spike takes a block with ops"
+    let m := (n + K - 1) / K
+    let mut stats : Stats := { ops := n, chunks := m }
+    -- pass 1: the terms of the ops and the types of the slots, by a dry
+    -- run of the steps
+    let ((ops, slotTy), s1) ← ((do
+      let o ← fresh; let t0 ← fresh; let ρ ← fresh
       modify fun (s : S) => { s with o := o, t0 := t0, ρ := ρ, tcur := t0 }
-      -- the ops' terms need the ops' steps (the typed operands): build
-      -- the steps with placeholders for the rest of the block first
-      -- pass 1: the terms of the ops, by a dry run of the steps
-      let saved ← get
       let mut ops : Array Expr := #[]
       for i in body do
         match i with
@@ -463,186 +514,228 @@ def certify (ns : Name) (p : Prog) : CommandElabM Unit := do
             modify fun (s : S) => { s with slots := s.slots.insert d { val := v, ty := ty, rd := v } }
           modify fun (s : S) => { s with tcur := r.t' }
           ops := ops.push (instrE i r.opE)
-      set { saved with lems := (← get).lems }
-      -- the body in chunks, and the rest of the block at every op
-      let nil := mkApp (mkConst ``List.nil [l0]) instrT
-      let nchunks := (n + chunk - 1) / chunk
-      let mut rests : Array Expr := Array.replicate (nchunks + 1) nil  -- R after chunk c
-      let mut tails : Array Expr := Array.replicate (n + 1) nil       -- `is` after op i
-      let mut fulls : Array Expr := Array.replicate (n + 1) nil       -- `i :: is` at op i
-      let mut R := nil
-      for cj in [0:nchunks] do
-        let c := nchunks - 1 - cj
-        rests := rests.set! (c + 1) R
-        let lo := c * chunk
-        let hi := min n (lo + chunk)
-        let mut tl := nil
-        for j in [0:hi - lo] do
-          let i := hi - 1 - j
-          tails := tails.set! i tl
-          tl := mkApp3 (mkConst ``List.cons [l0]) instrT ops[i]! tl
-          fulls := fulls.set! i tl
-        R := appendE tl R
-      let bodyE := R
-      -- the program
-      let slotsE := mkNatLit p.slots
-      let paramsE := listNat blk.params
-      let obsE := mkList (mkApp2 (mkConst ``Prod [l0, l0]) natT (mkConst ``String))
-        (blk.observe.map fun (x, l) =>
-          mkApp4 (mkConst ``Prod.mk [l0, l0]) natT (mkConst ``String) (mkNatLit x)
-            (mkStrLit l))
-      let locE := mkStrLit loc
-      -- wf, from the end
-      let hiE := slotsE
-      let mut bounds : Array Nat := #[0]
-      for i in body do
-        let b := bounds.back!
-        bounds := bounds.push (match i with
-          | .pure d .. => d + 1
-          | .eff (some d) .. => d + 1
-          | .eff none .. => b)
-      let rflTrue := mkApp2 (mkConst ``Eq.refl [l1]) (mkConst ``Bool) (mkConst ``Bool.true)
+      let tys := (← get).slots.fold (init := ({} : Std.HashMap Nat Ty)) fun acc d si =>
+        acc.insert d si.ty
+      return (ops, tys)) : B _).run {}
+    let mut lems := s1.lems
+    -- the values a chunk takes from the chunks before it
+    let mut defChunk : Std.HashMap Nat Nat := {}
+    let mut constOf : Std.HashMap Nat Expr := {}
+    for h : i in [0:n] do
+      if let some d := dstOf body[i] then
+        defChunk := defChunk.insert d (i / K)
+        if let some v := constVal body[i] then constOf := constOf.insert d v
+    let mut liveIn : Array (Array Nat) := Array.replicate (m + 1) #[]
+    for cj in [0:m] do
+      let c := m - 1 - cj
+      let mut need : Std.HashSet Nat := {}
+      for a in liveIn[c + 1]! do
+        if defChunk.getD a 0 < c then need := need.insert a
+      for i in [c * K : min n (c * K + K)] do
+        for a in argsOf body[i]! do
+          if defChunk.getD a 0 < c then need := need.insert a
+      liveIn := liveIn.set! c (need.toArray.qsort (· < ·))
+      let nvals := (need.toArray.filter fun a => !constOf.contains a).size
+      stats := { stats with maxLive := max stats.maxLive nvals,
+                            maxFacts := max stats.maxFacts need.size }
+    unless liveIn[0]!.isEmpty do throwError "sea_cert: a slot is read before it is written"
+    -- shared terms
+    let nil := mkApp (mkConst ``List.nil [l0]) instrT
+    let listT := mkApp (mkConst ``List [l0]) instrT
+    let rName (c : Nat) := ns ++ Name.mkSimple s!"R{c}"
+    let wName (c : Nat) := ns ++ Name.mkSimple s!"wf{c}"
+    let cName (c : Nat) := ns ++ Name.mkSimple s!"c{c}"
+    let sName (c : Nat) := ns ++ Name.mkSimple s!"s{c}"
+    let RC (c : Nat) : Expr := if c < m then mkConst (rName c) else nil
+    let slotsE := mkNatLit p.slots
+    let hiE := slotsE
+    let rflTrue := mkApp2 (mkConst ``Eq.refl [l1]) (mkConst ``Bool) (mkConst ``Bool.true)
+    let oracleT := mkConst ``SeaBed.Oracle
+    let envT := mkConst ``SeaBed.Deep.Env
+    let xT := mkApp2 (mkConst ``Prod [l0, l0]) tableT excT
+    -- `chk X.2 (.ok ())` as `St.done` writes it
+    let mut doneT := (← getConstInfo ``St.done).type
+    while doneT.isForall do doneT := doneT.bindingBody!
+    let okU := doneT.appArg!.appArg!
+    let sndFn := doneT.appFn!.appArg!.appFn!.appArg!.appFn!
+    let mut bounds : Array Nat := #[0]
+    for i in body do
+      let b := bounds.back!
+      bounds := bounds.push (match dstOf i with
+        | some d => d + 1
+        | none => b)
+    stats := { stats with buildMs := (← IO.monoMsNow) - tStart }
+    for cj in [0:m] do
+      let c := m - 1 - cj
+      let tB ← IO.monoMsNow
+      let lo := c * K
+      let hi := min n (lo + K)
+      let RE := RC (c + 1)
+      -- the ops of the chunk: `is` after each op, and `i :: is` at each op
+      let mut tails : Array Expr := Array.replicate (hi - lo) nil
+      let mut fulls : Array Expr := Array.replicate (hi - lo) nil
+      let mut tl := nil
+      for j in [0:hi - lo] do
+        let i := hi - 1 - j
+        tails := tails.set! (i - lo) tl
+        tl := mkApp3 (mkConst ``List.cons [l0]) instrT ops[i]! tl
+        fulls := fulls.set! (i - lo) tl
+      let rValue := appendE tl RE
+      -- wf, from the end of the chunk
       let wfT (L : Expr) (b : Nat) := mkApp3 (mkConst ``WF) hiE L (mkNatLit b)
       let mut wdecls : Array Decl := #[]
       let wadd (wdecls : Array Decl) (type value : Expr) : Array Decl × Expr :=
         let fv : FVarId := ⟨Name.mkNum `_wf wdecls.size⟩
         (wdecls.push { fv, name := `w, type, value, isVal := false }, mkFVar fv)
-      let (wd, w0) := wadd wdecls (wfT nil bounds[n]!)
-        (mkApp2 (mkConst ``WF.nil) hiE (mkNatLit bounds[n]!))
+      let wNext := if c + 1 < m then mkConst (wName (c + 1))
+        else mkApp2 (mkConst ``WF.nil) hiE (mkNatLit bounds[n]!)
+      let (wd, w0) := wadd wdecls (wfT (appendE nil RE) bounds[hi]!)
+        (mkApp4 (mkConst ``WF.next) RE hiE (mkNatLit bounds[hi]!) wNext)
       wdecls := wd
       let mut w := w0
-      for cj in [0:nchunks] do
-        let c := nchunks - 1 - cj
-        let RE := rests[c + 1]!
-        let lo := c * chunk
-        let hi := min n (lo + chunk)
-        let (wd, w') := wadd wdecls (wfT (appendE nil RE) bounds[hi]!)
-          (mkApp4 (mkConst ``WF.next) RE hiE (mkNatLit bounds[hi]!) w)
+      for j in [0:hi - lo] do
+        let i := hi - 1 - j
+        let isE := tails[i - lo]!
+        let iE := ops[i]!
+        let bE := mkNatLit bounds[i]!
+        -- `ArgsOk b hi args`, one operand at a time, from the last
+        let mut haE := mkApp2 (mkConst ``ArgsOk.nil) bE hiE
+        let mut asE := mkApp (mkConst ``List.nil [l0]) natT
+        for a in (argsOf body[i]!).reverse.toArray do
+          haE := mkApp6 (mkConst ``ArgsOk.cons) bE hiE (mkNatLit a) asE rflTrue haE
+          asE := mkApp3 (mkConst ``List.cons [l0]) natT (mkNatLit a) asE
+        let xs : List (Name × Expr) := [(`hi, hiE), (`b, bE),
+          (`b', mkNatLit bounds[i + 1]!), (`is, isE), (`R, RE), (`hc, rflTrue), (`h, w),
+          (`ha, haE),
+          (`op, iE.getArg! 1), (`args, iE.getArg! 2), (`tr, iE.getArg! 3), (`loc, iE.getArg! 4)]
+        let (prf, s') ← ((match body[i]! with
+          | .pure d .. => app ``WF.pure ((`d, mkNatLit d) :: xs)
+          | .eff (some d) .. => app ``WF.effSome ((`d, mkNatLit d) :: xs)
+          | .eff none .. => app ``WF.effNone xs) : B _).run { lems }
+        lems := s'.lems
+        let (wd, w') := wadd wdecls (wfT (appendE fulls[i - lo]! RE) bounds[i]!) prf
         wdecls := wd; w := w'
-        for j in [0:hi - lo] do
-          let i := hi - 1 - j
-          let isE := tails[i]!
-          let iE := ops[i]!
-          let L := appendE fulls[i]! RE
-          let bE := mkNatLit bounds[i]!
-          let argSlots : List Nat := match body[i]! with
-            | .pure _ _ args .. => args
-            | .eff _ _ args .. => args
-          -- `ArgsOk b hi args`, one operand at a time, from the last
-          let mut haE := mkApp2 (mkConst ``ArgsOk.nil) bE hiE
-          let mut asE := mkApp (mkConst ``List.nil [l0]) natT
-          for a in argSlots.reverse.toArray do
-            haE := mkApp6 (mkConst ``ArgsOk.cons) bE hiE (mkNatLit a) asE rflTrue haE
-            asE := mkApp3 (mkConst ``List.cons [l0]) natT (mkNatLit a) asE
-          let xs : List (Name × Expr) := [(`hi, hiE), (`b, bE),
-            (`b', mkNatLit bounds[i + 1]!), (`is, isE), (`R, RE), (`hc, rflTrue), (`h, w),
-            (`ha, haE),
-            (`op, iE.getArg! 1), (`args, iE.getArg! 2), (`tr, iE.getArg! 3), (`loc, iE.getArg! 4)]
-          let prf ← match body[i]! with
-            | .pure d .. => app ``WF.pure ((`d, mkNatLit d) :: xs)
-            | .eff (some d) .. => app ``WF.effSome ((`d, mkNatLit d) :: xs)
-            | .eff none .. => app ``WF.effNone xs
-          let (wd, w') := wadd wdecls (wfT L bounds[i]!) prf
-          wdecls := wd; w := w'
-      let bodyC := mkConst (ns ++ `body)
-      let wfType := wfT bodyC 0
+      let wfType := wfT (RC c) bounds[lo]!
       let wfValue := mkTele {} 0 wdecls w true
-      -- single_sat and single_halt, at the environment `ρ`
-      let o := (← get).o; let t0 := (← get).t0; let ρ := (← get).ρ
-      let wfC := mkConst (ns ++ `wf)
-      let shArgs := #[slotsE, hiE, paramsE, obsE, bodyC, locE, wfC, rflTrue, o, t0]
-      let satArgs := #[slotsE, hiE, bodyC, wfC, rflTrue, o, t0]
-      let envE := mkApp4 (mkConst ``envOf) o slotsE bodyC t0
-      let absρ (e : Expr) : Expr := e.replace fun x => if x == envE then some ρ else none
-      let eqP := absρ (← instantiateForall (← getConstInfo ``single_halt).type shArgs)
-      let satP := absρ (← instantiateForall (← getConstInfo ``single_sat).type satArgs)
-      let envT := mkConst ``SeaBed.Deep.Env
-      let rhs0 := eqP.appArg!
-      let lhs' := eqP.appFn!.appArg!
-      let resT := eqP.appFn!.appFn!.appArg!
-      let okU := rhs0.appArg!
-      let X := rhs0.appFn!.appArg!.appArg!
-      let progE := lhs'.appArg!.appFn!.appFn!.appArg!
-      let aC := mkConst (ns ++ `A)
-      let lhsA := mkApp lhs'.appFn! (mkApp3 (mkConst ``Prog.denote) aC o t0)
-      modify fun (s : S) => { s with X, okU, kcur := okU }
-      -- the steps
-      let st0 ← addPrf (← stT bodyE)
-        (← app ``St.init [(`o, o), (`ρ, ρ), (`is, bodyC), (`t, t0), (`h, h)])
-      modify fun (s : S) => { s with st := st0 }
-      for c in [0:nchunks] do
-        let RE := rests[c + 1]!
-        let lo := c * chunk
-        let hi := min n (lo + chunk)
+      -- the chunk's def and its theorem
+      let live := liveIn[c]!
+      let nextLive := liveIn[c + 1]!
+      let ((defType, defValue, thmType, thmValue, nvals, nhaves, nchecks), s') ← ((do
+        let o ← fresh; let ρ ← fresh; let X ← fresh; let t ← fresh; let k ← fresh
+        -- a value from an earlier chunk is an argument, a constant is
+        -- written out again; each comes with its `Rd` fact
+        let mut xs : Array Expr := #[]
+        let mut hs : Array Expr := #[]
+        for a in live do
+          match constOf[a]? with
+          | some v => xs := xs.push v
+          | none => xs := xs.push (← fresh)
+        for _ in live do hs := hs.push (← fresh)
+        let st ← fresh
+        modify fun (s : S) => { s with o := o, t0 := t, ρ := ρ, X := X, okU := okU, tcur := t,
+                                       kcur := k, st := st }
+        let mut defBs : Array (Name × Expr × Expr) := #[(`o, oracleT, o), (`t, tableT, t),
+          (`k, excT, k)]
+        let mut thmBs : Array (Name × Expr × Expr) := #[(`o, oracleT, o), (`ρ, envT, ρ),
+          (`X, xT, X), (`t, tableT, t), (`k, excT, k)]
+        let mut hBs : Array (Name × Expr × Expr) := #[]
+        for h : j in [0:live.size] do
+          let a := live[j]
+          let some ty := slotTy[a]? | throwError "sea_cert: slot {a} has no type"
+          let nm := Name.mkSimple s!"v{a}"
+          unless constOf.contains a do
+            defBs := defBs.push (nm, tyExpr ty, xs[j]!)
+            thmBs := thmBs.push (nm, tyExpr ty, xs[j]!)
+          hBs := hBs.push (`h, ← rdT a (wrap ty xs[j]!), hs[j]!)
+          modify fun (s : S) =>
+            { s with slots := s.slots.insert a { val := xs[j]!, ty := ty, rd := hs[j]! } }
+        thmBs := thmBs ++ hBs
+        thmBs := thmBs.push (`st, ← stT (RC c), st)
+        -- the state at the first op: `R c` unfolded
+        let st0 ← addPrf (← stT rValue) st
+        modify fun (s : S) => { s with st := st0 }
         for i in [lo:hi] do
-          step body[i]! tails[i]! RE
+          step body[i]! tails[i - lo]! RE
         let s ← get
-        let st ← addPrf (← stT RE)
+        let stN ← addPrf (← stT RE)
           (← app ``St.next [(`o, o), (`ρ, ρ), (`X, X), (`R, RE), (`t, s.tcur), (`k, s.kcur),
             (`st, s.st)])
-        modify fun (s : S) => { s with st }
-      let s ← get
-      let rhsK := chkE s.kcur okU
-      let done ← app ``St.done [(`o, o), (`ρ, ρ), (`X, X), (`t, s.tcur), (`k, s.kcur), (`st, s.st)]
-      let finalEq := mkApp6 (mkConst ``Eq.trans [l1]) resT lhs' rhs0 rhsK hr done
-      let goalA := mkApp3 (mkConst ``Eq [l1]) resT lhsA rhsK
-      let final := mkApp2 (mkConst ``id [l0]) goalA finalEq
-      -- the lets the goal uses, as the kernel keeps them in the type
-      let mut used : Std.HashSet FVarId := fvarsOf rhsK {}
-      for j in [0:s.decls.size] do
-        let d := s.decls[s.decls.size - 1 - j]!
-        if d.isVal && used.contains d.fv then used := fvarsOf d.value used
-      let usedDecls := s.decls.filter fun d => d.isVal && used.contains d.fv
-      let valDecls := s.decls.filter (·.isVal)
-      let lvl2 : Std.HashMap FVarId Nat := ({} : Std.HashMap FVarId Nat) |>.insert o.fvarId! 0
-        |>.insert t0.fvarId! 1
-      let lvl5 := lvl2.insert ρ.fvarId! 2 |>.insert h.fvarId! 3 |>.insert hr.fvarId! 4
-      let oracleT := mkConst ``SeaBed.Oracle
-      let closeOT (e : Expr) (lam : Bool) : Expr :=
-        if lam then .lam `o oracleT (.lam `t tableT e .default) .default
-        else .forallE `o oracleT (.forallE `t tableT e .default) .default
-      -- C: the statement under `o t`
-      let C := mkTele lvl2 2 usedDecls goalA false
-      let inner := mkTele lvl5 5 s.decls final true
-      let lam3 := Expr.lam `ρ envT (.lam `hs (toB lvl5 3 satP) (.lam `hr (toB lvl5 4 eqP) inner
-        .default) .default) .default
-      let prf := mkApp3 lam3 (toB lvl2 2 envE) (toB lvl2 2 (mkAppN (mkConst ``single_sat) satArgs))
-        (toB lvl2 2 (mkAppN (mkConst ``single_halt) shArgs))
-      let certType := closeOT C false
-      let certValue := closeOT prf true
-      let bbValue := closeOT (mkTele lvl2 2 valDecls rhsK true) true
-      let bbType := closeOT excT false
-      let bridgeType := closeOT (toB lvl2 2
-        (mkApp3 (mkConst ``Eq [l1]) resT lhsA (mkApp2 (mkConst (ns ++ `bb0)) o t0))) false
-      pure (bodyE, progE, wfType, wfValue, bbType, bbValue, certType, certValue, bridgeType,
-        valDecls.size, s.decls.size - valDecls.size, s.kn)) : B _).run {}
-    let _ := s
-    let (bodyE, progE, wfType, wfValue, bbType, bbValue, certType, certValue, bridgeType, vals, haves,
-      checks) := res
-    let t1 ← IO.monoMsNow
-    let env ← getEnv
-    let mkDef (name : Name) (type value : Expr) : Declaration :=
-      .defnDecl { name := name, levelParams := [], type := type, value := value,
-                  hints := .regular (getMaxHeight env value + 1), safety := .safe }
-    let mkThm (name : Name) (type value : Expr) : Declaration :=
-      .thmDecl { name := name, levelParams := [], type := type, value := value }
-    let listT := mkApp (mkConst ``List [l0]) instrT
-    let bodyName := ns ++ `body
-    let bodyDecl : Declaration :=
-      .defnDecl { name := bodyName, levelParams := [], type := listT, value := bodyE,
-                  hints := .abbrev, safety := .safe }
-    let bodyMs ← timeDecl bodyDecl
-    let aMs ← timeDecl (mkDef (ns ++ `A) (mkConst ``Prog) progE)
-    let aMs := aMs + bodyMs
-    let wfMs ← timeDecl (mkThm (ns ++ `wf) wfType wfValue)
-    let bbMs ← timeDecl (mkDef (ns ++ `bb0) bbType bbValue)
-    let certMs ← timeDecl (mkThm (ns ++ `cert_tel) certType certValue)
-    let bridgeMs ← if bridge then
-        timeDecl (mkThm (ns ++ `cert) bridgeType (mkConst (ns ++ `cert_tel)))
-      else pure 0
-    pure ({ ops := n, vals, haves, checks, buildMs := t1 - t0, aMs, wfMs, bbMs, certMs,
-            bridgeMs } : Stats)
-  logInfo m!"sea_cert {ns}: {stats.ops} ops, {stats.vals} lets ({stats.checks} checks), {stats.haves} proof steps; build {stats.buildMs} ms; kernel: A {stats.aMs} ms, wf {stats.wfMs} ms, bb0 {stats.bbMs} ms, cert_tel {stats.certMs} ms, cert (bridge) {stats.bridgeMs} ms"
+        let lhsE := chkE (mkApp sndFn X) okU
+        let goal := mkApp3 (mkConst ``Eq [l1]) excT lhsE
+          (mkAppN (mkConst (cName c)) (#[o, t, k] ++ xs.filter (·.isFVar)))
+        let mut final := default
+        let mut defBody := default
+        if c + 1 < m then
+          let mut vals : Array Expr := #[]
+          let mut rds : Array Expr := #[]
+          for a in nextLive do
+            let si ← operand a
+            unless constOf.contains a do vals := vals.push si.val
+            rds := rds.push si.rd
+          final := mkAppN (mkConst (sName (c + 1)))
+            (#[o, ρ, X, s.tcur, s.kcur] ++ vals ++ rds ++ #[stN])
+          defBody := mkAppN (mkConst (cName (c + 1))) (#[o, s.tcur, s.kcur] ++ vals)
+        else
+          final ← app ``St.done [(`o, o), (`ρ, ρ), (`X, X), (`t, s.tcur), (`k, s.kcur),
+            (`st, stN)]
+          defBody := chkE s.kcur okU
+        let prf := mkApp2 (mkConst ``id [l0]) goal final
+        let s ← get
+        let valDecls := s.decls.filter (·.isVal)
+        return (mkClosed defBs #[] excT false, mkClosed defBs valDecls defBody true,
+          mkClosed thmBs #[] goal false, mkClosed thmBs s.decls prf true,
+          valDecls.size, s.decls.size - valDecls.size, s.kn)) : B _).run { lems }
+      lems := s'.lems
+      let tK ← IO.monoMsNow
+      let env ← getEnv
+      let listMs ← timeDecl (mkDef env (rName c) listT rValue (isAbbrev := true))
+      let wfMs ← timeDecl (mkThm (wName c) wfType wfValue)
+      let defMs ← timeDecl (mkDef (← getEnv) (cName c) defType defValue)
+      let thmMs ← timeDecl (mkThm (sName c) thmType thmValue)
+      stats := { stats with
+        vals := stats.vals + nvals, haves := stats.haves + nhaves + wdecls.size,
+        checks := stats.checks + nchecks, buildMs := stats.buildMs + (tK - tB),
+        listMs := stats.listMs + listMs, wfMs := stats.wfMs + wfMs,
+        defMs := stats.defMs + defMs, thmMs := stats.thmMs + thmMs }
+    -- the program, `bb0` and the theorem
+    let tB ← IO.monoMsNow
+    let o := mkFVar ⟨`_cert_o⟩
+    let t := mkFVar ⟨`_cert_t⟩
+    let paramsE := listNat blk.params
+    let obsE := mkList (mkApp2 (mkConst ``Prod [l0, l0]) natT (mkConst ``String))
+      (blk.observe.map fun (x, l) =>
+        mkApp4 (mkConst ``Prod.mk [l0, l0]) natT (mkConst ``String) (mkNatLit x) (mkStrLit l))
+    let bodyC := RC 0
+    let wfC := mkConst (wName 0)
+    let shArgs := #[slotsE, hiE, paramsE, obsE, bodyC, mkStrLit loc, wfC, rflTrue, o, t]
+    let satArgs := #[slotsE, hiE, bodyC, wfC, rflTrue, o, t]
+    let envE := mkApp4 (mkConst ``envOf) o slotsE bodyC t
+    let eqT ← instantiateForall (← getConstInfo ``single_halt).type shArgs
+    let rhs0 := eqT.appArg!
+    let lhs' := eqT.appFn!.appArg!
+    let resT := eqT.appFn!.appFn!.appArg!
+    let xE := rhs0.appFn!.appArg!.appArg!
+    let progE := lhs'.appArg!.appFn!.appFn!.appArg!
+    let aC := mkConst (ns ++ `A)
+    let lhsA := mkApp lhs'.appFn! (mkApp3 (mkConst ``Prog.denote) aC o t)
+    let (stInit, _) ← ((app ``St.init [(`o, o), (`ρ, envE), (`is, bodyC), (`t, t),
+      (`h, mkAppN (mkConst ``single_sat) satArgs)]) : B _).run { lems }
+    let c0 := mkApp3 (mkConst (cName 0)) o t okU
+    let s0 := mkAppN (mkConst (sName 0)) #[o, envE, xE, t, okU, stInit]
+    let bbC := mkApp2 (mkConst (ns ++ `bb0)) o t
+    let goalA := mkApp3 (mkConst ``Eq [l1]) resT lhsA bbC
+    let prf := mkApp2 (mkConst ``id [l0]) goalA
+      (mkApp6 (mkConst ``Eq.trans [l1]) resT lhs' rhs0 c0 (mkAppN (mkConst ``single_halt) shArgs) s0)
+    let bs : Array (Name × Expr × Expr) := #[(`o, oracleT, o), (`t, tableT, t)]
+    let tK ← IO.monoMsNow
+    let aMs ← timeDecl (mkDef (← getEnv) (ns ++ `A) (mkConst ``Prog) progE)
+    let bbMs ← timeDecl (mkDef (← getEnv) (ns ++ `bb0) (mkClosed bs #[] excT false)
+      (mkClosed bs #[] c0 true))
+    let certMs ← timeDecl (mkThm (ns ++ `cert) (mkClosed bs #[] goalA false)
+      (mkClosed bs #[] prf true))
+    pure { stats with buildMs := stats.buildMs + (tK - tB), topMs := aMs + bbMs + certMs }
+  if sea_cert.stats.get (← getOptions) then
+    logInfo m!"sea_cert {ns}: {stats.ops} ops in {stats.chunks} chunks, {stats.vals} lets ({stats.checks} checks), {stats.haves} proof steps, at most {stats.maxLive} values and {stats.maxFacts} facts into a chunk; build {stats.buildMs} ms; kernel: lists {stats.listMs} ms, wf {stats.wfMs} ms, defs {stats.defMs} ms, theorems {stats.thmMs} ms, top {stats.topMs} ms"
 
 /-! ## Commands -/
 
@@ -663,6 +756,7 @@ def chainProg (n : Nat) : Prog :=
 
 syntax (name := seaCertChain) "sea_cert_chain " ident num : command
 syntax (name := seaCertFile) "sea_cert_file " ident str : command
+syntax (name := seaCertProg) "sea_cert_prog " ident term : command
 
 @[command_elab seaCertChain] def elabChain : CommandElab := fun stx => do
   certify stx[1].getId (chainProg stx[2].toNat)
@@ -677,5 +771,14 @@ syntax (name := seaCertFile) "sea_cert_file " ident str : command
     let r := checkProgram prog
     let some core := r.prog | throwError "sea_cert: unsupported {r.problems.toList.eraseDups}"
     certify stx[1].getId core
+
+/-- `sea_cert_prog <ns> <p>`: the program is the value of the term `p :
+Prog` (evaluated by the compiler; the theorem is about `<ns>.A`). -/
+@[command_elab seaCertProg] unsafe def elabProg : CommandElab := fun stx => do
+  let p ← liftTermElabM do
+    let e ← Term.elabTermEnsuringType stx[2] (mkConst ``Prog)
+    Term.synthesizeSyntheticMVarsNoPostponing
+    evalExpr Prog (mkConst ``Prog) (← instantiateMVars e)
+  certify stx[1].getId p
 
 end SeaBed.Deep.Cert.Elab

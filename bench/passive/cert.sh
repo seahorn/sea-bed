@@ -1,0 +1,41 @@
+#!/bin/bash
+# Time the certificate of sea programs (one block ending in halt) and of
+# add chains: the shallow term and the kernel-checked proof that it is the
+# program's outcome (SeaBed/Deep/CertElab.lean).
+#
+# Usage: SEA_BIN=<dir with sea-opt> bench/passive/cert.sh <out-dir> <prog.mlir | chain:N>...
+#
+# For each program: sea-opt (generic form, tracking applied), then a file
+# with one `sea_cert_file` command elaborated by sea-bed-elab (the builder
+# compiled in) with `sea_cert.stats` and `Elab.async false` (the times of
+# addDecl are the kernel's). `chain:N` is `sea_cert_chain` with N adds.
+# Prints wall time and peak RSS of each process (GNU time). ASYNC=1 leaves
+# `Elab.async` on (the kernel checks the chunks' theorems in parallel; the
+# per-declaration times are then not the kernel's). CHUNK=<n> sets
+# `sea_cert.chunk`. Run `lake build sea-bed-elab` first.
+set -euo pipefail
+out=$1; shift
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+root=$(cd "$(dirname "$0")/../.." && pwd)
+cd "$root"
+for f in "$@"; do
+  case "$f" in
+    chain:*)
+      name=chain_${f#chain:}
+      cmd="sea_cert_chain C ${f#chain:}" ;;
+    *)
+      : "${SEA_BIN:?set SEA_BIN to the directory with sea-opt}"
+      name=$(basename "$f" .mlir | tr -c 'A-Za-z0-9_\n' '_')
+      "$SEA_BIN/sea-opt" --sea-apply-tracking --mlir-print-op-generic "$f" -o "$out/$name.mlir"
+      cmd="sea_cert_file C \"$out/$name.mlir\"" ;;
+  esac
+  { echo 'import SeaBed.Deep.CertElab'
+    echo 'set_option sea_cert.stats true'
+    if [ "${ASYNC:-0}" != 1 ]; then echo 'set_option Elab.async false'; fi
+    if [ -n "${CHUNK:-}" ]; then echo "set_option sea_cert.chunk $CHUNK"; fi
+    echo "$cmd"
+    echo '#print axioms C.cert'; } > "$out/${name}_cert.lean"
+  echo "$name:"
+  /usr/bin/time -f "  sea-bed-elab: %e s, %M KB" lake env .lake/build/bin/sea-bed-elab "$out/${name}_cert.lean"
+done

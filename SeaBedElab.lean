@@ -1,4 +1,5 @@
 import SeaBed.Deep.PassiveElab
+import SeaBed.Deep.CertElab
 
 /-!
 # `sea-bed-elab`: elaborate a Lean file with the passive elaborator compiled

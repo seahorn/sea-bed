@@ -34,7 +34,9 @@ The rest of the block is written `is ++ R` so that a body can be given
 in chunks (`c₁ ++ (c₂ ++ …)`): the kernel's recursion depth on the
 program is then the chunk size, not the block size.
 
-This file is a spike: one block, ending in `halt`.
+`SeaBed.Deep.CertElab` builds the per-program proofs, one theorem per
+chunk. This file is a spike: one block, ending in `halt`, and the ops
+of the test programs.
 -/
 
 namespace SeaBed.Deep.Cert
@@ -250,12 +252,6 @@ theorem St.eff {op : EffOp} {dst : Option Nat}
   ⟨by have := st.sat.2; rwa [hv] at this,
    by rw [st.run]; show evalFix o ρ (is ++ R) _ (chk k _) = _; rw [hv, hg]⟩
 
-/-- An op with an effect whose check is the first of the block. -/
-theorem St.eff_first {op : EffOp} {dst : Option Nat}
-    (st : St o ρ X ((.eff dst op args tr loc :: is) ++ R) t (.ok ()))
-    (hv : op.value o t (ρ.gets args) = (v, t')) (hg : op.guard t (ρ.gets args) = g) :
-    St o ρ X (is ++ R) t' g := St.eff st hv hg
-
 /-- An op with an effect whose check passes (only the operands' kinds). -/
 theorem St.eff_ok {op : EffOp} {dst : Option Nat}
     (st : St o ρ X ((.eff dst op args tr loc :: is) ++ R) t k)
@@ -376,38 +372,6 @@ theorem ptrAdd_ok {p : Ptr} {x : BitVec 64} (ha : Rd ρ a (.ptr p)) (hb : Rd ρ 
       PureOp.ptrAdd.guard (ρ.gets [a, b]) = .ok () := by
   rw [gets2 ha hb]; exact pure_of_eval rfl
 
-theorem const_v {x : Val} : (PureOp.const x).value (ρ.gets []) = x := const_ok.1
-theorem const_g {x : Val} : (PureOp.const x).guard (ρ.gets []) = .ok () := const_ok.2
-
-theorem bin_v {kk : BinK} {w : Nat} {x y : BitVec w} (ha : Rd ρ a (.bv w x))
-    (hb : Rd ρ b (.bv w y)) : (PureOp.bin kk w).value (ρ.gets [a, b]) = .bv w (kk.eval x y) :=
-  (bin_ok ha hb).1
-theorem bin_g {kk : BinK} {w : Nat} {x y : BitVec w} (ha : Rd ρ a (.bv w x))
-    (hb : Rd ρ b (.bv w y)) : (PureOp.bin kk w).guard (ρ.gets [a, b]) = .ok () :=
-  (bin_ok ha hb).2
-
-theorem boolBin_v {kk : BoolK} {x y : Bool} (ha : Rd ρ a (.bool x)) (hb : Rd ρ b (.bool y)) :
-    (PureOp.boolBin kk).value (ρ.gets [a, b]) = .bool (kk.eval x y) := (boolBin_ok ha hb).1
-theorem boolBin_g {kk : BoolK} {x y : Bool} (ha : Rd ρ a (.bool x)) (hb : Rd ρ b (.bool y)) :
-    (PureOp.boolBin kk).guard (ρ.gets [a, b]) = .ok () := (boolBin_ok ha hb).2
-
-theorem icmp_v {p : Sea.Pred} {w : Nat} {x y : BitVec w} (ha : Rd ρ a (.bv w x))
-    (hb : Rd ρ b (.bv w y)) : (PureOp.icmp p w).value (ρ.gets [a, b]) = .bool (p.eval x y) :=
-  (icmp_ok ha hb).1
-theorem icmp_g {p : Sea.Pred} {w : Nat} {x y : BitVec w} (ha : Rd ρ a (.bv w x))
-    (hb : Rd ρ b (.bv w y)) : (PureOp.icmp p w).guard (ρ.gets [a, b]) = .ok () :=
-  (icmp_ok ha hb).2
-
-theorem sext_v {src w : Nat} {x : BitVec src} (ha : Rd ρ a (.bv src x)) :
-    (PureOp.sext src w).value (ρ.gets [a]) = .bv w (x.signExtend w) := (sext_ok ha).1
-theorem sext_g {src w : Nat} {x : BitVec src} (ha : Rd ρ a (.bv src x)) :
-    (PureOp.sext src w).guard (ρ.gets [a]) = .ok () := (sext_ok ha).2
-
-theorem ptrAdd_v {p : Ptr} {x : BitVec 64} (ha : Rd ρ a (.ptr p)) (hb : Rd ρ b (.bv 64 x)) :
-    PureOp.ptrAdd.value (ρ.gets [a, b]) = .ptr (p.add x) := (ptrAdd_ok ha hb).1
-theorem ptrAdd_g {p : Ptr} {x : BitVec 64} (ha : Rd ρ a (.ptr p)) (hb : Rd ρ b (.bv 64 x)) :
-    PureOp.ptrAdd.guard (ρ.gets [a, b]) = .ok () := (ptrAdd_ok ha hb).2
-
 theorem nondet_v {w : Nat} :
     (EffOp.nondet w site).value o t (ρ.gets []) = (.bv w (o.scalar site w), t) := rfl
 
@@ -468,11 +432,6 @@ structure Stp (o : Oracle) (ρ : Env) (X : ObjTable × Except Outcome Unit) (d :
     (L : List Instr) (t : ObjTable) (k : Except Outcome Unit) : Prop where
   rd : Rd ρ d w
   st : St o ρ X L t k
-
-/-- The first check of a block is the check itself. -/
-theorem St.first (st : St o ρ X is t (chk (.ok ()) g)) : St o ρ X is t g := st
-
-theorem Stp.first (s : Stp o ρ X d w is t (chk (.ok ()) g)) : Stp o ρ X d w is t g := s
 
 theorem Stp.pure {op : PureOp} (st : St o ρ X ((.pure d op args tr loc :: is) ++ R) t k)
     (h : op.value (ρ.gets args) = w ∧ op.guard (ρ.gets args) = .ok ()) :
