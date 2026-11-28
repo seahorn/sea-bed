@@ -19,10 +19,7 @@ ops into chunks of `sea_cert.chunk` ops (250), and add, each as an
   * `<ns>.Rc : List Instr`, the ops from the chunk on,
     `i :: … :: <ns>.R(c+1)`;
   * `<ns>.wfc : Cert.WF hi <ns>.Rc b`: the ops write increasing slots
-    and read none they write (one `Cert.WF.*` per op, nested); with
-    `sea_cert.native`, only `<ns>.wf0`, from `Cert.wfB_sound` and one
-    evaluation of `Cert.wfB` by compiled code (`Lean.Meta.nativeEqTrue`,
-    the mechanism of `native_decide`: it adds an axiom);
+    and read none they write (one `Cert.WF.*` per op, nested);
   * `<ns>.cc (o : Oracle) (t : ObjTable) (k : Except Outcome Unit)
     (v… : the values it takes from earlier chunks) : Except Outcome
     Unit`, the shallow term of the chunk: a `have` per value and per
@@ -89,9 +86,7 @@ and caches the prefix), so the lemmas take few such arguments (the
 interface of the step lemmas is in `SeaBed.Deep.Cert`). Nat literals
 are raw literals (`mkRawNatLit`), not `OfNat.ofNat` terms: the kernel
 compares raw literals at once and decides `Nat.ble` on them by GMP,
-where an `OfNat.ofNat` term is unfolded first. Proving `WF` by compiled
-code (`sea_cert.native`) is slower than the kernel proof: the compiler
-must compile the lists of ops first.
+where an `OfNat.ofNat` term is unfolded first.
 
 ## For other terminators and blocks
 
@@ -130,10 +125,6 @@ register_option sea_cert.chunk : Nat := {
 register_option sea_cert.stats : Bool := {
   defValue := false
   descr := "sea_cert: log the counts and the times (kernel times need Elab.async false)"
-}
-register_option sea_cert.native : Bool := {
-  defValue := false
-  descr := "sea_cert: prove well-formedness by compiled code (an axiom per block, as native_decide adds) instead of in the kernel"
 }
 
 local instance : Inhabited Instr := ⟨.eff none .assume [] false ""⟩
@@ -970,7 +961,7 @@ def bodyOps (body : Array Instr) (ext : Array (Nat × Ty)) :
 `[lo, hi)`, followed by `spec`: add its chunks' lists, well-formedness,
 terms and theorems under `ns`. -/
 def certifyBlock (ns : Name) (body : Array Instr) (lo hi : Nat) (spec : Spec) (K : Nat)
-    (native : Bool) (stats : Stats) (listsAdded : Bool := false)
+    (stats : Stats) (listsAdded : Bool := false)
     (pre : Option (Array Expr × Std.HashMap Nat Ty) := none) :
     TermElabM (BlockCert × Stats) := do
   let tStart ← IO.monoMsNow
@@ -1056,13 +1047,12 @@ def certifyBlock (ns : Name) (body : Array Instr) (lo hi : Nat) (spec : Spec) (K
     -- wf, nested from the end of the chunk
     let mut wfValue := if c + 1 < m then mkConst (wName (c + 1))
       else mkApp3 (mkConst ``WF.nil) hiE (mkRawNatLit bounds[n]!) rflTrue
-    unless native do
-      for j in [0:hiOp - i0] do
-        let i := hiOp - 1 - j
-        let (prf, s') ← (wfStep body[i]! ops[i]! tails[i - i0]! hiE (mkRawNatLit bounds[i]!) wfValue
-          rflTrue : B _).run { lems }
-        lems := s'.lems
-        wfValue := prf
+    for j in [0:hiOp - i0] do
+      let i := hiOp - 1 - j
+      let (prf, s') ← (wfStep body[i]! ops[i]! tails[i - i0]! hiE (mkRawNatLit bounds[i]!) wfValue
+        rflTrue : B _).run { lems }
+      lems := s'.lems
+      wfValue := prf
     let wfType := mkApp3 (mkConst ``WF) hiE (RC c) (mkRawNatLit bounds[i0]!)
     -- the chunk's def and its theorem
     let live := liveIn[c]!
@@ -1137,7 +1127,7 @@ def certifyBlock (ns : Name) (body : Array Instr) (lo hi : Nat) (spec : Spec) (K
     let env ← getEnv
     let listMs ← if listsAdded then pure 0 else
       timeDecl (mkDef env (rName c) listT rValue (isAbbrev := true))
-    let wfMs ← if native then pure 0 else timeDecl (mkThm (wName c) wfType wfValue)
+    let wfMs ← timeDecl (mkThm (wName c) wfType wfValue)
     let defMs ← timeDecl (mkDef (← getEnv) (cName c) defType defValue)
     let thmMs ← timeDecl (mkThm (sName c) thmType thmValue)
     stats := { stats with
@@ -1145,21 +1135,7 @@ def certifyBlock (ns : Name) (body : Array Instr) (lo hi : Nat) (spec : Spec) (K
       checks := stats.checks + nchecks, buildMs := stats.buildMs + (tK - tB),
       listMs := stats.listMs + listMs, wfMs := stats.wfMs + wfMs,
       defMs := stats.defMs + defMs, thmMs := stats.thmMs + thmMs }
-  -- well-formedness by compiled code: one evaluation of `wfB` on the body
-  let mut wf := mkConst (wName 0)
-  if native then
-    let t0 ← IO.monoMsNow
-    withOptions (fun o => o.setBool `compiler.extract_closed false) do
-      for c in [0:m] do
-        compileDecls #[rName (m - 1 - c)]
-    let t1 ← IO.monoMsNow
-    if sea_cert.stats.get (← getOptions) then logInfo m!"sea_cert: compiled the lists in {t1 - t0} ms"
-    let e := mkApp3 (mkConst ``wfB) hiE (RC 0) (mkRawNatLit lo)
-    let .success ax ← Meta.nativeEqTrue `sea_cert e
-      | throwError "sea_cert: the body is not well formed (wfB is false)"
-    wf := mkApp4 (mkConst ``wfB_sound) hiE (RC 0) (mkRawNatLit lo) ax
-    stats := { stats with wfMs := stats.wfMs + ((← IO.monoMsNow) - t0) }
-  return ({ body := RC 0, wf, c0 := cName 0, s0 := sName 0 }, stats)
+  return ({ body := RC 0, wf := mkConst (wName 0), c0 := cName 0, s0 := sName 0 }, stats)
 
 /-! ## One block ending in `halt` -/
 
@@ -1168,9 +1144,6 @@ def certify (ns : Name) (p : Prog) (userTerm : Option Expr := none) : CommandEla
   unless p.blocks.size == 1 do throwError "sea_cert: one block only (multi-block is not covered)"
   let .halt loc := blk.term | throwError "sea_cert: a block that ends in halt only"
   let K := max 1 (sea_cert.chunk.get (← getOptions))
-  let native := sea_cert.native.get (← getOptions)
-  if native then
-    logInfo m!"sea_cert {ns}: sea_cert.native is set, so {ns}.cert depends on a native_decide axiom (well-formedness by compiled code)"
   -- the builder's work grows with the program: no heartbeat limit
   let stats ← liftTermElabM <| withTheReader Core.Context (fun ctx => { ctx with maxHeartbeats := 0 }) do
     let body := blk.body.toArray
@@ -1191,7 +1164,7 @@ def certify (ns : Name) (p : Prog) (userTerm : Option Expr := none) : CommandEla
         let p ← app ``St.done [(`o, s.o), (`ρ, s.ρ), (`X, s.X), (`t, s.tcur), (`k, s.kcur),
           (`st, s.st)]
         return (p, chkE s.kcur okU) }
-    let (bc, stats) ← certifyBlock ns body 0 hi spec K native {}
+    let (bc, stats) ← certifyBlock ns body 0 hi spec K {}
     -- the program, `bb0` and the theorem
     let tB ← IO.monoMsNow
     let slotsE := mkRawNatLit p.slots
@@ -1233,7 +1206,7 @@ def certify (ns : Name) (p : Prog) (userTerm : Option Expr := none) : CommandEla
     let certMs ← timeDecl (mkThm (ns ++ `cert) certT certV)
     pure { stats with buildMs := stats.buildMs + (tK - tB), topMs := aMs + bbMs + certMs }
   if sea_cert.stats.get (← getOptions) then
-    logInfo m!"sea_cert {ns}: {stats.ops} ops in {stats.chunks} chunks, {stats.vals} lets ({stats.checks} checks), {stats.haves} proof steps, at most {stats.maxLive} values and {stats.maxFacts} facts into a chunk; build {stats.buildMs} ms; kernel: lists {stats.listMs} ms, wf {stats.wfMs} ms{if native then " (native)" else ""}, defs {stats.defMs} ms, theorems {stats.thmMs} ms, top {stats.topMs} ms"
+    logInfo m!"sea_cert {ns}: {stats.ops} ops in {stats.chunks} chunks, {stats.vals} lets ({stats.checks} checks), {stats.haves} proof steps, at most {stats.maxLive} values and {stats.maxFacts} facts into a chunk; build {stats.buildMs} ms; kernel: lists {stats.listMs} ms, wf {stats.wfMs} ms, defs {stats.defMs} ms, theorems {stats.thmMs} ms, top {stats.topMs} ms"
 
 /-! ## Commands -/
 

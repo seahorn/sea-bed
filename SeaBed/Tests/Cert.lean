@@ -10,8 +10,7 @@ adds cut into several chunks, a block with every op shape the builder
 covers, a block that skips slots, and an empty block; the final check
 of the file commands on the builder's program, which fails on any other
 program; the theorems use
-the standard axioms only, except with `sea_cert.native`, whose
-well-formedness proof is an axiom added by `Lean.Meta.nativeEqTrue`.
+the standard axioms only.
 -/
 
 namespace SeaBed.Tests.Cert
@@ -147,22 +146,5 @@ def emptyProg : Prog := { slots := 0, blocks := #[{ params := [], observe := [],
 sea_cert_prog SeaBed.Tests.Cert.Empty emptyProg
 
 example (o : Oracle) (t : ObjTable) : (emptyProg.denote o t).map (·.1) = .ok () := Empty.cert o t
-
--- Well-formedness by compiled code: one axiom for `wfB … = true`.
--- (The suffix of the axiom's name is not stable, so the axioms are checked in meta code.)
-/--
-info: sea_cert SeaBed.Tests.Cert.MemN: sea_cert.native is set, so SeaBed.Tests.Cert.MemN.cert depends on a native_decide axiom (well-formedness by compiled code)
--/
-#guard_msgs in
-set_option sea_cert.native true in
-set_option sea_cert.chunk 4 in
-sea_cert_prog SeaBed.Tests.Cert.MemN memProg
-
-run_meta do
-  let axs ← Lean.collectAxioms ``MemN.cert
-  let std := #[``propext, ``Classical.choice, ``Quot.sound]
-  let other := axs.filter (!std.contains ·)
-  unless other.size == 1 && other[0]!.components.contains `_native do
-    throwError "MemN.cert: expected one native axiom besides the standard ones, got {axs}"
 
 end SeaBed.Tests.Cert

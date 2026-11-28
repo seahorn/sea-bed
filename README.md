@@ -439,12 +439,9 @@ writes them; the encoder and the comparison are trusted, Lean's
 compiler is not. `sea_cert_chain`, the same check against the
 generated chain.
 
-The theorems use the standard axioms only, except with `sea_cert.native`,
-which proves well-formedness by compiled code and adds one generated
-axiom per block (as `native_decide` does; slower in practice, and the
-command logs a note). Options: `sea_cert.chunk` (ops per chunk, default
-250), `sea_cert.stats` (counts and times; kernel times need
-`Elab.async false`), `sea_cert.native`. The builder runs with no
+The theorems use the standard axioms only. Options: `sea_cert.chunk`
+(ops per chunk, default 250), `sea_cert.stats` (counts and times;
+kernel times need `Elab.async false`). The builder runs with no
 heartbeat limit, as its work grows with the program; the final check is
 linear in the program and counts no heartbeats.
 

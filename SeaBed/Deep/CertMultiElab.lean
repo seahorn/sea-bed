@@ -437,9 +437,6 @@ when there is one (the kernel then checks that `<ns>.A` unfolds to it),
 else about `<ns>.A`. -/
 def certifyProg (ns : Name) (p : Prog) (userTerm : Option Expr := none) : CommandElabM Unit := do
   let K := max 1 (sea_cert.chunk.get (← getOptions))
-  let native := sea_cert.native.get (← getOptions)
-  if native then
-    logInfo m!"sea_cert {ns}: sea_cert.native is set, so {ns}.cert depends on a native_decide axiom (well-formedness by compiled code)"
   let stats ← liftTermElabM <| withTheReader Core.Context (fun ctx => { ctx with maxHeartbeats := 0 }) do
     let tStart ← IO.monoMsNow
     let (topo, plans, _) ← planProg p
@@ -498,7 +495,7 @@ def certifyProg (ns : Name) (p : Prog) (userTerm : Option Expr := none) : Comman
     for b in topo.reverse do
       let pl := plans[b]!
       let (bc, st') ← certifyBlock (cx.bns b) (cx.blk b).body.toArray pl.lo pl.hi (blockSpec cx b)
-        K native stats (listsAdded := true)
+        K stats (listsAdded := true)
         (pre := some (pl.ops, pl.live.foldl (fun m (a, t) => m.insert a t) pl.tys))
       let tB ← IO.monoMsNow
       let (bbT, bbV, runT, runV) ← blockTop cx b bc
@@ -521,7 +518,7 @@ def certifyProg (ns : Name) (p : Prog) (userTerm : Option Expr := none) : Comman
     let certMs ← timeDecl (mkThm (ns ++ `cert) certT (mkApp2 (mkConst ``id [l0]) certT certV))
     pure { stats with buildMs := stats.buildMs + (tK - tB), topMs := stats.topMs + topMs + certMs }
   if sea_cert.stats.get (← getOptions) then
-    logInfo m!"sea_cert {ns}: {p.blocks.size} blocks, {stats.ops} ops in {stats.chunks} chunks, {stats.vals} lets ({stats.checks} checks), {stats.haves} proof steps, at most {stats.maxLive} values and {stats.maxFacts} facts into a chunk; build {stats.buildMs} ms; kernel: lists {stats.listMs} ms, wf {stats.wfMs} ms{if native then " (native)" else ""}, defs {stats.defMs} ms, theorems {stats.thmMs} ms, blocks and top {stats.topMs} ms"
+    logInfo m!"sea_cert {ns}: {p.blocks.size} blocks, {stats.ops} ops in {stats.chunks} chunks, {stats.vals} lets ({stats.checks} checks), {stats.haves} proof steps, at most {stats.maxLive} values and {stats.maxFacts} facts into a chunk; build {stats.buildMs} ms; kernel: lists {stats.listMs} ms, wf {stats.wfMs} ms, defs {stats.defMs} ms, theorems {stats.thmMs} ms, blocks and top {stats.topMs} ms"
 
 /-! ## Commands -/
 

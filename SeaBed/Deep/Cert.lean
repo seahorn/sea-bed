@@ -43,7 +43,7 @@ is then the chunk size, not the block size.
 * The step lemmas `S.*`, one per op shape, with one interface (see
   "The steps of a per-program proof"); `St.fin` and `St.done` end a body.
 * `WF.*`: well-formedness of a concrete body in the kernel, one
-  application per op; `wfB`/`wfB_sound`: the same by evaluation.
+  application per op.
 
 `SeaBed.Deep.CertElab` builds the per-program proofs, one theorem per
 chunk. The step lemmas of the other ops are in `SeaBed.Deep.CertOps`.
@@ -559,44 +559,6 @@ theorem effSomeD5 {hi : Nat} {op : EffOp} {tr : Bool} {loc : String} {d a0 a1 a2
   ⟨(ArgsOk.cons c0 (ArgsOk.cons c1 (ArgsOk.cons c2 (ArgsOk.cons c3 (ArgsOk.cons c4 ArgsOk.nil))))), Nat.le_refl d, h⟩
 
 end WF
-
-/-! ### Well-formedness by native evaluation
-
-The alternative to the kernel proof: `wfB` is compiled code, and
-`sea_cert.native` proves `wfB hi body lo = true` by `Lean.Meta.nativeEqTrue`
-(as `native_decide` does: it adds an axiom for the evaluated fact). -/
-
-/-- `WF` as a Boolean function. -/
-def wfB (hi : Nat) : List Instr → Nat → Bool
-  | [], lo => lo ≤ hi
-  | .pure d _ args _ _ :: is, lo =>
-    args.all (fun a => a < lo || hi ≤ a) && lo ≤ d && wfB hi is (d + 1)
-  | .eff (some d) _ args _ _ :: is, lo =>
-    args.all (fun a => a < lo || hi ≤ a) && lo ≤ d && wfB hi is (d + 1)
-  | .eff none _ args _ _ :: is, lo => args.all (fun a => a < lo || hi ≤ a) && wfB hi is lo
-
-theorem wfB_sound {hi : Nat} {l : List Instr} {lo : Nat} (h : wfB hi l lo = true) :
-    WF hi l lo := by
-  induction l generalizing lo with
-  | nil => simpa [wfB, WF] using h
-  | cons i is ih =>
-    have hargs : ∀ args : List Nat, args.all (fun a => a < lo || hi ≤ a) = true →
-        ArgsOk lo hi args := by
-      intro args ha x hx
-      have := List.all_eq_true.mp ha x hx
-      simpa using this
-    cases i with
-    | pure d op args tr loc =>
-      simp only [wfB, Bool.and_eq_true, decide_eq_true_eq] at h
-      exact ⟨hargs args h.1.1, h.1.2, ih h.2⟩
-    | eff dst op args tr loc =>
-      cases dst with
-      | none =>
-        simp only [wfB, Bool.and_eq_true] at h
-        exact ⟨hargs args h.1, ih h.2⟩
-      | some d =>
-        simp only [wfB, Bool.and_eq_true, decide_eq_true_eq] at h
-        exact ⟨hargs args h.1.1, h.1.2, ih h.2⟩
 
 /-! ### The ops: value and check on operands of the right kinds
 

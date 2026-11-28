@@ -13,8 +13,7 @@
 # `Elab.async` on (the kernel checks run in tasks, but one after another:
 # each waits for the previous declaration's check; the per-declaration
 # times are then not the kernel's). CHUNK=<n> sets
-# `sea_cert.chunk`. NATIVE=1 sets `sea_cert.native` (well-formedness by
-# compiled code). Run `lake build sea-bed-elab` first.
+# `sea_cert.chunk`. Run `lake build sea-bed-elab` first.
 set -euo pipefail
 out=$1; shift
 mkdir -p "$out"
@@ -37,7 +36,6 @@ for f in "$@"; do
     echo 'set_option sea_cert.stats true'
     if [ "${ASYNC:-0}" != 1 ]; then echo 'set_option Elab.async false'; fi
     if [ -n "${CHUNK:-}" ]; then echo "set_option sea_cert.chunk $CHUNK"; fi
-    if [ "${NATIVE:-0}" = 1 ]; then echo 'set_option sea_cert.native true'; fi
     echo "$cmd"
     echo '#print axioms C.cert'; } > "$out/${name}_cert.lean"
   echo "$name:"
