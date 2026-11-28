@@ -19,6 +19,10 @@ outcomes, not assumptions.
 
 Status: experimental.
 
+The manual in `docs/verso` explains the design: the two embeddings, the
+passive form, certificates and what each path trusts. Build it with
+`python3 docs/verso/build.py`; see `docs/verso/README.md`.
+
 ## What exists so far
 
 - `SeaBed/Shallow/Monad.lean`: the monad
