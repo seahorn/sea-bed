@@ -7,7 +7,9 @@ import SeaBed.Deep.CertElab
 and the theorem that it is the program's outcome, checked by the
 kernel against `Prog.denote` (`SeaBed.Deep.CertElab`). Here: a chain of
 adds cut into several chunks, a block with every op shape the builder
-covers, a block that skips slots, and an empty block; the theorems use
+covers, a block that skips slots, and an empty block; the final check
+of the file commands on the builder's program, which fails on any other
+program; the theorems use
 the standard axioms only, except with `sea_cert.native`, whose
 well-formedness proof is an axiom added by `Lean.Meta.nativeEqTrue`.
 -/
@@ -68,6 +70,41 @@ example : Mem.A = memProg := rfl
 /-- info: 'SeaBed.Tests.Cert.Mem.cert' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Mem.cert
+
+/-! The final check of the file commands (`SeaBed.Deep.CertCheck`):
+`Mem.A`, its lists `Mem.R0`, …, `Mem.R3` unfolded, is the term of the
+program, and of no other. -/
+
+run_cmd SeaBed.Deep.Cert.Check.checkBuilt `SeaBed.Tests.Cert.Mem memProg
+
+/-- The last op, in the last chunk, with another check number. -/
+def memProg' : Prog :=
+  { memProg with blocks := #[{ memProg.blocks[0]! with
+      body := memProg.blocks[0]!.body.set 14 (.eff none (.check 1) [13] false "15:1") }] }
+
+/-- error: sea_cert: SeaBed.Tests.Cert.Mem.A, the program the builder encoded, differs from the checked program -/
+#guard_msgs in
+run_cmd SeaBed.Deep.Cert.Check.checkBuilt `SeaBed.Tests.Cert.Mem memProg'
+
+/-- The constant of the second op with another value. -/
+def memProg'' : Prog :=
+  { memProg with blocks := #[{ memProg.blocks[0]! with
+      body := memProg.blocks[0]!.body.set 1 (.pure 1 (.const (.bv 64 17)) [] true "2:1") }] }
+
+/-- error: sea_cert: SeaBed.Tests.Cert.Mem.A, the program the builder encoded, differs from the checked program -/
+#guard_msgs in
+run_cmd SeaBed.Deep.Cert.Check.checkBuilt `SeaBed.Tests.Cert.Mem memProg''
+
+/-- A pointer constant has no term to compare with. -/
+def ptrConstProg : Prog :=
+  { memProg with blocks := #[{ memProg.blocks[0]! with
+      body := memProg.blocks[0]!.body.set 1 (.pure 1 (.const (.ptr SeaBed.Ptr.null)) [] true "2:1") }] }
+
+/--
+error: sea_cert: the checked program has a pointer constant, which has no term to compare SeaBed.Tests.Cert.Mem.A with
+-/
+#guard_msgs in
+run_cmd SeaBed.Deep.Cert.Check.checkBuilt `SeaBed.Tests.Cert.Mem ptrConstProg
 
 /-- The certificate transfers a fact about the shallow term to the
 program: here, that the denotation is the term on every oracle. -/

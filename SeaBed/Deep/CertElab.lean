@@ -1,4 +1,5 @@
 import Lean
+import SeaBed.Deep.CertCheck
 import SeaBed.Deep.CertOps
 import SeaBed.Deep.Check
 import SeaBed.Deep.Parse
@@ -47,9 +48,12 @@ What is trusted: for `sea_cert_prog`, nothing beyond the kernel and
 `Prog.denote` (a re-encoding bug in the builder makes the kernel reject
 the theorem). For `sea_cert_file`, the parser and the checker that
 produce the core program, and a check of the elaborator after `<ns>.A`
-is added: `<ns>.A`, compiled and evaluated, equals (`BEq`) that core
-program, else an error. For `sea_cert_chain`, the same check against
-`chainProg n`.
+is added (`SeaBed.Deep.Cert.Check.checkBuilt`): the value of `<ns>.A`,
+its lists `<ns>.Rc` unfolded, is the term of that core program as an
+encoder written apart from the builder writes it
+(`SeaBed.Deep.Cert.Check.progExpr`), compared as terms, else an error.
+So the encoder and the comparison are trusted too, and Lean's compiler
+is not. For `sea_cert_chain`, the same check against `chainProg n`.
 
 The proof of `<ns>.sc` is one flat telescope under its binders: after
 the lets of an op, one `have` of `Rd ρ d w ∧ St o ρ X L t' k'` (the op's
@@ -1231,29 +1235,6 @@ def certify (ns : Name) (p : Prog) (userTerm : Option Expr := none) : CommandEla
   if sea_cert.stats.get (← getOptions) then
     logInfo m!"sea_cert {ns}: {stats.ops} ops in {stats.chunks} chunks, {stats.vals} lets ({stats.checks} checks), {stats.haves} proof steps, at most {stats.maxLive} values and {stats.maxFacts} facts into a chunk; build {stats.buildMs} ms; kernel: lists {stats.listMs} ms, wf {stats.wfMs} ms{if native then " (native)" else ""}, defs {stats.defMs} ms, theorems {stats.thmMs} ms, top {stats.topMs} ms"
 
-/-- Run without a heartbeat limit: the compilation of the program's
-constants grows with the program, and the heartbeats of a command count
-from its start, the builder's included. -/
-def noLimit (x : CoreM α) : CoreM α :=
-  withTheReader Core.Context (fun ctx => { ctx with maxHeartbeats := 0 }) x
-
-/-- Fail closed: the constant `<ns>.A` that the builder added, evaluated
-by the compiler, is the checked program `core`. -/
-unsafe def checkBuilt (ns : Name) (core : Prog) : CommandElabM Unit := do
-  liftCoreM <| noLimit <| withOptions (fun o => o.setBool `compiler.extract_closed false) do
-    -- the lists `Rc` (compiled already with `sea_cert.native`), last first
-    let env ← getEnv
-    let mut m := 0
-    while env.contains (ns ++ Name.mkSimple s!"R{m}") do m := m + 1
-    for j in [0:m] do
-      let r := ns ++ Name.mkSimple s!"R{m - 1 - j}"
-      unless (IR.findEnvDecl (← getEnv) r).isSome do
-        compileDecls #[r]
-    compileDecls #[ns ++ `A]
-  let built ← liftCoreM <| evalConst Prog (ns ++ `A)
-  unless built == core do
-    throwError "sea_cert: {ns}.A, the program the builder encoded, differs from the checked program"
-
 /-! ## Commands -/
 
 /-- A chain of `n` adds on 64 bits, from a nondet and a constant, then
@@ -1275,12 +1256,12 @@ syntax (name := seaCertChain) "sea_cert_chain " ident num : command
 syntax (name := seaCertFile) "sea_cert_file " ident str : command
 syntax (name := seaCertProg) "sea_cert_prog " ident term : command
 
-@[command_elab seaCertChain] unsafe def elabChain : CommandElab := fun stx => do
+@[command_elab seaCertChain] def elabChain : CommandElab := fun stx => do
   let core := chainProg stx[2].toNat
   certify stx[1].getId core
-  checkBuilt stx[1].getId core
+  Check.checkBuilt stx[1].getId core
 
-@[command_elab seaCertFile] unsafe def elabFile : CommandElab := fun stx => do
+@[command_elab seaCertFile] def elabFile : CommandElab := fun stx => do
   let some path := stx[2].isStrLit? | throwUnsupportedSyntax
   let text ← IO.FS.readFile path
   match parsePrograms text with
@@ -1290,7 +1271,7 @@ syntax (name := seaCertProg) "sea_cert_prog " ident term : command
     let r := checkProgram prog
     let some core := r.prog | throwError "sea_cert: unsupported {r.problems.toList.eraseDups}"
     certify stx[1].getId core
-    checkBuilt stx[1].getId core
+    Check.checkBuilt stx[1].getId core
 
 /-- `sea_cert_prog <ns> <p>`: the program is the term `p : Prog`; it is
 evaluated by the compiler to drive the builder, and the theorem

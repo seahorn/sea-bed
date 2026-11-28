@@ -155,8 +155,8 @@ info: SeaBed.Tests.CertMulti.DeadArg.bb1 (o : Oracle) (t : ObjTable) (v0 v2 : Bi
 #print axioms DeadArg.cert
 
 -- A checked program from its generic form (a join of `condBr` targets
--- with arguments): the statement is about the builder's `File.A`, which,
--- compiled and evaluated, equals the checked program.
+-- with arguments): the statement is about the builder's `File.A`, whose
+-- value, its lists and blocks unfolded, is the term of the checked program.
 sea_cert_multi_file SeaBed.Tests.CertMulti.File "SeaBed/Tests/cert_join.mlir"
 
 /--
@@ -176,10 +176,10 @@ def emptyProg' : Prog := { emptyProg with blocks := emptyProg.blocks.set! 1 ⟨[
 
 /-- error: sea_cert: SeaBed.Tests.CertMulti.Empty.A, the program the builder encoded, differs from the checked program -/
 #guard_msgs in
-run_cmd SeaBed.Deep.Cert.Elab.checkBuiltProg `SeaBed.Tests.CertMulti.Empty emptyProg'
+run_cmd SeaBed.Deep.Cert.Check.checkBuilt `SeaBed.Tests.CertMulti.Empty emptyProg'
 
 -- and the program itself passes silently.
-run_cmd SeaBed.Deep.Cert.Elab.checkBuiltProg `SeaBed.Tests.CertMulti.Empty emptyProg
+run_cmd SeaBed.Deep.Cert.Check.checkBuilt `SeaBed.Tests.CertMulti.Empty emptyProg
 
 /-! ## Refused programs -/
 

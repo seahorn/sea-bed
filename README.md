@@ -430,22 +430,30 @@ and `<ns>.A` for the other two.
 
 Trusted, per command: `sea_cert_prog`, the kernel and `Prog.denote`
 only. `sea_cert_file`, also the parser and the checker that produce the
-core program, and a check after `<ns>.A` is added: `A`, compiled and
-evaluated, must be (`BEq`) that core program, else an error.
-`sea_cert_chain`, the same check against the generated chain.
+core program, and a check after `<ns>.A` is added
+(`SeaBed/Deep/CertCheck.lean`): the value of `A`, with the builder's
+list constants unfolded, must be, as a term, the term of that core
+program, else an error. The term is written by an encoder kept apart
+from the builder (`progExpr`), with raw `Nat` literals as the builder
+writes them; the encoder and the comparison are trusted, Lean's
+compiler is not. `sea_cert_chain`, the same check against the
+generated chain.
 
 The theorems use the standard axioms only, except with `sea_cert.native`,
 which proves well-formedness by compiled code and adds one generated
 axiom per block (as `native_decide` does; slower in practice, and the
 command logs a note). Options: `sea_cert.chunk` (ops per chunk, default
 250), `sea_cert.stats` (counts and times; kernel times need
-`Elab.async false`), `sea_cert.native`. The builder and the final
-check run with no heartbeat limit; their work grows with the program.
+`Elab.async false`), `sea_cert.native`. The builder runs with no
+heartbeat limit, as its work grows with the program; the final check is
+linear in the program and counts no heartbeats.
 
 Cost (Lean 4.35, `Elab.async false`, `sea_cert.chunk` 250): the nki
-gather N512 program takes 51 s of kernel time, 150 s wall, 4.2 GB peak
-(about 70 s of the wall time and 1.3 GB are the final check, which
-compiles and evaluates `<ns>.A`); an
+gather N512 program takes 51 s of kernel time, 72 s wall, 2.9 GB peak
+(the final check, which compares `<ns>.A` with the term of the program,
+takes 1.3 s and 0.2 GB of it; compiling and evaluating `<ns>.A`, as the
+check did before, took 84 s and 1.4 GB); the final check of a crafted
+program of 308 blocks and 42,428 ops takes 0.2 s; an
 add chain of 102,400 ops takes 16 s of kernel time. For `sea_cert_prog`
 the kernel also unfolds `<ns>.A` against `p`; when `p` is a computed term
 (not a literal) this costs more than the proof itself, and grows faster than
