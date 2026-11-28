@@ -54,7 +54,8 @@ names the module that implements it.
 
 ```
 prog.mlir
-   │  sea-opt --sea-apply-tracking --mlir-print-op-generic  (sea-mlir)
+   │  sea-opt --sea-apply-tracking                (sea-mlir)
+   │          --mlir-print-op-generic
    ▼
 generic MLIR text
    │  parsePrograms                            SeaBed/Deep/Parse.lean

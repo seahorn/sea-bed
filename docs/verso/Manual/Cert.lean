@@ -315,10 +315,10 @@ Finally the entry block's theorem gives the certificate.
 
 {docstring SeaBed.Deep.Cert.cert_of_entry}
 
-The builder refuses, with a message, what the proof does not cover: a loop, an
-entry block with arguments, results or arguments that do not increase, an
-unreachable block, a slot written twice, a read that is not written on every
-path, a branch with the wrong number or types of values. The kernel would
+The builder refuses, with a message, what the proof does not cover: a loop; an
+unreachable block; an entry block that takes arguments; a block whose argument
+or result slots do not increase; a slot written twice; a read that is not
+written on every path; a branch with the wrong number or types of values. The kernel would
 reject the proof in any case. The builder's checks turn a kernel error into a
 readable one.
 
