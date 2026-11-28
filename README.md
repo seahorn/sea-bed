@@ -443,6 +443,30 @@ the kernel also unfolds `<ns>.A` against `p`; when `p` is a computed term
 linearly (an add chain built by `List.range`: 3 s at 1,000 ops, 22 s at 5,000, and a
 kernel deep-recursion error at 102,400).
 
+`SeaBed.Deep.CertMultiElab` does the same for programs with several
+blocks and any terminators (`br`, `condBr`, `halt`, `unreachable`), as
+long as the blocks form a DAG from the entry (the semantics has no loops
+yet):
+
+```lean
+sea_cert_multi_prog <ns> <p>
+sea_cert_multi_file <ns> "<prog.generic.mlir>"
+```
+
+The shallow side has one def per block, successors first,
+`<ns>.bb<k> o t v…` over the block's live-ins (its arguments and the
+values of dominating blocks it or its successors read), and a branch is
+a call of the target's def. The proof has one theorem per block,
+`<ns>.run<k>`: from any environment that holds the live-ins, every fuel
+of at least the block's rank (its longest path to an end) gives the
+block's def. The statement and what is trusted are as for the one-block
+commands. The builder refuses, with a message, what the proof does not
+cover: a loop, an unreachable block, a slot written twice, a read not
+written on every path, wrong arity or argument types, a condition that
+is not `i1`. Cost: per block and edge about 3 ms of kernel time with 8
+live-ins, plus a term quadratic in the live-ins of a block (about
+0.8 µs times their square, per edge).
+
 `bench/passive/cert.sh <out-dir> <prog.mlir | chain:N>...` times the
 certificate of programs and chains (see the script for `SEA_BIN`, `CHUNK`,
 `NATIVE`, `ASYNC`); run `lake build sea-bed-elab` first.
