@@ -28,8 +28,12 @@ terminators, and add, each checked by the kernel:
   RunsFrom A H k σ o t (bb<k> o t v…)`, with `H` the block's rank (the
   number of blocks on its longest path to an end), from
   `Cert.block_run`;
-* `<ns>.cert : ∀ o t, (A.denote o t).map (·.1) = bb0 o t`, from
-  `Cert.cert_of_entry` and `run0`.
+* `<ns>.cert : ∀ o t, (P.denote o t).map (·.1) = bb0 o t`, from
+  `Cert.cert_of_entry` and `run0`, where `P` is the user's term for
+  `sea_cert_multi_prog` (the kernel checks that `<ns>.A` unfolds to it)
+  and `<ns>.A` for `sea_cert_multi_file`, whose `<ns>.A`, compiled and
+  evaluated, must equal (`BEq`) the checked program, else an error (as
+  for `sea_cert_prog` and `sea_cert_file`).
 
 The blocks are added successors first; the terms of a block take only
 its live-ins: the slots its body and terminator read and the live-ins
@@ -426,10 +430,14 @@ def blockTop (cx : Ctx) (b : Nat) (bc : BlockCert) : MetaM (Expr × Expr × Expr
       let all := #[o, σ, t] ++ vs ++ hs ++ #[hsz]
       return (bbT, bbV, ← mkForallFVars all ty, ← mkLambdaFVars all v)
 
-/-- Certify a loop-free program (the statement is about `<ns>.A`). -/
-def certifyProg (ns : Name) (p : Prog) : CommandElabM Unit := do
+/-- Certify a loop-free program. The statement is about `userTerm`
+when there is one (the kernel then checks that `<ns>.A` unfolds to it),
+else about `<ns>.A`. -/
+def certifyProg (ns : Name) (p : Prog) (userTerm : Option Expr := none) : CommandElabM Unit := do
   let K := max 1 (sea_cert.chunk.get (← getOptions))
   let native := sea_cert.native.get (← getOptions)
+  if native then
+    logInfo m!"sea_cert {ns}: sea_cert.native is set, so {ns}.cert depends on a native_decide axiom (well-formedness by compiled code)"
   let stats ← liftTermElabM <| withTheReader Core.Context (fun ctx => { ctx with maxHeartbeats := 0 }) do
     let tStart ← IO.monoMsNow
     let (topo, plans, _) ← planProg p
@@ -500,7 +508,7 @@ def certifyProg (ns : Name) (p : Prog) : CommandElabM Unit := do
     -- the program's theorem
     let tB ← IO.monoMsNow
     let bb0 := mkConst (cx.nameBB 0)
-    let certT ← certStmt A bb0
+    let certT ← certStmt (userTerm.getD A) bb0
     let certV ← withLocalDeclD `o (mkConst ``SeaBed.Oracle) fun o => withLocalDeclD `t tableT fun t => do
       let env0 := mkApp (mkConst ``Prog.env0) A
       let h := mkAppN (mkConst (cx.nameRun 0)) #[o, env0, t, mkApp (mkConst ``env0_size) A]
@@ -513,12 +521,32 @@ def certifyProg (ns : Name) (p : Prog) : CommandElabM Unit := do
   if sea_cert.stats.get (← getOptions) then
     logInfo m!"sea_cert {ns}: {p.blocks.size} blocks, {stats.ops} ops in {stats.chunks} chunks, {stats.vals} lets ({stats.checks} checks), {stats.haves} proof steps, at most {stats.maxLive} values and {stats.maxFacts} facts into a chunk; build {stats.buildMs} ms; kernel: lists {stats.listMs} ms, wf {stats.wfMs} ms{if native then " (native)" else ""}, defs {stats.defMs} ms, theorems {stats.thmMs} ms, blocks and top {stats.topMs} ms"
 
+/-- Fail closed: the constant `<ns>.A` that the builder added, evaluated
+by the compiler, is the checked program `core`. -/
+unsafe def checkBuiltProg (ns : Name) (core : Prog) : CommandElabM Unit := do
+  let nb := core.blocks.size
+  liftCoreM <| withOptions (fun o => o.setBool `compiler.extract_closed false) do
+    let compile (n : Name) : CoreM Unit := do
+      unless (IR.findEnvDecl (← getEnv) n).isSome do compileDecls #[n]
+    for b in [0:nb] do
+      let bns := ns ++ Name.mkSimple s!"b{b}"
+      let env ← getEnv
+      let mut m := 0
+      while env.contains (bns ++ Name.mkSimple s!"R{m}") do m := m + 1
+      for j in [0:m] do compile (bns ++ Name.mkSimple s!"R{m - 1 - j}")
+      compile (ns ++ Name.mkSimple s!"B{b}")
+    for j in [0:nb] do compile (ns ++ Name.mkSimple s!"L{nb - 1 - j}")
+    compile (ns ++ `A)
+  let built ← liftCoreM <| evalConst Prog (ns ++ `A)
+  unless built == core do
+    throwError "sea_cert: {ns}.A, the program the builder encoded, differs from the checked program"
+
 /-! ## Commands -/
 
 syntax (name := seaCertMultiFile) "sea_cert_multi_file " ident str : command
 syntax (name := seaCertMultiProg) "sea_cert_multi_prog " ident term : command
 
-@[command_elab seaCertMultiFile] def elabMultiFile : CommandElab := fun stx => do
+@[command_elab seaCertMultiFile] unsafe def elabMultiFile : CommandElab := fun stx => do
   let some path := stx[2].isStrLit? | throwUnsupportedSyntax
   let text ← IO.FS.readFile path
   match parsePrograms text with
@@ -528,14 +556,17 @@ syntax (name := seaCertMultiProg) "sea_cert_multi_prog " ident term : command
     let r := checkProgram prog
     let some core := r.prog | throwError "sea_cert: unsupported {r.problems.toList.eraseDups}"
     certifyProg stx[1].getId core
+    checkBuiltProg stx[1].getId core
 
-/-- `sea_cert_multi_prog <ns> <p>`: the program is the value of the term
-`p : Prog` (evaluated by the compiler; the theorem is about `<ns>.A`). -/
+/-- `sea_cert_multi_prog <ns> <p>`: the program is the term `p : Prog`;
+it is evaluated by the compiler to drive the builder, and `<ns>.cert` is
+stated about `p` itself; the kernel checks that `<ns>.A` unfolds to it. -/
 @[command_elab seaCertMultiProg] unsafe def elabMultiProg : CommandElab := fun stx => do
-  let p ← liftTermElabM do
+  let (e, p) ← liftTermElabM do
     let e ← Term.elabTermEnsuringType stx[2] (mkConst ``Prog)
     Term.synthesizeSyntheticMVarsNoPostponing
-    evalExpr Prog (mkConst ``Prog) (← instantiateMVars e)
-  certifyProg stx[1].getId p
+    let e ← instantiateMVars e
+    return (e, ← evalExpr Prog (mkConst ``Prog) e)
+  certifyProg stx[1].getId p (some e)
 
 end SeaBed.Deep.Cert.Elab

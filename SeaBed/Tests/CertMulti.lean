@@ -35,7 +35,7 @@ sea_cert_multi_prog SeaBed.Tests.CertMulti.Diamond diamondProg
 
 /--
 info: SeaBed.Tests.CertMulti.Diamond.cert (o : Oracle) (t : ObjTable) :
-  Except.map (fun x => x.fst) (Diamond.A.denote o t) = Diamond.bb0 o t
+  Except.map (fun x => x.fst) (diamondProg.denote o t) = Diamond.bb0 o t
 -/
 #guard_msgs in
 #check Diamond.cert
@@ -53,7 +53,7 @@ info: SeaBed.Tests.CertMulti.Diamond.bb3 (o : Oracle) (t : ObjTable) (v0 v7 : Bi
 
 /-- A fact about the shallow term transfers to the program. -/
 example (o : Oracle) (t : ObjTable) (h : Diamond.bb0 o t = .ok ()) :
-    (Diamond.A.denote o t).map (·.1) = .ok () := (Diamond.cert o t).trans h
+    (diamondProg.denote o t).map (·.1) = .ok () := (Diamond.cert o t).trans h
 
 /-- `condBr` to the same block with different values (and the condition
 passed as a value), an empty block on the way, and `unreachable`:
@@ -90,7 +90,7 @@ def emptyProg : Prog :=
 
 sea_cert_multi_prog SeaBed.Tests.CertMulti.Empty emptyProg
 
-example (o : Oracle) (t : ObjTable) : (Empty.A.denote o t).map (·.1) = .ok () := Empty.cert o t
+example (o : Oracle) (t : ObjTable) : (emptyProg.denote o t).map (·.1) = .ok () := Empty.cert o t
 
 /-- Values live across chunks of a block and into the values a branch
 passes, and across blocks: with chunks of 2 ops, block 0's `v0` and
@@ -151,6 +151,22 @@ info: SeaBed.Tests.CertMulti.DeadArg.bb1 (o : Oracle) (t : ObjTable) (v0 v2 : Bi
 /-- info: 'SeaBed.Tests.CertMulti.DeadArg.cert' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms DeadArg.cert
+
+-- A checked program from its generic form (a join of `condBr` targets
+-- with arguments): the statement is about the builder's `File.A`, which,
+-- compiled and evaluated, equals the checked program.
+sea_cert_multi_file SeaBed.Tests.CertMulti.File "SeaBed/Tests/cert_join.mlir"
+
+/--
+info: SeaBed.Tests.CertMulti.File.cert (o : Oracle) (t : ObjTable) :
+  Except.map (fun x => x.fst) (File.A.denote o t) = File.bb0 o t
+-/
+#guard_msgs in
+#check File.cert
+
+/-- info: 'SeaBed.Tests.CertMulti.File.cert' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms File.cert
 
 /-! ## Refused programs -/
 
