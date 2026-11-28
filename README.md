@@ -121,6 +121,16 @@ passive form, certificates and what each path trusts. Build it with
   (`sea-bed-gen --passive`), and its elaboration by Lean's elaborator or
   by a manual elaborator checked against it (`sea-bed-elab`); see
   "Printing and elaborating the passive form" below.
+- `SeaBed/Deep/Cert.lean`, `CertOps.lean`, `CertMulti.lean`, `CertCheck.lean`,
+  `CertElab.lean`, `CertMultiElab.lean`: certificates. The commands
+  `sea_cert_prog`, `sea_cert_file` and `sea_cert_multi_file` build a shallow
+  term and a kernel-checked proof that it is the program's outcome, in time
+  close to linear in the program; `CertCheck.lean` is the final check that
+  links the builder's constant to the parsed program without Lean's compiler.
+  See "Certificates" below.
+- `SeaBed/Tests/Cert.lean`, `CertMulti.lean`, `CertOps.lean`: tests of the
+  certificate commands on one-block and multi-block programs and on every op
+  they cover.
 - `SeaBed/Tests/DeepOps.lean`: five small programs that use every op the
   checker decodes; for each, the denotation is proved equal to the
   generated program, and the evaluator's value traces are checked
@@ -219,9 +229,9 @@ the check takes about a second; why is not known), and that op is left
 out of `SeaBed/Tests/DeepOps.lean`. The equation is about what the two
 programs do: a value that nothing uses is dropped on both sides, so it
 says nothing about the op that computes it (the programs of
-`SeaBed/Tests/DeepOps.lean` use every value for that reason). How to
-prove `core.denote = bb0`, or the safety of the denotation, for the
-large benchmark programs is open.
+`SeaBed/Tests/DeepOps.lean` use every value for that reason). The Certificates section
+below gives that equation for large programs; how to prove the safety of
+the resulting term for the large benchmark programs is open.
 
 ### The passive form
 
@@ -390,11 +400,16 @@ lake env .lake/build/bin/sea-bed-elab Prog.lean   # or: lake env lean Prog.lean
 gather programs (one block each; Lean 4.35.0, `LEAN_NUM_THREADS=8`,
 `Elab.async false`):
 
-| program | items | sea-bed-elab: wall, peak RSS | build | key check | addDecl + kernel | `lean`: wall |
+| program | items | sea-bed-elab: wall, peak RSS | build | key check | addDecl + kernel | manual elaborator in `lean` (interpreter): wall |
 |---|---|---|---|---|---|---|
 | N64 | 10,852 | 2.5 s, 1.7 GB | 0.11 s | 0.03 s | 0.09 s | 3.1 s |
 | N256 | 160,108 | 18.0 s, 2.7 GB | 1.5 s | 0.02 s | 1.5 s | 26.7 s |
 | N512 | 320,202 | 34.4 s, 3.9 GB | 3.1 s | 0.03 s | 3.0 s | 52.2 s |
+
+The last column is the same manual elaborator run by `lean`, in Lean's
+interpreter (`bench/passive/scale.sh`), not Lean's own elaborator. An item
+is one line of the passive text: a let, a check, a block header, a branch
+or a halt, so N512's 320,202 items come from about 270,000 ops.
 
 The glue check is not in these rows: at N512 it takes 1.2 s of the
 build (wall 33.7 s and 34.4 s in two runs, against 32.6 s without it;

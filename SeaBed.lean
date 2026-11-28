@@ -43,4 +43,8 @@ Lean semantics for the `sea` MLIR dialect. The shallow embedding is under
 `SeaBed/Bench` (see `bench/arith/README.md`). `SeaBed/Deep` holds the
 AST and parser of imported sea programs, the generator of shallow
 programs from them (the executable `sea-bed-gen`), and the denotation of
-a resolved program with its compiled evaluator (`sea-bed-run`). -/
+a resolved program with its compiled evaluator (`sea-bed-run`). The passive
+form of a program (`passivize`, proved sound) and its printed text, elaborated
+by a manual elaborator (`sea-bed-elab`), are in `SeaBed/Deep/Passive*.lean`.
+The certificates (`SeaBed/Deep/Cert*.lean`) give a shallow term of a program
+and a kernel-checked proof that it is the program's outcome. -/
