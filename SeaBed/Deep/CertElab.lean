@@ -617,13 +617,17 @@ def bodyOps (body : Array Instr) (ext : Array (Nat × Ty)) :
 `[lo, hi)`, followed by `spec`: add its chunks' lists, well-formedness,
 terms and theorems under `ns`. -/
 def certifyBlock (ns : Name) (body : Array Instr) (lo hi : Nat) (spec : Spec) (K : Nat)
-    (native : Bool) (stats : Stats) (listsAdded : Bool := false) :
+    (native : Bool) (stats : Stats) (listsAdded : Bool := false)
+    (pre : Option (Array Expr × Std.HashMap Nat Ty) := none) :
     TermElabM (BlockCert × Stats) := do
   let tStart ← IO.monoMsNow
   let n := body.size
   let m := max 1 ((n + K - 1) / K)
   let mut stats := { stats with ops := stats.ops + n, chunks := stats.chunks + m }
-  let (ops, slotTy, lems0) ← bodyOps body spec.liveIn
+  -- pass 1, unless the caller has run it (`pre`, from `bodyOps body spec.liveIn`)
+  let (ops, slotTy, lems0) ← match pre with
+    | some (ops, tys) => pure (ops, tys, {})
+    | none => bodyOps body spec.liveIn
   let mut lems := lems0
   -- the values a chunk takes from the chunks before it
   let mut defChunk : Std.HashMap Nat Nat := {}

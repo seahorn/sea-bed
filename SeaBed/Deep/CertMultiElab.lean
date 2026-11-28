@@ -94,8 +94,10 @@ structure Plan where
   /-- The slots the terminator reads, with those it passes on. -/
   endUses : Array Nat := #[]
   rank : Nat := 0
-  /-- The terms of the ops. -/
+  /-- The terms of the ops and the types of the slots the block reads
+and writes (`bodyOps`). -/
   ops : Array Expr := #[]
+  tys : Std.HashMap Nat Ty := {}
   deriving Inhabited
 
 def okU : Expr :=
@@ -177,7 +179,7 @@ def planProg (p : Prog) : MetaM (Array Nat × Array Plan × Std.HashMap Nat Ty) 
     let (ops, tys, _) ← bodyOps body ext.toArray
     for d in dsts do
       if let some t := tys[d]? then ty := ty.insert d t
-    plans := plans.set! b { plans[b]! with ops }
+    plans := plans.set! b { plans[b]! with ops, tys }
     let tyOf (a : Nat) : MetaM Ty := do
       match ty[a]? with
       | some t => pure t
@@ -487,6 +489,7 @@ def certifyProg (ns : Name) (p : Prog) : CommandElabM Unit := do
       let pl := plans[b]!
       let (bc, st') ← certifyBlock (cx.bns b) (cx.blk b).body.toArray pl.lo pl.hi (blockSpec cx b)
         K native stats (listsAdded := true)
+        (pre := some (pl.ops, pl.live.foldl (fun m (a, t) => m.insert a t) pl.tys))
       let tB ← IO.monoMsNow
       let (bbT, bbV, runT, runV) ← blockTop cx b bc
       let tK ← IO.monoMsNow
