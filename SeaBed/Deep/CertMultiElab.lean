@@ -164,6 +164,7 @@ def planProg (p : Prog) : MetaM (Array Nat × Array Plan × Std.HashMap Nat Ty) 
     for q in (blk b).params ++ (blk b).body.filterMap dstOf do
       unless q < p.slots do throwError "sea_cert: block {b} writes slot {q}, out of the program's {p.slots} slots"
       if let some b' := owner[q]? then
+        if b' == b then throwError "sea_cert: slot {q} is written twice by block {b}"
         throwError "sea_cert: slot {q} is written by block {b'} and by block {b}"
       owner := owner.insert q b
   -- types, predecessors first

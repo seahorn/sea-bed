@@ -90,6 +90,8 @@ def emptyProg : Prog :=
 
 sea_cert_multi_prog SeaBed.Tests.CertMulti.Empty emptyProg
 
+example (o : Oracle) (t : ObjTable) : Empty.bb1 o t = .ok () := rfl
+
 example (o : Oracle) (t : ObjTable) : (emptyProg.denote o t).map (·.1) = .ok () := Empty.cert o t
 
 /-- Values live across chunks of a block and into the values a branch
@@ -168,6 +170,17 @@ info: SeaBed.Tests.CertMulti.File.cert (o : Oracle) (t : ObjTable) :
 #guard_msgs in
 #print axioms File.cert
 
+-- The mismatch branch of the final check: the program the builder
+-- encoded (`Empty.A`) is not this one (a changed `loc`).
+def emptyProg' : Prog := { emptyProg with blocks := emptyProg.blocks.set! 1 ⟨[], [], [], .halt "2:2"⟩ }
+
+/-- error: sea_cert: SeaBed.Tests.CertMulti.Empty.A, the program the builder encoded, differs from the checked program -/
+#guard_msgs in
+run_cmd SeaBed.Deep.Cert.Elab.checkBuiltProg `SeaBed.Tests.CertMulti.Empty emptyProg'
+
+-- and the program itself passes silently.
+run_cmd SeaBed.Deep.Cert.Elab.checkBuiltProg `SeaBed.Tests.CertMulti.Empty emptyProg
+
 /-! ## Refused programs -/
 
 /-- error: sea_cert: block 0 branches on slot 0 : BitVec 8, where Bool is expected -/
@@ -215,5 +228,48 @@ sea_cert_multi_prog SeaBed.Tests.CertMulti.BadRange
     blocks := #[⟨[], [], [.eff (some 1) (.nondet 8 0) [] true ""], .br 1 []⟩,
                 ⟨[], [], [.pure 0 (.bin .add 8) [1, 1] true "", .pure 2 (.bin .add 8) [0, 1] true ""],
                  .halt ""⟩] }
+
+/-- error: sea_cert: block 1 is not reachable from the entry -/
+#guard_msgs in
+sea_cert_multi_prog SeaBed.Tests.CertMulti.Unreach
+  { slots := 0, blocks := #[⟨[], [], [], .halt ""⟩, ⟨[], [], [], .halt ""⟩] }
+
+/-- error: sea_cert: slot 0 is written by block 0 and by block 1 -/
+#guard_msgs in
+sea_cert_multi_prog SeaBed.Tests.CertMulti.TwiceWritten
+  { slots := 1
+    blocks := #[⟨[], [], [.eff (some 0) (.nondet 8 0) [] true ""], .br 1 []⟩,
+                ⟨[], [], [.eff (some 0) (.nondet 8 0) [] true ""], .halt ""⟩] }
+
+/-- error: sea_cert: slot 0 is written twice by block 0 -/
+#guard_msgs in
+sea_cert_multi_prog SeaBed.Tests.CertMulti.TwiceInBlock
+  { slots := 1
+    blocks := #[⟨[], [], [.eff (some 0) (.nondet 8 0) [] true "", .eff (some 0) (.nondet 8 0) [] true ""],
+                 .halt ""⟩] }
+
+/-- error: sea_cert: the entry block has arguments -/
+#guard_msgs in
+sea_cert_multi_prog SeaBed.Tests.CertMulti.EntryArgs
+  { slots := 1, blocks := #[⟨[0], [], [], .halt ""⟩] }
+
+/-- error: sea_cert: block 0 branches to block 5, which does not exist -/
+#guard_msgs in
+sea_cert_multi_prog SeaBed.Tests.CertMulti.NoTarget
+  { slots := 0, blocks := #[⟨[], [], [], .br 5 []⟩] }
+
+/-- error: sea_cert: block 1 reads slot 1 from before it, inside the range [0, 3) of its arguments -/
+#guard_msgs in
+sea_cert_multi_prog SeaBed.Tests.CertMulti.BadArgRange
+  { slots := 5
+    blocks := #[⟨[], [], [.eff (some 1) (.nondet 8 0) [] true "", .eff (some 4) (.nondet 8 0) [] true ""],
+                 .br 1 [4, 4]⟩,
+                ⟨[0, 2], [], [.pure 3 (.bin .add 8) [1, 1] true ""], .halt ""⟩] }
+
+/-- error: sea_cert: block 0 writes slot 3, out of the program's 1 slots -/
+#guard_msgs in
+sea_cert_multi_prog SeaBed.Tests.CertMulti.SlotRange
+  { slots := 1
+    blocks := #[⟨[], [], [.eff (some 3) (.nondet 8 0) [] true ""], .halt ""⟩] }
 
 end SeaBed.Tests.CertMulti

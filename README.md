@@ -458,12 +458,14 @@ The shallow side has one def per block, successors first,
 values of dominating blocks it or its successors read), and a branch is
 a call of the target's def. The proof has one theorem per block,
 `<ns>.run<k>`: from any environment that holds the live-ins, every fuel
-of at least the block's rank (its longest path to an end) gives the
+of at least the block's rank (the number of blocks on its longest path to an end) gives the
 block's def. The statement and what is trusted are as for the one-block
 commands. The builder refuses, with a message, what the proof does not
-cover: a loop, an unreachable block, a slot written twice, a read not
-written on every path, wrong arity or argument types, a condition that
-is not `i1`. Cost: per block and edge about 3 ms of kernel time with 8
+cover: a loop, an unreachable block, an entry block with arguments, a
+slot written twice or out of range, results or arguments that do not
+increase, a live-in inside a block's result or argument range, a
+missing branch target, a read not written on every path, wrong arity or
+argument types, a condition that is not `i1` (`Bool`). Cost: per block and edge about 3 ms of kernel time with 8
 live-ins, plus a term quadratic in the live-ins of a block (about
 0.8 µs times their square, per edge).
 
