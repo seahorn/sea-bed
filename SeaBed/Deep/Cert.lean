@@ -2,7 +2,7 @@ import SeaBed.Deep.PassiveSound
 import SeaBed.Deep.PassiveOps
 
 /-!
-# Certificates: a block's run as equations on its final environment (spike)
+# Certificates: a block's run as equations on its final environment
 
 The generic half of a per-program proof that a shallow term is the
 outcome of a core program,
@@ -30,13 +30,23 @@ per-program proof never mentions an intermediate environment: a fact
 `Rd ρ d w` (`ρ[d]! = w`), once proved, is used as it is by every later
 op, so a step costs the kernel O(1).
 
-The rest of the block is written `is ++ R` so that a body can be given
-in chunks (`c₁ ++ (c₂ ++ …)`): the kernel's recursion depth on the
-program is then the chunk size, not the block size.
+The body of a block is given in chunks, `i₁ :: … :: R'` with `R'` the
+constant of the next chunk: the kernel's recursion depth on the program
+is then the chunk size, not the block size.
+
+## The parts
+
+* `body_run`, the contact lemma: the run of a well-formed body is its
+  checks on any final environment `ρ` (framed by the block's slots) from
+  the state `St o ρ X body t (.ok ())`; `single_halt` applies it to a
+  program of one block that ends in `halt`.
+* The step lemmas `S.*`, one per op shape, with one interface (see
+  "The steps of a per-program proof"); `St.fin` and `St.done` end a body.
+* `WF.*`: well-formedness of a concrete body in the kernel, one
+  application per op; `wfB`/`wfB_sound`: the same by evaluation.
 
 `SeaBed.Deep.CertElab` builds the per-program proofs, one theorem per
-chunk. This file is a spike: one block, ending in `halt`, and the ops
-of the test programs.
+chunk. Covered: the ops of the test programs.
 -/
 
 namespace SeaBed.Deep.Cert
@@ -77,10 +87,22 @@ def ArgsOk (b hi : Nat) (args : List Nat) : Prop := ∀ a ∈ args, a < b ∨ hi
 /-- The ops write increasing slots of `[b, hi)` and read none that a
 later op (or the op itself) writes. -/
 def WF (hi : Nat) : List Instr → Nat → Prop
-  | [], _ => True
-  | .pure d _ args _ _ :: is, b => ArgsOk b hi args ∧ b ≤ d ∧ d < hi ∧ WF hi is (d + 1)
-  | .eff (some d) _ args _ _ :: is, b => ArgsOk b hi args ∧ b ≤ d ∧ d < hi ∧ WF hi is (d + 1)
+  | [], b => b ≤ hi
+  | .pure d _ args _ _ :: is, b => ArgsOk b hi args ∧ b ≤ d ∧ WF hi is (d + 1)
+  | .eff (some d) _ args _ _ :: is, b => ArgsOk b hi args ∧ b ≤ d ∧ WF hi is (d + 1)
   | .eff none _ args _ _ :: is, b => ArgsOk b hi args ∧ WF hi is b
+
+/-- The slots written are below `hi`. -/
+theorem WF.le {hi : Nat} {is : List Instr} {b : Nat} (h : WF hi is b) : b ≤ hi := by
+  induction is generalizing b with
+  | nil => exact h
+  | cons i is ih =>
+    cases i with
+    | pure d op args tr loc => exact Nat.le_trans h.2.1 (Nat.le_of_succ_le (ih h.2.2))
+    | eff dst op args tr loc =>
+      cases dst with
+      | none => exact ih h.2
+      | some d => exact Nat.le_trans h.2.1 (Nat.le_of_succ_le (ih h.2.2))
 
 /-- The run of the ops, from their table and checks. -/
 def fin (ρ : Env) : ObjTable × Except Outcome Unit → Except Outcome (Env × ObjTable)
@@ -124,7 +146,8 @@ theorem runBody_eq (o : Oracle) (hi : Nat) (is : List Instr) (b : Nat) (σ : Env
   | cons i is ih =>
     cases i with
     | pure d op args tr loc =>
-      obtain ⟨ha, hbd, hd, hwf'⟩ := hwf
+      obtain ⟨ha, hbd, hwf'⟩ := hwf
+      have hd : d < hi := hwf'.le
       obtain ⟨hfr, hsat, hrun⟩ := ih (d + 1) (σ.set! d (op.value (σ.gets args))) t hwf'
         (by rw [size_set!]; exact hhi)
       simp only [finalEnv, Sat, evalFix, chk_ok]
@@ -161,7 +184,8 @@ theorem runBody_eq (o : Oracle) (hi : Nat) (is : List Instr) (b : Nat) (σ : Env
           exact (fin_error _ _ e (evalFix_error ..)).symm
         | ok u => cases u; simpa [Except.map, Env.setDst] using hrun
       | some d =>
-        obtain ⟨ha, hbd, hd, hwf'⟩ := hwf
+        obtain ⟨ha, hbd, hwf'⟩ := hwf
+        have hd : d < hi := hwf'.le
         obtain ⟨hfr, hsat, hrun⟩ := ih (d + 1) (σ.set! d (op.value o t (σ.gets args)).1)
           (op.value o t (σ.gets args)).2 hwf' (by rw [size_set!]; exact hhi)
         simp only [finalEnv, Sat, evalFix, chk_ok, Env.setDst]
@@ -182,99 +206,179 @@ theorem runBody_eq (o : Oracle) (hi : Nat) (is : List Instr) (b : Nat) (σ : Env
           exact (fin_error _ _ e (evalFix_error ..)).symm
         | ok u => cases u; simpa [Except.map, Env.setDst] using hrun
 
-/-! ## One block ending in `halt` -/
+/-! ## The contact lemma: a block's run from its final environment -/
 
-/-- The environment at the end of the one block of a program. -/
-def envOf (o : Oracle) (slots : Nat) (body : List Instr) (t : ObjTable) : Env :=
-  finalEnv o body (Array.replicate slots default) t
+/-- `ρ` and `σ` agree outside `[lo, hi)`. -/
+def Frame (lo hi : Nat) (ρ σ : Env) : Prop := ∀ x, x < lo ∨ hi ≤ x → ρ[x]! = σ[x]!
 
-/-- The environment at the end of the block satisfies the block's
-equations. -/
-theorem single_sat (slots hi : Nat) (body : List Instr) (hwf : WF hi body 0)
-    (hhi : Nat.ble hi slots = true) (o : Oracle) (t : ObjTable) :
-    Sat o (envOf o slots body t) body t :=
-  (runBody_eq o hi body 0 (Array.replicate slots default) t hwf
-    (by simpa using Nat.le_of_ble_eq_true hhi)).2.1
-
-/-- The outcome of a one-block program ending in `halt`: the checks of
-its ops on the environment at the end of the block. -/
-theorem single_halt (slots hi : Nat) (params : List Nat) (observe : List (Nat × String))
-    (body : List Instr) (loc : String) (hwf : WF hi body 0) (hhi : Nat.ble hi slots = true)
-    (o : Oracle) (t : ObjTable) :
-    ((Prog.mk slots [CBlock.mk params observe body (.halt loc)].toArray).denote o t).map (·.1) =
-      chk (evalFix o (envOf o slots body t) body t (.ok ())).2 (.ok ()) := by
-  obtain ⟨-, -, hrun⟩ := runBody_eq o hi body 0 (Array.replicate slots default) t hwf
-    (by simpa using Nat.le_of_ble_eq_true hhi)
-  rw [← Prog.run_eq_denote]
-  simp only [Prog.run, List.size_toArray, List.length_cons, List.length_nil, Nat.zero_add,
-    Prog.runBlocks, Prog.env0, List.getElem?_toArray, List.getElem?_cons_zero, hrun, envOf]
-  generalize evalFix o _ body t (.ok ()) = x
-  obtain ⟨t', k⟩ := x
-  rcases k with e | ⟨⟩ <;> rfl
-
-/-! ## The steps of a per-program proof -/
-
-/-- Slot `d` of `ρ` holds `w`. -/
-def Rd (ρ : Env) (d : Nat) (w : Val) : Prop := ρ[d]! = w
+theorem finalEnv_size (o : Oracle) (is : List Instr) (σ : Env) (t : ObjTable) :
+    (finalEnv o is σ t).size = σ.size := by
+  induction is generalizing σ t with
+  | nil => rfl
+  | cons i is ih =>
+    cases i with
+    | pure d op args tr loc => simp only [finalEnv, ih, size_set!]
+    | eff dst op args tr loc => cases dst <;> simp only [finalEnv, ih, Env.setDst, size_set!]
 
 /-- The state of a per-program proof at the ops `L`: `ρ` satisfies their
-equations from table `t`, and the block's checks `X` are those of `L`
-from table `t` and the checks `k` so far. -/
+equations from table `t`, and the block's table and checks `X` are those
+of `L` from table `t` and the checks `k` so far. -/
 structure St (o : Oracle) (ρ : Env) (X : ObjTable × Except Outcome Unit) (L : List Instr)
     (t : ObjTable) (k : Except Outcome Unit) : Prop where
   sat : Sat o ρ L t
   run : X = evalFix o ρ L t k
 
-variable {o : Oracle} {ρ : Env} {X : ObjTable × Except Outcome Unit} {is R : List Instr}
+/-- The run of a well-formed block body from `σ` is its table and checks
+`X` on an environment `ρ` that agrees with `σ` outside the slots it
+writes: what holds of every such `ρ` and `X` from the state at the first
+op holds of the run. The only use of `WF`, and the only lemma about a
+block that mentions an intermediate environment. -/
+theorem body_run {o : Oracle} {hi lo : Nat} {body : List Instr} {σ : Env} {t : ObjTable}
+    {P : Env → ObjTable × Except Outcome Unit → Prop}
+    (hwf : WF hi body lo) (hhi : hi ≤ σ.size)
+    (h : ∀ ρ X, Frame lo hi ρ σ → ρ.size = σ.size → St o ρ X body t (.ok ()) → P ρ X) :
+    ∃ ρ X, runBody body σ o t = fin ρ X ∧ P ρ X := by
+  obtain ⟨hfr, hsat, hrun⟩ := runBody_eq o hi body lo σ t hwf hhi
+  exact ⟨_, _, hrun, h _ _ hfr (finalEnv_size ..) ⟨hsat, rfl⟩⟩
+
+/-! ## One block ending in `halt` -/
+
+/-- The outcome of a one-block program ending in `halt` is `r o t` when
+the block's checks are, from the state at its first op. -/
+theorem single_halt {slots hi : Nat} {params : List Nat} {observe : List (Nat × String)}
+    {body : List Instr} {loc : String} {r : Oracle → ObjTable → Except Outcome Unit}
+    (hwf : WF hi body 0) (hhi : Nat.ble hi slots = true)
+    (h : ∀ o t ρ X, St o ρ X body t (.ok ()) → chk X.2 (.ok ()) = r o t) (o : Oracle)
+    (t : ObjTable) :
+    ((Prog.mk slots [CBlock.mk params observe body (.halt loc)].toArray).denote o t).map (·.1) =
+      r o t := by
+  obtain ⟨ρ, X, hrun, hP⟩ := body_run (o := o) (t := t) (σ := Array.replicate slots default)
+    (P := fun _ X => chk X.2 (.ok ()) = r o t) hwf
+    (by simpa using Nat.le_of_ble_eq_true hhi) (fun ρ X _ _ st => h o t ρ X st)
+  rw [← Prog.run_eq_denote, ← hP]
+  simp only [Prog.run, List.size_toArray, List.length_cons, List.length_nil, Nat.zero_add,
+    Prog.runBlocks, Prog.env0, List.getElem?_toArray, List.getElem?_cons_zero, hrun]
+  obtain ⟨t', k⟩ := X
+  rcases k with e | ⟨⟩ <;> rfl
+
+/-! ## The steps of a per-program proof
+
+A per-program proof of a chunk of a block is a flat telescope under the
+chunk's binders: one `have` per op, whose value is one application of
+a step lemma `S.<shape>`. Every step lemma has the same interface:
+
+* binders, in this order:
+  1. the context `o ρ X` (the same in the whole chunk);
+  2. the parameters of the op's shape that are not slots and repeat
+     from op to op (`kk w`, `p w`, `n`, `tracked`, …);
+  3. the state `t k` (the table and the checks at the op);
+  4. the op's `tr loc`, its `site` if it has one, its result slot `d`,
+     its operand slots `a b c e f`, and the ops after it `L`;
+  5. the operands' typed values `x y …`;
+  6. the proofs: `st : St o ρ X (op :: L) t k`, then one fact
+     `Rd ρ a w` per operand;
+* conclusion: `Rd ρ d w ∧ St o ρ X L t' k'` for an op with a result
+  slot, `St o ρ X L t' k'` for one without; `w` is the op's value
+  written out from the operands' values, `t'` the table after the op,
+  and `k'` is `k` when the op's check passes on operands of the right
+  kinds and `chk k g` when it is a guard `g`.
+
+Why this order. The kernel infers the type of `f a₁ … aₙ` one argument
+at a time, and instantiating argument `aⱼ` rebuilds the part of the
+lemma's type that mentions it: the binders after it and the conclusion.
+It caches the type of every prefix `f a₁ … aⱼ`, so the arguments that
+repeat from op to op (1-3) cost nothing after the first op of a kind;
+the proofs (6) are mentioned by nothing after them and cost O(1). What
+remains is about one spine per data argument of (4) and (5). The
+result is an `And`, not a structure with eight parameters, because a
+projection costs the kernel one instantiation per parameter of the
+structure at every use.
+-/
+
+theorem St.init {o : Oracle} {ρ : Env} {is : List Instr} {t : ObjTable} (h : Sat o ρ is t) :
+    St o ρ (evalFix o ρ is t (.ok ())) is t (.ok ()) := ⟨h, rfl⟩
+
+/-- The end of the body: `X` is the table and the checks so far. -/
+theorem St.fin {o : Oracle} {ρ : Env} {X : ObjTable × Except Outcome Unit} {t : ObjTable}
+    {k : Except Outcome Unit} (st : St o ρ X [] t k) : X = (t, k) := st.run
+
+/-- The terminator `halt`: the outcome is the checks of the body. -/
+theorem St.done {o : Oracle} {ρ : Env} {X : ObjTable × Except Outcome Unit} {t : ObjTable}
+    {k : Except Outcome Unit} (st : St o ρ X [] t k) : chk X.2 (.ok ()) = chk k (.ok ()) := by
+  rw [st.fin]
+
+section Generic
+variable {o : Oracle} {ρ : Env} {X : ObjTable × Except Outcome Unit} {L : List Instr}
   {t t' : ObjTable} {k g : Except Outcome Unit} {d : Nat} {tr : Bool} {loc : String}
   {args : List Nat} {w v : Val}
 
-theorem St.init (h : Sat o ρ is t) : St o ρ (evalFix o ρ is t (.ok ())) is t (.ok ()) := ⟨h, rfl⟩
+/-- Slot `d` of `ρ` holds `w`. -/
+def Rd (ρ : Env) (d : Nat) (w : Val) : Prop := ρ[d]! = w
 
-theorem St.next (st : St o ρ X ([] ++ R) t k) : St o ρ X R t k := st
-
-theorem St.done (st : St o ρ X [] t k) : chk X.2 (.ok ()) = chk k (.ok ()) := by
-  rw [st.run]; rfl
-
-/-- A pure op: its check passes (the operands have the right kinds). -/
-theorem St.pure {op : PureOp} (st : St o ρ X ((.pure d op args tr loc :: is) ++ R) t k)
-    (hg : op.guard (ρ.gets args) = .ok ()) : St o ρ X (is ++ R) t k :=
-  ⟨st.sat.2, by rw [st.run]; show evalFix o ρ (is ++ R) t (chk k _) = _; rw [hg, chk_ok_right]⟩
-
-theorem St.pure_rd {op : PureOp} (st : St o ρ X ((.pure d op args tr loc :: is) ++ R) t k)
-    (hv : op.value (ρ.gets args) = w) : Rd ρ d w := st.sat.1.trans hv
+/-- A pure op whose check passes. -/
+theorem St.pure {op : PureOp} (st : St o ρ X (.pure d op args tr loc :: L) t k)
+    (h : op.value (ρ.gets args) = w ∧ op.guard (ρ.gets args) = .ok ()) :
+    Rd ρ d w ∧ St o ρ X L t k :=
+  ⟨st.sat.1.trans h.1,
+   ⟨st.sat.2, by rw [st.run]; show evalFix o ρ L t (chk k _) = _; rw [h.2, chk_ok_right]⟩⟩
 
 /-- An op with an effect and a check `g`. -/
-theorem St.eff {op : EffOp} {dst : Option Nat}
-    (st : St o ρ X ((.eff dst op args tr loc :: is) ++ R) t k)
+theorem St.eff {op : EffOp} {dst : Option Nat} (st : St o ρ X (.eff dst op args tr loc :: L) t k)
     (hv : op.value o t (ρ.gets args) = (v, t')) (hg : op.guard t (ρ.gets args) = g) :
-    St o ρ X (is ++ R) t' (chk k g) :=
+    St o ρ X L t' (chk k g) :=
   ⟨by have := st.sat.2; rwa [hv] at this,
-   by rw [st.run]; show evalFix o ρ (is ++ R) _ (chk k _) = _; rw [hv, hg]⟩
+   by rw [st.run]; show evalFix o ρ L _ (chk k _) = _; rw [hv, hg]⟩
 
-/-- An op with an effect whose check passes (only the operands' kinds). -/
+/-- An op with an effect whose check passes. -/
 theorem St.eff_ok {op : EffOp} {dst : Option Nat}
-    (st : St o ρ X ((.eff dst op args tr loc :: is) ++ R) t k)
+    (st : St o ρ X (.eff dst op args tr loc :: L) t k)
     (hv : op.value o t (ρ.gets args) = (v, t')) (hg : op.guard t (ρ.gets args) = .ok ()) :
-    St o ρ X (is ++ R) t' k := by
+    St o ρ X L t' k := by
   have := St.eff st hv hg; rwa [chk_ok_right] at this
 
-theorem St.eff_rd {op : EffOp}
-    (st : St o ρ X ((.eff (some d) op args tr loc :: is) ++ R) t k)
+theorem St.eff_rd {op : EffOp} (st : St o ρ X (.eff (some d) op args tr loc :: L) t k)
     (hv : op.value o t (ρ.gets args) = (v, t')) : Rd ρ d v := by
   have := st.sat.1 d rfl; rwa [hv] at this
 
-/-! ### Well-formedness, built from the end of the block -/
+theorem St.effSome_ok {op : EffOp} (st : St o ρ X (.eff (some d) op args tr loc :: L) t k)
+    (hv : op.value o t (ρ.gets args) = (v, t')) (hg : op.guard t (ρ.gets args) = .ok ()) :
+    Rd ρ d v ∧ St o ρ X L t' k := ⟨St.eff_rd st hv, St.eff_ok st hv hg⟩
 
-/-- Slot `a` is outside `[b, hi)`. -/
-def ok1 (b hi a : Nat) : Bool := (Nat.ble (Nat.succ a) b).or (Nat.ble hi a)
+theorem St.effSome {op : EffOp} (st : St o ρ X (.eff (some d) op args tr loc :: L) t k)
+    (hv : op.value o t (ρ.gets args) = (v, t')) (hg : op.guard t (ρ.gets args) = g) :
+    Rd ρ d v ∧ St o ρ X L t' (chk k g) := ⟨St.eff_rd st hv, St.eff st hv hg⟩
+
+end Generic
+
+/-! ### Well-formedness in the kernel
+
+`WF hi L lo` for a concrete list, from its end: one application per op,
+`WF.<kind><n>` for an op of kind `pure`, `effSome` (an op with an effect
+and a result slot) or `effNone` with `n ≤ 5` operands `a0 …`, else the
+generic `WF.<kind>` with an `ArgsOk` proof built by `ArgsOk.cons`. The
+index conditions are one Nat comparison each (`Nat.ble lo d` for the
+result slot, `ok1 lo hi a` for an operand), decided by the kernel on
+literals (`Eq.refl true`); the bound `hi` is checked once, at the end
+(`WF.nil`). A Boolean function over the operand list would be one
+proof, but the kernel's reduction of it costs more than the
+comparisons it decides. -/
+
+/-- Slot `a` is outside `[b, hi)`: `a < b || hi ≤ a`, by `Bool.rec`
+(one reduction step for the kernel, where `||` unfolds a matcher). -/
+noncomputable def ok1 (b hi a : Nat) : Bool :=
+  @Bool.rec (fun _ => Bool) (Nat.ble hi a) true (Nat.ble (Nat.succ a) b)
 
 theorem ok1_iff {b hi a : Nat} : ok1 b hi a = true ↔ (a < b ∨ hi ≤ a) := by
-  simp only [ok1, Bool.or_eq_true, Nat.ble_eq]; omega
+  unfold ok1
+  cases h : Nat.ble (Nat.succ a) b
+  · have : ¬ a + 1 ≤ b := fun h' => by rw [Nat.ble_eq_true_of_le h'] at h; nomatch h
+    show Nat.ble hi a = true ↔ _
+    rw [Nat.ble_eq]; omega
+  · have : a + 1 ≤ b := Nat.le_of_ble_eq_true h
+    exact ⟨fun _ => .inl this, fun _ => rfl⟩
 
 theorem ArgsOk.nil {b hi : Nat} : ArgsOk b hi [] := fun _ h => nomatch h
 
-/-- One operand at a time: a list is never matched by the kernel. -/
 theorem ArgsOk.cons {b hi a : Nat} {as : List Nat} (h : ok1 b hi a = true) (hs : ArgsOk b hi as) :
     ArgsOk b hi (a :: as) := by
   intro x hx
@@ -282,39 +386,225 @@ theorem ArgsOk.cons {b hi a : Nat} {as : List Nat} (h : ok1 b hi a = true) (hs :
   · exact ok1_iff.mp h
   · exact hs x hx
 
-/-- The test of an op's result slot: its range, and the next bound. -/
-def dstOkB (b hi d b' : Nat) : Bool :=
-  (Nat.ble b d).and ((Nat.ble (Nat.succ d) hi).and (Nat.beq b' (Nat.succ d)))
+namespace WF
 
-theorem WF.nil {hi b : Nat} : WF hi [] b := trivial
+theorem nil {hi lo : Nat} (h : Nat.ble lo hi = true) : WF hi [] lo := Nat.le_of_ble_eq_true h
 
-theorem WF.next {hi b : Nat} (h : WF hi R b) : WF hi ([] ++ R) b := h
+theorem pure {hi : Nat} {op : PureOp} {tr : Bool} {loc : String} {d : Nat} {args : List Nat}
+    {L : List Instr} {lo : Nat} (hd : Nat.ble lo d = true) (ha : ArgsOk lo hi args)
+    (h : WF hi L d.succ) : WF hi (.pure d op args tr loc :: L) lo :=
+  ⟨ha, Nat.le_of_ble_eq_true hd, h⟩
 
-theorem WF.pure {hi b b' : Nat} {op : PureOp} (ha : ArgsOk b hi args) (hc : dstOkB b hi d b' = true)
-    (h : WF hi (is ++ R) b') : WF hi ((.pure d op args tr loc :: is) ++ R) b := by
-  simp only [dstOkB, Bool.and_eq_true, Nat.ble_eq] at hc
-  obtain ⟨h1, h2, h3⟩ := hc
-  cases Nat.eq_of_beq_eq_true h3
-  exact ⟨ha, h1, h2, h⟩
+theorem effSome {hi : Nat} {op : EffOp} {tr : Bool} {loc : String} {d : Nat} {args : List Nat}
+    {L : List Instr} {lo : Nat} (hd : Nat.ble lo d = true) (ha : ArgsOk lo hi args)
+    (h : WF hi L d.succ) : WF hi (.eff (some d) op args tr loc :: L) lo :=
+  ⟨ha, Nat.le_of_ble_eq_true hd, h⟩
 
-theorem WF.effSome {hi b b' : Nat} {op : EffOp} (ha : ArgsOk b hi args)
-    (hc : dstOkB b hi d b' = true) (h : WF hi (is ++ R) b') :
-    WF hi ((.eff (some d) op args tr loc :: is) ++ R) b := by
-  simp only [dstOkB, Bool.and_eq_true, Nat.ble_eq] at hc
-  obtain ⟨h1, h2, h3⟩ := hc
-  cases Nat.eq_of_beq_eq_true h3
-  exact ⟨ha, h1, h2, h⟩
-
-theorem WF.effNone {hi b : Nat} {op : EffOp} (ha : ArgsOk b hi args)
-    (h : WF hi (is ++ R) b) : WF hi ((.eff none op args tr loc :: is) ++ R) b :=
+theorem effNone {hi : Nat} {op : EffOp} {tr : Bool} {loc : String} {args : List Nat}
+    {L : List Instr} {lo : Nat} (ha : ArgsOk lo hi args) (h : WF hi L lo) :
+    WF hi (.eff none op args tr loc :: L) lo :=
   ⟨ha, h⟩
+
+theorem pure0 {hi : Nat} {op : PureOp} {tr : Bool} {loc : String} {d : Nat}
+    {L : List Instr} {lo : Nat} (hd : Nat.ble lo d = true)
+    (h : WF hi L d.succ) : WF hi (.pure d op [] tr loc :: L) lo :=
+  ⟨ArgsOk.nil, Nat.le_of_ble_eq_true hd, h⟩
+
+theorem pure1 {hi : Nat} {op : PureOp} {tr : Bool} {loc : String} {d a0 : Nat}
+    {L : List Instr} {lo : Nat} (hd : Nat.ble lo d = true) (c0 : ok1 lo hi a0 = true)
+    (h : WF hi L d.succ) : WF hi (.pure d op [a0] tr loc :: L) lo :=
+  ⟨(ArgsOk.cons c0 ArgsOk.nil), Nat.le_of_ble_eq_true hd, h⟩
+
+theorem pure2 {hi : Nat} {op : PureOp} {tr : Bool} {loc : String} {d a0 a1 : Nat}
+    {L : List Instr} {lo : Nat} (hd : Nat.ble lo d = true) (c0 : ok1 lo hi a0 = true) (c1 : ok1 lo hi a1 = true)
+    (h : WF hi L d.succ) : WF hi (.pure d op [a0, a1] tr loc :: L) lo :=
+  ⟨(ArgsOk.cons c0 (ArgsOk.cons c1 ArgsOk.nil)), Nat.le_of_ble_eq_true hd, h⟩
+
+theorem pure3 {hi : Nat} {op : PureOp} {tr : Bool} {loc : String} {d a0 a1 a2 : Nat}
+    {L : List Instr} {lo : Nat} (hd : Nat.ble lo d = true) (c0 : ok1 lo hi a0 = true) (c1 : ok1 lo hi a1 = true) (c2 : ok1 lo hi a2 = true)
+    (h : WF hi L d.succ) : WF hi (.pure d op [a0, a1, a2] tr loc :: L) lo :=
+  ⟨(ArgsOk.cons c0 (ArgsOk.cons c1 (ArgsOk.cons c2 ArgsOk.nil))), Nat.le_of_ble_eq_true hd, h⟩
+
+theorem pure4 {hi : Nat} {op : PureOp} {tr : Bool} {loc : String} {d a0 a1 a2 a3 : Nat}
+    {L : List Instr} {lo : Nat} (hd : Nat.ble lo d = true) (c0 : ok1 lo hi a0 = true) (c1 : ok1 lo hi a1 = true) (c2 : ok1 lo hi a2 = true) (c3 : ok1 lo hi a3 = true)
+    (h : WF hi L d.succ) : WF hi (.pure d op [a0, a1, a2, a3] tr loc :: L) lo :=
+  ⟨(ArgsOk.cons c0 (ArgsOk.cons c1 (ArgsOk.cons c2 (ArgsOk.cons c3 ArgsOk.nil)))), Nat.le_of_ble_eq_true hd, h⟩
+
+theorem pure5 {hi : Nat} {op : PureOp} {tr : Bool} {loc : String} {d a0 a1 a2 a3 a4 : Nat}
+    {L : List Instr} {lo : Nat} (hd : Nat.ble lo d = true) (c0 : ok1 lo hi a0 = true) (c1 : ok1 lo hi a1 = true) (c2 : ok1 lo hi a2 = true) (c3 : ok1 lo hi a3 = true) (c4 : ok1 lo hi a4 = true)
+    (h : WF hi L d.succ) : WF hi (.pure d op [a0, a1, a2, a3, a4] tr loc :: L) lo :=
+  ⟨(ArgsOk.cons c0 (ArgsOk.cons c1 (ArgsOk.cons c2 (ArgsOk.cons c3 (ArgsOk.cons c4 ArgsOk.nil))))), Nat.le_of_ble_eq_true hd, h⟩
+
+theorem effSome0 {hi : Nat} {op : EffOp} {tr : Bool} {loc : String} {d : Nat}
+    {L : List Instr} {lo : Nat} (hd : Nat.ble lo d = true)
+    (h : WF hi L d.succ) : WF hi (.eff (some d) op [] tr loc :: L) lo :=
+  ⟨ArgsOk.nil, Nat.le_of_ble_eq_true hd, h⟩
+
+theorem effSome1 {hi : Nat} {op : EffOp} {tr : Bool} {loc : String} {d a0 : Nat}
+    {L : List Instr} {lo : Nat} (hd : Nat.ble lo d = true) (c0 : ok1 lo hi a0 = true)
+    (h : WF hi L d.succ) : WF hi (.eff (some d) op [a0] tr loc :: L) lo :=
+  ⟨(ArgsOk.cons c0 ArgsOk.nil), Nat.le_of_ble_eq_true hd, h⟩
+
+theorem effSome2 {hi : Nat} {op : EffOp} {tr : Bool} {loc : String} {d a0 a1 : Nat}
+    {L : List Instr} {lo : Nat} (hd : Nat.ble lo d = true) (c0 : ok1 lo hi a0 = true) (c1 : ok1 lo hi a1 = true)
+    (h : WF hi L d.succ) : WF hi (.eff (some d) op [a0, a1] tr loc :: L) lo :=
+  ⟨(ArgsOk.cons c0 (ArgsOk.cons c1 ArgsOk.nil)), Nat.le_of_ble_eq_true hd, h⟩
+
+theorem effSome3 {hi : Nat} {op : EffOp} {tr : Bool} {loc : String} {d a0 a1 a2 : Nat}
+    {L : List Instr} {lo : Nat} (hd : Nat.ble lo d = true) (c0 : ok1 lo hi a0 = true) (c1 : ok1 lo hi a1 = true) (c2 : ok1 lo hi a2 = true)
+    (h : WF hi L d.succ) : WF hi (.eff (some d) op [a0, a1, a2] tr loc :: L) lo :=
+  ⟨(ArgsOk.cons c0 (ArgsOk.cons c1 (ArgsOk.cons c2 ArgsOk.nil))), Nat.le_of_ble_eq_true hd, h⟩
+
+theorem effSome4 {hi : Nat} {op : EffOp} {tr : Bool} {loc : String} {d a0 a1 a2 a3 : Nat}
+    {L : List Instr} {lo : Nat} (hd : Nat.ble lo d = true) (c0 : ok1 lo hi a0 = true) (c1 : ok1 lo hi a1 = true) (c2 : ok1 lo hi a2 = true) (c3 : ok1 lo hi a3 = true)
+    (h : WF hi L d.succ) : WF hi (.eff (some d) op [a0, a1, a2, a3] tr loc :: L) lo :=
+  ⟨(ArgsOk.cons c0 (ArgsOk.cons c1 (ArgsOk.cons c2 (ArgsOk.cons c3 ArgsOk.nil)))), Nat.le_of_ble_eq_true hd, h⟩
+
+theorem effSome5 {hi : Nat} {op : EffOp} {tr : Bool} {loc : String} {d a0 a1 a2 a3 a4 : Nat}
+    {L : List Instr} {lo : Nat} (hd : Nat.ble lo d = true) (c0 : ok1 lo hi a0 = true) (c1 : ok1 lo hi a1 = true) (c2 : ok1 lo hi a2 = true) (c3 : ok1 lo hi a3 = true) (c4 : ok1 lo hi a4 = true)
+    (h : WF hi L d.succ) : WF hi (.eff (some d) op [a0, a1, a2, a3, a4] tr loc :: L) lo :=
+  ⟨(ArgsOk.cons c0 (ArgsOk.cons c1 (ArgsOk.cons c2 (ArgsOk.cons c3 (ArgsOk.cons c4 ArgsOk.nil))))), Nat.le_of_ble_eq_true hd, h⟩
+
+theorem effNone0 {hi : Nat} {op : EffOp} {tr : Bool} {loc : String}
+    {L : List Instr} {lo : Nat}
+    (h : WF hi L lo) : WF hi (.eff none op [] tr loc :: L) lo :=
+  ⟨ArgsOk.nil, h⟩
+
+theorem effNone1 {hi : Nat} {op : EffOp} {tr : Bool} {loc : String} {a0 : Nat}
+    {L : List Instr} {lo : Nat} (c0 : ok1 lo hi a0 = true)
+    (h : WF hi L lo) : WF hi (.eff none op [a0] tr loc :: L) lo :=
+  ⟨(ArgsOk.cons c0 ArgsOk.nil), h⟩
+
+theorem effNone2 {hi : Nat} {op : EffOp} {tr : Bool} {loc : String} {a0 a1 : Nat}
+    {L : List Instr} {lo : Nat} (c0 : ok1 lo hi a0 = true) (c1 : ok1 lo hi a1 = true)
+    (h : WF hi L lo) : WF hi (.eff none op [a0, a1] tr loc :: L) lo :=
+  ⟨(ArgsOk.cons c0 (ArgsOk.cons c1 ArgsOk.nil)), h⟩
+
+theorem effNone3 {hi : Nat} {op : EffOp} {tr : Bool} {loc : String} {a0 a1 a2 : Nat}
+    {L : List Instr} {lo : Nat} (c0 : ok1 lo hi a0 = true) (c1 : ok1 lo hi a1 = true) (c2 : ok1 lo hi a2 = true)
+    (h : WF hi L lo) : WF hi (.eff none op [a0, a1, a2] tr loc :: L) lo :=
+  ⟨(ArgsOk.cons c0 (ArgsOk.cons c1 (ArgsOk.cons c2 ArgsOk.nil))), h⟩
+
+theorem effNone4 {hi : Nat} {op : EffOp} {tr : Bool} {loc : String} {a0 a1 a2 a3 : Nat}
+    {L : List Instr} {lo : Nat} (c0 : ok1 lo hi a0 = true) (c1 : ok1 lo hi a1 = true) (c2 : ok1 lo hi a2 = true) (c3 : ok1 lo hi a3 = true)
+    (h : WF hi L lo) : WF hi (.eff none op [a0, a1, a2, a3] tr loc :: L) lo :=
+  ⟨(ArgsOk.cons c0 (ArgsOk.cons c1 (ArgsOk.cons c2 (ArgsOk.cons c3 ArgsOk.nil)))), h⟩
+
+theorem effNone5 {hi : Nat} {op : EffOp} {tr : Bool} {loc : String} {a0 a1 a2 a3 a4 : Nat}
+    {L : List Instr} {lo : Nat} (c0 : ok1 lo hi a0 = true) (c1 : ok1 lo hi a1 = true) (c2 : ok1 lo hi a2 = true) (c3 : ok1 lo hi a3 = true) (c4 : ok1 lo hi a4 = true)
+    (h : WF hi L lo) : WF hi (.eff none op [a0, a1, a2, a3, a4] tr loc :: L) lo :=
+  ⟨(ArgsOk.cons c0 (ArgsOk.cons c1 (ArgsOk.cons c2 (ArgsOk.cons c3 (ArgsOk.cons c4 ArgsOk.nil))))), h⟩
+
+/-! The ops that write the first slot not yet written (`lo = d`), with
+no comparison for the result slot. -/
+
+theorem pureD0 {hi : Nat} {op : PureOp} {tr : Bool} {loc : String} {d : Nat}
+    {L : List Instr}
+    (h : WF hi L d.succ) : WF hi (.pure d op [] tr loc :: L) d :=
+  ⟨ArgsOk.nil, Nat.le_refl d, h⟩
+
+theorem pureD1 {hi : Nat} {op : PureOp} {tr : Bool} {loc : String} {d a0 : Nat}
+    {L : List Instr} (c0 : ok1 d hi a0 = true)
+    (h : WF hi L d.succ) : WF hi (.pure d op [a0] tr loc :: L) d :=
+  ⟨(ArgsOk.cons c0 ArgsOk.nil), Nat.le_refl d, h⟩
+
+theorem pureD2 {hi : Nat} {op : PureOp} {tr : Bool} {loc : String} {d a0 a1 : Nat}
+    {L : List Instr} (c0 : ok1 d hi a0 = true) (c1 : ok1 d hi a1 = true)
+    (h : WF hi L d.succ) : WF hi (.pure d op [a0, a1] tr loc :: L) d :=
+  ⟨(ArgsOk.cons c0 (ArgsOk.cons c1 ArgsOk.nil)), Nat.le_refl d, h⟩
+
+theorem pureD3 {hi : Nat} {op : PureOp} {tr : Bool} {loc : String} {d a0 a1 a2 : Nat}
+    {L : List Instr} (c0 : ok1 d hi a0 = true) (c1 : ok1 d hi a1 = true) (c2 : ok1 d hi a2 = true)
+    (h : WF hi L d.succ) : WF hi (.pure d op [a0, a1, a2] tr loc :: L) d :=
+  ⟨(ArgsOk.cons c0 (ArgsOk.cons c1 (ArgsOk.cons c2 ArgsOk.nil))), Nat.le_refl d, h⟩
+
+theorem pureD4 {hi : Nat} {op : PureOp} {tr : Bool} {loc : String} {d a0 a1 a2 a3 : Nat}
+    {L : List Instr} (c0 : ok1 d hi a0 = true) (c1 : ok1 d hi a1 = true) (c2 : ok1 d hi a2 = true) (c3 : ok1 d hi a3 = true)
+    (h : WF hi L d.succ) : WF hi (.pure d op [a0, a1, a2, a3] tr loc :: L) d :=
+  ⟨(ArgsOk.cons c0 (ArgsOk.cons c1 (ArgsOk.cons c2 (ArgsOk.cons c3 ArgsOk.nil)))), Nat.le_refl d, h⟩
+
+theorem pureD5 {hi : Nat} {op : PureOp} {tr : Bool} {loc : String} {d a0 a1 a2 a3 a4 : Nat}
+    {L : List Instr} (c0 : ok1 d hi a0 = true) (c1 : ok1 d hi a1 = true) (c2 : ok1 d hi a2 = true) (c3 : ok1 d hi a3 = true) (c4 : ok1 d hi a4 = true)
+    (h : WF hi L d.succ) : WF hi (.pure d op [a0, a1, a2, a3, a4] tr loc :: L) d :=
+  ⟨(ArgsOk.cons c0 (ArgsOk.cons c1 (ArgsOk.cons c2 (ArgsOk.cons c3 (ArgsOk.cons c4 ArgsOk.nil))))), Nat.le_refl d, h⟩
+
+theorem effSomeD0 {hi : Nat} {op : EffOp} {tr : Bool} {loc : String} {d : Nat}
+    {L : List Instr}
+    (h : WF hi L d.succ) : WF hi (.eff (some d) op [] tr loc :: L) d :=
+  ⟨ArgsOk.nil, Nat.le_refl d, h⟩
+
+theorem effSomeD1 {hi : Nat} {op : EffOp} {tr : Bool} {loc : String} {d a0 : Nat}
+    {L : List Instr} (c0 : ok1 d hi a0 = true)
+    (h : WF hi L d.succ) : WF hi (.eff (some d) op [a0] tr loc :: L) d :=
+  ⟨(ArgsOk.cons c0 ArgsOk.nil), Nat.le_refl d, h⟩
+
+theorem effSomeD2 {hi : Nat} {op : EffOp} {tr : Bool} {loc : String} {d a0 a1 : Nat}
+    {L : List Instr} (c0 : ok1 d hi a0 = true) (c1 : ok1 d hi a1 = true)
+    (h : WF hi L d.succ) : WF hi (.eff (some d) op [a0, a1] tr loc :: L) d :=
+  ⟨(ArgsOk.cons c0 (ArgsOk.cons c1 ArgsOk.nil)), Nat.le_refl d, h⟩
+
+theorem effSomeD3 {hi : Nat} {op : EffOp} {tr : Bool} {loc : String} {d a0 a1 a2 : Nat}
+    {L : List Instr} (c0 : ok1 d hi a0 = true) (c1 : ok1 d hi a1 = true) (c2 : ok1 d hi a2 = true)
+    (h : WF hi L d.succ) : WF hi (.eff (some d) op [a0, a1, a2] tr loc :: L) d :=
+  ⟨(ArgsOk.cons c0 (ArgsOk.cons c1 (ArgsOk.cons c2 ArgsOk.nil))), Nat.le_refl d, h⟩
+
+theorem effSomeD4 {hi : Nat} {op : EffOp} {tr : Bool} {loc : String} {d a0 a1 a2 a3 : Nat}
+    {L : List Instr} (c0 : ok1 d hi a0 = true) (c1 : ok1 d hi a1 = true) (c2 : ok1 d hi a2 = true) (c3 : ok1 d hi a3 = true)
+    (h : WF hi L d.succ) : WF hi (.eff (some d) op [a0, a1, a2, a3] tr loc :: L) d :=
+  ⟨(ArgsOk.cons c0 (ArgsOk.cons c1 (ArgsOk.cons c2 (ArgsOk.cons c3 ArgsOk.nil)))), Nat.le_refl d, h⟩
+
+theorem effSomeD5 {hi : Nat} {op : EffOp} {tr : Bool} {loc : String} {d a0 a1 a2 a3 a4 : Nat}
+    {L : List Instr} (c0 : ok1 d hi a0 = true) (c1 : ok1 d hi a1 = true) (c2 : ok1 d hi a2 = true) (c3 : ok1 d hi a3 = true) (c4 : ok1 d hi a4 = true)
+    (h : WF hi L d.succ) : WF hi (.eff (some d) op [a0, a1, a2, a3, a4] tr loc :: L) d :=
+  ⟨(ArgsOk.cons c0 (ArgsOk.cons c1 (ArgsOk.cons c2 (ArgsOk.cons c3 (ArgsOk.cons c4 ArgsOk.nil))))), Nat.le_refl d, h⟩
+
+end WF
+
+/-! ### Well-formedness by native evaluation
+
+The alternative to the kernel proof: `wfB` is compiled code, and
+`sea_cert.native` proves `wfB hi body lo = true` by `Lean.Meta.nativeEqTrue`
+(as `native_decide` does: it adds an axiom for the evaluated fact). -/
+
+/-- `WF` as a Boolean function. -/
+def wfB (hi : Nat) : List Instr → Nat → Bool
+  | [], lo => lo ≤ hi
+  | .pure d _ args _ _ :: is, lo =>
+    args.all (fun a => a < lo || hi ≤ a) && lo ≤ d && wfB hi is (d + 1)
+  | .eff (some d) _ args _ _ :: is, lo =>
+    args.all (fun a => a < lo || hi ≤ a) && lo ≤ d && wfB hi is (d + 1)
+  | .eff none _ args _ _ :: is, lo => args.all (fun a => a < lo || hi ≤ a) && wfB hi is lo
+
+theorem wfB_sound {hi : Nat} {l : List Instr} {lo : Nat} (h : wfB hi l lo = true) :
+    WF hi l lo := by
+  induction l generalizing lo with
+  | nil => simpa [wfB, WF] using h
+  | cons i is ih =>
+    have hargs : ∀ args : List Nat, args.all (fun a => a < lo || hi ≤ a) = true →
+        ArgsOk lo hi args := by
+      intro args ha x hx
+      have := List.all_eq_true.mp ha x hx
+      simpa using this
+    cases i with
+    | pure d op args tr loc =>
+      simp only [wfB, Bool.and_eq_true, decide_eq_true_eq] at h
+      exact ⟨hargs args h.1.1, h.1.2, ih h.2⟩
+    | eff dst op args tr loc =>
+      cases dst with
+      | none =>
+        simp only [wfB, Bool.and_eq_true] at h
+        exact ⟨hargs args h.1, ih h.2⟩
+      | some d =>
+        simp only [wfB, Bool.and_eq_true, decide_eq_true_eq] at h
+        exact ⟨hargs args h.1.1, h.1.2, ih h.2⟩
 
 /-! ### The ops: value and check on operands of the right kinds
 
-One lemma per op and kind of operands, proved once here; a per-program
-proof applies it to the `Rd` facts of the op's operands. -/
+One lemma per op and kind of operands, proved once here; a step lemma
+applies it to the `Rd` facts of the op's operands. -/
 
 section Ops
+variable {o : Oracle} {ρ : Env} {t : ObjTable}
 variable {a b c e f : Nat} {n site : Nat}
 
 theorem gets1 {x : Val} (ha : Rd ρ a x) : ρ.gets [a] = [x] := by
@@ -421,96 +711,95 @@ theorem check_g {x : Bool} (ha : Rd ρ a (.bool x)) :
     (EffOp.check n).guard t (ρ.gets [a]) = Guard.check n x := by
   rw [gets1 ha]; rfl
 
-/-! ### One step per op
 
-The step of each op as one lemma (one application for the kernel): from
-the state at the op and the `Rd` facts of its operands, the `Rd` fact
-of its slot and the state after it. -/
+end Ops
 
-/-- A step: slot `d` holds `w`, and the state after the op. -/
-structure Stp (o : Oracle) (ρ : Env) (X : ObjTable × Except Outcome Unit) (d : Nat) (w : Val)
-    (L : List Instr) (t : ObjTable) (k : Except Outcome Unit) : Prop where
-  rd : Rd ρ d w
-  st : St o ρ X L t k
-
-theorem Stp.pure {op : PureOp} (st : St o ρ X ((.pure d op args tr loc :: is) ++ R) t k)
-    (h : op.value (ρ.gets args) = w ∧ op.guard (ρ.gets args) = .ok ()) :
-    Stp o ρ X d w (is ++ R) t k := ⟨St.pure_rd st h.1, St.pure st h.2⟩
-
-theorem Stp.eff_ok {op : EffOp} (st : St o ρ X ((.eff (some d) op args tr loc :: is) ++ R) t k)
-    (hv : op.value o t (ρ.gets args) = (v, t')) (hg : op.guard t (ρ.gets args) = .ok ()) :
-    Stp o ρ X d v (is ++ R) t' k := ⟨St.eff_rd st hv, St.eff_ok st hv hg⟩
-
-theorem Stp.eff {op : EffOp} (st : St o ρ X ((.eff (some d) op args tr loc :: is) ++ R) t k)
-    (hv : op.value o t (ρ.gets args) = (v, t')) (hg : op.guard t (ρ.gets args) = g) :
-    Stp o ρ X d v (is ++ R) t' (chk k g) := ⟨St.eff_rd st hv, St.eff st hv hg⟩
+/-! ### The step lemmas -/
 
 namespace S
 
-theorem const {x : Val} (st : St o ρ X ((.pure d (.const x) [] tr loc :: is) ++ R) t k) :
-    Stp o ρ X d x (is ++ R) t k := Stp.pure st const_ok
+theorem const {o : Oracle} {ρ : Env} {X : ObjTable × Except Outcome Unit} {x : Val}
+    {t : ObjTable} {k : Except Outcome Unit} {tr : Bool} {loc : String} {d : Nat}
+    {L : List Instr} (st : St o ρ X (.pure d (.const x) [] tr loc :: L) t k) :
+    Rd ρ d x ∧ St o ρ X L t k := St.pure st const_ok
 
-theorem bin {kk : BinK} {w : Nat} {x y : BitVec w}
-    (st : St o ρ X ((.pure d (.bin kk w) [a, b] tr loc :: is) ++ R) t k)
+theorem bin {o : Oracle} {ρ : Env} {X : ObjTable × Except Outcome Unit} {kk : BinK} {w : Nat}
+    {t : ObjTable} {k : Except Outcome Unit} {tr : Bool} {loc : String} {d a b : Nat}
+    {L : List Instr} {x y : BitVec w}
+    (st : St o ρ X (.pure d (.bin kk w) [a, b] tr loc :: L) t k)
     (ha : Rd ρ a (.bv w x)) (hb : Rd ρ b (.bv w y)) :
-    Stp o ρ X d (.bv w (kk.eval x y)) (is ++ R) t k := Stp.pure st (bin_ok ha hb)
+    Rd ρ d (.bv w (kk.eval x y)) ∧ St o ρ X L t k := St.pure st (bin_ok ha hb)
 
-theorem boolBin {kk : BoolK} {x y : Bool}
-    (st : St o ρ X ((.pure d (.boolBin kk) [a, b] tr loc :: is) ++ R) t k)
+theorem boolBin {o : Oracle} {ρ : Env} {X : ObjTable × Except Outcome Unit} {kk : BoolK}
+    {t : ObjTable} {k : Except Outcome Unit} {tr : Bool} {loc : String} {d a b : Nat}
+    {L : List Instr} {x y : Bool}
+    (st : St o ρ X (.pure d (.boolBin kk) [a, b] tr loc :: L) t k)
     (ha : Rd ρ a (.bool x)) (hb : Rd ρ b (.bool y)) :
-    Stp o ρ X d (.bool (kk.eval x y)) (is ++ R) t k := Stp.pure st (boolBin_ok ha hb)
+    Rd ρ d (.bool (kk.eval x y)) ∧ St o ρ X L t k := St.pure st (boolBin_ok ha hb)
 
-theorem icmp {p : Sea.Pred} {w : Nat} {x y : BitVec w}
-    (st : St o ρ X ((.pure d (.icmp p w) [a, b] tr loc :: is) ++ R) t k)
+theorem icmp {o : Oracle} {ρ : Env} {X : ObjTable × Except Outcome Unit} {p : Sea.Pred} {w : Nat}
+    {t : ObjTable} {k : Except Outcome Unit} {tr : Bool} {loc : String} {d a b : Nat}
+    {L : List Instr} {x y : BitVec w}
+    (st : St o ρ X (.pure d (.icmp p w) [a, b] tr loc :: L) t k)
     (ha : Rd ρ a (.bv w x)) (hb : Rd ρ b (.bv w y)) :
-    Stp o ρ X d (.bool (p.eval x y)) (is ++ R) t k := Stp.pure st (icmp_ok ha hb)
+    Rd ρ d (.bool (p.eval x y)) ∧ St o ρ X L t k := St.pure st (icmp_ok ha hb)
 
-theorem sext {src w : Nat} {x : BitVec src}
-    (st : St o ρ X ((.pure d (.sext src w) [a] tr loc :: is) ++ R) t k)
-    (ha : Rd ρ a (.bv src x)) :
-    Stp o ρ X d (.bv w (x.signExtend w)) (is ++ R) t k := Stp.pure st (sext_ok ha)
+theorem sext {o : Oracle} {ρ : Env} {X : ObjTable × Except Outcome Unit} {src w : Nat}
+    {t : ObjTable} {k : Except Outcome Unit} {tr : Bool} {loc : String} {d a : Nat}
+    {L : List Instr} {x : BitVec src}
+    (st : St o ρ X (.pure d (.sext src w) [a] tr loc :: L) t k) (ha : Rd ρ a (.bv src x)) :
+    Rd ρ d (.bv w (x.signExtend w)) ∧ St o ρ X L t k := St.pure st (sext_ok ha)
 
-theorem ptrAdd {p : Ptr} {x : BitVec 64}
-    (st : St o ρ X ((.pure d .ptrAdd [a, b] tr loc :: is) ++ R) t k)
+theorem ptrAdd {o : Oracle} {ρ : Env} {X : ObjTable × Except Outcome Unit}
+    {t : ObjTable} {k : Except Outcome Unit} {tr : Bool} {loc : String} {d a b : Nat}
+    {L : List Instr} {p : Ptr} {x : BitVec 64}
+    (st : St o ρ X (.pure d .ptrAdd [a, b] tr loc :: L) t k)
     (ha : Rd ρ a (.ptr p)) (hb : Rd ρ b (.bv 64 x)) :
-    Stp o ρ X d (.ptr (p.add x)) (is ++ R) t k := Stp.pure st (ptrAdd_ok ha hb)
+    Rd ρ d (.ptr (p.add x)) ∧ St o ρ X L t k := St.pure st (ptrAdd_ok ha hb)
 
-theorem nondet {w : Nat}
-    (st : St o ρ X ((.eff (some d) (.nondet w site) [] tr loc :: is) ++ R) t k) :
-    Stp o ρ X d (.bv w (o.scalar site w)) (is ++ R) t k := Stp.eff_ok st nondet_v nondet_g
+theorem nondet {o : Oracle} {ρ : Env} {X : ObjTable × Except Outcome Unit} {w : Nat}
+    {t : ObjTable} {k : Except Outcome Unit} {tr : Bool} {loc : String} {site d : Nat}
+    {L : List Instr} (st : St o ρ X (.eff (some d) (.nondet w site) [] tr loc :: L) t k) :
+    Rd ρ d (.bv w (o.scalar site w)) ∧ St o ρ X L t k := St.effSome_ok st nondet_v nondet_g
 
-theorem memNondet
-    (st : St o ρ X ((.eff (some d) (.memNondet site) [] tr loc :: is) ++ R) t k) :
-    Stp o ρ X d (.mem (SeaBed.Passive.memNondet o site)) (is ++ R) t k :=
-  Stp.eff_ok st memNondet_v memNondet_g
+theorem memNondet {o : Oracle} {ρ : Env} {X : ObjTable × Except Outcome Unit}
+    {t : ObjTable} {k : Except Outcome Unit} {tr : Bool} {loc : String} {site d : Nat}
+    {L : List Instr} (st : St o ρ X (.eff (some d) (.memNondet site) [] tr loc :: L) t k) :
+    Rd ρ d (.mem (SeaBed.Passive.memNondet o site)) ∧ St o ρ X L t k :=
+  St.effSome_ok st memNondet_v memNondet_g
 
-theorem alloca {x : BitVec 64}
-    (st : St o ρ X ((.eff (some d) (.alloca site) [a] tr loc :: is) ++ R) t k)
+theorem alloca {o : Oracle} {ρ : Env} {X : ObjTable × Except Outcome Unit}
+    {t : ObjTable} {k : Except Outcome Unit} {tr : Bool} {loc : String} {site d a : Nat}
+    {L : List Instr} {x : BitVec 64}
+    (st : St o ρ X (.eff (some d) (.alloca site) [a] tr loc :: L) t k)
     (ha : Rd ρ a (.bv 64 x)) :
-    Stp o ρ X d (.ptr (t.alloc .stack x site).1) (is ++ R) (t.alloc .stack x site).2 k :=
-  Stp.eff_ok st (alloca_v ha) (alloca_g ha)
+    Rd ρ d (.ptr (t.alloc .stack x site).1) ∧ St o ρ X L (t.alloc .stack x site).2 k :=
+  St.effSome_ok st (alloca_v ha) (alloca_g ha)
 
-theorem load {m : Mem} {p : Ptr}
-    (st : St o ρ X ((.eff (some d) (.load n) [a, b] tr loc :: is) ++ R) t k)
+theorem load {o : Oracle} {ρ : Env} {X : ObjTable × Except Outcome Unit} {n : Nat}
+    {t : ObjTable} {k : Except Outcome Unit} {tr : Bool} {loc : String} {d a b : Nat}
+    {L : List Instr} {m : Mem} {p : Ptr}
+    (st : St o ρ X (.eff (some d) (.load n) [a, b] tr loc :: L) t k)
     (ha : Rd ρ a (.mem m)) (hb : Rd ρ b (.ptr p)) :
-    Stp o ρ X d (.bv (8 * n) (m.readBytes p n)) (is ++ R) t (chk k (Guard.load t m p n)) :=
-  Stp.eff st (load_v ha hb) (load_g ha hb)
+    Rd ρ d (.bv (8 * n) (m.readBytes p n)) ∧ St o ρ X L t (chk k (Guard.load t m p n)) :=
+  St.effSome st (load_v ha hb) (load_g ha hb)
 
-theorem memmove {tracked : Bool} {m src : Mem} {p q : Ptr} {x : BitVec 64}
-    (st : St o ρ X ((.eff (some d) (.memmove tracked) [a, b, c, e, f] tr loc :: is) ++ R) t k)
+theorem memmove {o : Oracle} {ρ : Env} {X : ObjTable × Except Outcome Unit} {tracked : Bool}
+    {t : ObjTable} {k : Except Outcome Unit} {tr : Bool} {loc : String} {d a b c e f : Nat}
+    {L : List Instr} {m : Mem} {p : Ptr} {src : Mem} {q : Ptr} {x : BitVec 64}
+    (st : St o ρ X (.eff (some d) (.memmove tracked) [a, b, c, e, f] tr loc :: L) t k)
     (ha : Rd ρ a (.mem m)) (hb : Rd ρ b (.ptr p)) (hc : Rd ρ c (.mem src))
     (he : Rd ρ e (.ptr q)) (hf : Rd ρ f (.bv 64 x)) :
-    Stp o ρ X d (.mem (Total.memmove m p src q x tracked)) (is ++ R) t
-      (chk k (Guard.memmove t p q x)) :=
-  Stp.eff st (memmove_v ha hb hc he hf) (memmove_g ha hb hc he hf)
+    Rd ρ d (.mem (Total.memmove m p src q x tracked)) ∧
+      St o ρ X L t (chk k (Guard.memmove t p q x)) :=
+  St.effSome st (memmove_v ha hb hc he hf) (memmove_g ha hb hc he hf)
 
-theorem check {x : Bool}
-    (st : St o ρ X ((.eff none (.check n) [a] tr loc :: is) ++ R) t k)
-    (ha : Rd ρ a (.bool x)) :
-    St o ρ X (is ++ R) t (chk k (Guard.check n x)) := St.eff st (check_v ha) (check_g ha)
+theorem check {o : Oracle} {ρ : Env} {X : ObjTable × Except Outcome Unit} {n : Nat}
+    {t : ObjTable} {k : Except Outcome Unit} {tr : Bool} {loc : String} {a : Nat}
+    {L : List Instr} {x : Bool}
+    (st : St o ρ X (.eff none (.check n) [a] tr loc :: L) t k) (ha : Rd ρ a (.bool x)) :
+    St o ρ X L t (chk k (Guard.check n x)) := St.eff st (check_v ha) (check_g ha)
 
 end S
-
-end Ops
 
 end SeaBed.Deep.Cert

@@ -1,13 +1,15 @@
 import SeaBed.Deep.CertElab
 
 /-!
-# The certificate of a one-block program (spike)
+# The certificate of a one-block program
 
 `sea_cert_chain` and `sea_cert_prog` add the shallow term of a program
 and the theorem that it is the program's outcome, checked by the
 kernel against `Prog.denote` (`SeaBed.Deep.CertElab`). Here: a chain of
-adds cut into several chunks, and a block with every op the spike
-covers; the theorems use the standard axioms only.
+adds cut into several chunks, a block with every op shape the builder
+covers, a block that skips slots, and an empty block; the theorems use
+the standard axioms only, except with `sea_cert.native`, whose
+well-formedness proof is an axiom added by `Lean.Meta.nativeEqTrue`.
 -/
 
 namespace SeaBed.Tests.Cert
@@ -63,5 +65,46 @@ sea_cert_prog SeaBed.Tests.Cert.Mem memProg
 program: here, that the denotation is the term on every oracle. -/
 example (o : Oracle) (t : ObjTable) (h : Mem.bb0 o t = .ok ()) :
     (Mem.A.denote o t).map (·.1) = .ok () := (Mem.cert o t).trans h
+
+/-- Result slots with gaps (slot 1 and 3 are never written), so that
+well-formedness compares the bound with the slot. -/
+def gapProg : Prog :=
+  { slots := 6
+    blocks := #[{
+      params := []
+      observe := []
+      body := [
+        .eff (some 0) (.nondet 8 0) [] true "1:1",
+        .pure 2 (.bin .xor 8) [0, 0] true "2:1",
+        .pure 4 (.icmp .eq 8) [2, 0] true "3:1",
+        .eff none (.check 1) [4] false "4:1",
+        .pure 5 (.boolBin .or) [4, 4] true "5:1"]
+      term := .halt "6:1" }] }
+
+set_option sea_cert.chunk 2 in
+sea_cert_prog SeaBed.Tests.Cert.Gap gapProg
+
+/-- info: 'SeaBed.Tests.Cert.Gap.cert' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Gap.cert
+
+/-- An empty block: the outcome is `.ok ()`. -/
+def emptyProg : Prog := { slots := 0, blocks := #[{ params := [], observe := [], body := [], term := .halt "1:1" }] }
+
+sea_cert_prog SeaBed.Tests.Cert.Empty emptyProg
+
+example (o : Oracle) (t : ObjTable) : (Empty.A.denote o t).map (·.1) = .ok () := Empty.cert o t
+
+-- Well-formedness by compiled code: one axiom for `wfB … = true`.
+set_option sea_cert.native true in
+set_option sea_cert.chunk 4 in
+sea_cert_prog SeaBed.Tests.Cert.MemN memProg
+
+run_meta do
+  let axs ← Lean.collectAxioms ``MemN.cert
+  let std := #[``propext, ``Classical.choice, ``Quot.sound]
+  let other := axs.filter (!std.contains ·)
+  unless other.size == 1 && other[0]!.components.contains `_native do
+    throwError "MemN.cert: expected one native axiom besides the standard ones, got {axs}"
 
 end SeaBed.Tests.Cert
