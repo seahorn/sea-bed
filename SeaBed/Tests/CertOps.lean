@@ -13,8 +13,9 @@ range ops. Each is certified by `sea_cert_prog`, whose theorem is
 checked by the kernel against `Prog.denote`.
 
 Two checks keep the coverage from eroding: every constructor of
-`PureOp` and `EffOp` occurs in the programs, and every step lemma
-`Cert.S.*` occurs in the proofs of their certificates.
+`PureOp` and `EffOp` occurs in the programs, and every step and
+conversion lemma (`Cert.S.*`, `Cert.U64.*`, `Cert.I64.*`) occurs in the
+proofs of their certificates.
 -/
 
 namespace SeaBed.Tests.CertOps
@@ -151,8 +152,9 @@ example : Eff.A = effProg := rfl
 #print axioms Eff.cert
 
 -- Every constructor of `PureOp` and `EffOp` occurs in a certified test
--- program (here or in `SeaBed.Tests.Cert`), and every step lemma
--- `Cert.S.*` in the proof of a test certificate.
+-- program (here or in `SeaBed.Tests.Cert`), and every step and conversion
+-- lemma (`Cert.S.*`, `Cert.U64.*`, `Cert.I64.*`) in the proof of a test
+-- certificate.
 open Lean Meta in
 run_meta do
   let env ← getEnv
@@ -178,7 +180,10 @@ run_meta do
       for x in (← used (ns ++ Name.mkSimple s!"s{c}")) do lems := lems.insert x
       c := c + 1
   let steps := env.constants.fold (init := #[]) fun acc n _ =>
-    if n.getPrefix == `SeaBed.Deep.Cert.S && !n.isInternal then acc.push n else acc
+    let pre := n.getPrefix
+    if (pre == `SeaBed.Deep.Cert.S || pre == `SeaBed.Deep.Cert.U64 ||
+        pre == `SeaBed.Deep.Cert.I64) && !n.isInternal then acc.push n else acc
+  if steps.size < 40 then throwError "only {steps.size} step lemmas found"
   for s in steps do
     unless lems.contains s do throwError "no test certificate uses the step lemma {s}"
 

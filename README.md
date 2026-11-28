@@ -419,7 +419,7 @@ lengths and offsets narrower than 64 bits or `i1`, indices of
 `sea.ptr.index`, `i1` operands of `sea.icmp`, `sea.zext` and `sea.sext`.
 Not covered, with a message: `sea.concat` and `sea.extract` of an `i1`,
 `sea.ptr.index` with more than two indices. `SeaBed/Tests/CertOps.lean`
-certifies a program per kind of op and checks that every constructor of
+certifies two programs that together use every op and checks that every constructor of
 `PureOp` and `EffOp` and every step lemma occurs in a test certificate.
 
 The theorem has the form
@@ -439,8 +439,8 @@ which proves well-formedness by compiled code and adds one generated
 axiom per block (as `native_decide` does; slower in practice, and the
 command logs a note). Options: `sea_cert.chunk` (ops per chunk, default
 250), `sea_cert.stats` (counts and times; kernel times need
-`Elab.async false`), `sea_cert.native`. The builder runs with no
-heartbeat limit; its work grows with the program.
+`Elab.async false`), `sea_cert.native`. The builder and the final
+check run with no heartbeat limit; their work grows with the program.
 
 Cost (Lean 4.35, `Elab.async false`, `sea_cert.chunk` 250): the nki
 gather N512 program takes 51 s of kernel time, 150 s wall, 4.2 GB peak
