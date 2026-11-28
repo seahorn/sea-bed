@@ -30,6 +30,7 @@ for f in "$@"; do
       : "${SEA_BIN:?set SEA_BIN to the directory with sea-opt}"
       name=$(basename "$f" .mlir | tr -c 'A-Za-z0-9_\n' '_')
       "$SEA_BIN/sea-opt" --sea-apply-tracking --mlir-print-op-generic "$f" -o "$out/$name.mlir"
+      case "$out/$name.mlir" in *\"*|*\\*) echo "cert.sh: a path with a quote or backslash: $out/$name.mlir" >&2; exit 1 ;; esac
       cmd="sea_cert_file C \"$out/$name.mlir\"" ;;
   esac
   { echo 'import SeaBed.Deep.CertElab'

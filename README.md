@@ -400,6 +400,53 @@ at N512) and the 1.3 s it takes to start and import. Generating the same
 programs as `do` code and elaborating that took 1401 s and 30 GB at
 N512.
 
+## Certificates
+
+`SeaBed.Deep.CertElab` adds, for a one-block program that ends in `halt`,
+a shallow term of the block and a theorem, checked by the kernel, that
+the term is the program's outcome. Three commands:
+
+```lean
+sea_cert_prog <ns> <p>        -- p : Prog, a Lean term
+sea_cert_file <ns> "<prog.generic.mlir>"  -- a sea program, parsed and checked
+sea_cert_chain <ns> <n>       -- a synthetic chain of n adds, for measurements
+```
+
+Scope: one block, ending in `halt`; the op shapes are those of `pureStep`
+and `effStep` in `SeaBed/Deep/CertElab.lean`; anything else is an error.
+
+The theorem has the form
+`<ns>.cert : ∀ o t, (P.denote o t).map (·.1) = <ns>.bb0 o t`, where `bb0`
+is the shallow term and `P` is the term `p` itself for `sea_cert_prog`
+(the kernel checks that the builder's encoding `<ns>.A` unfolds to `p`),
+and `<ns>.A` for the other two.
+
+Trusted, per command: `sea_cert_prog`, the kernel and `Prog.denote`
+only. `sea_cert_file`, also the parser and the checker that produce the
+core program, and a check after `<ns>.A` is added: `A`, compiled and
+evaluated, must be (`BEq`) that core program, else an error.
+`sea_cert_chain`, the same check against the generated chain.
+
+The theorems use the standard axioms only, except with `sea_cert.native`,
+which proves well-formedness by compiled code and adds one generated
+axiom per block (as `native_decide` does; slower in practice, and the
+command logs a note). Options: `sea_cert.chunk` (ops per chunk, default
+250), `sea_cert.stats` (counts and times; kernel times need
+`Elab.async false`), `sea_cert.native`. The builder runs with no
+heartbeat limit; its work grows with the program.
+
+Cost (Lean 4.35, `Elab.async false`, `sea_cert.chunk` 250): the nki
+gather N512 program takes 51 s of kernel time, 68 s wall, 2.8 GB peak; an
+add chain of 102,400 ops takes 16 s of kernel time. For `sea_cert_prog`
+the kernel also unfolds `<ns>.A` against `p`; when `p` is a computed term
+(not a literal) this costs more than the proof itself, and grows faster than
+linearly (an add chain built by `List.range`: 3 s at 1,000 ops, 22 s at 5,000, and a
+kernel deep-recursion error at 102,400).
+
+`bench/passive/cert.sh <out-dir> <prog.mlir | chain:N>...` times the
+certificate of programs and chains (see the script for `SEA_BIN`, `CHUNK`,
+`NATIVE`, `ASYNC`); run `lake build sea-bed-elab` first.
+
 ## Build
 
 ```sh
