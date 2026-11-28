@@ -28,6 +28,7 @@ import SeaBed.Tests.DeepOps
 import SeaBed.Tests.Passive
 import SeaBed.Tests.PassiveElab
 import SeaBed.Tests.Cert
+import SeaBed.Tests.CertMulti
 import SeaBed.Examples.StoreLoad
 import SeaBed.Examples.Join
 import SeaBed.Examples.Diamonds

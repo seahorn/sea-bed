@@ -94,8 +94,11 @@ must compile the lists of ops first.
 `certifyBlock` takes the chunk conclusion `G`, the terminator's proof
 at the end of the last chunk (from the state `St o ρ X [] t k` and the
 facts of the slots it reads), extra hypotheses of every chunk theorem
-that are passed on unchanged (such as `ρ.size = N`), and extra slots
-that the terminator reads (they are live to the end of the body).
+that are passed on unchanged (such as `ρ.size = N`), extra slots
+that the terminator reads (they are live to the end of the body), and
+the slots the block reads from before it, with their types (the
+arguments of the first chunk); `SeaBed.Deep.CertMultiElab` uses them
+for programs with several blocks.
 
 Only the ops of the test programs are covered (`pureStep`, `effStep`).
 -/
@@ -190,6 +193,8 @@ structure S where
   st : Expr := default
   kn : Nat := 0
   tn : Nat := 0
+  /-- The extra hypotheses of the chunk theorem (`Spec.extras`). -/
+  es : Array Expr := #[]
 
 abbrev B := StateT S MetaM
 
@@ -524,6 +529,10 @@ structure Spec where
   extras : Array (Name × (Expr → Expr → Expr → Expr)) := #[]
   /-- Slots that the terminator reads (live to the end of the body). -/
   endUses : Array Nat := #[]
+  /-- The slots the block reads from before it (its arguments and the
+  values of earlier blocks), with their types: the arguments of the
+  first chunk, in this order, each with its fact on `ρ`. -/
+  liveIn : Array (Nat × Ty) := #[]
 
 /-- The constants of a certified block body. -/
 structure BlockCert where
@@ -574,20 +583,17 @@ def wfStep (i : Instr) (iE L hiE loE h rflTrue : Expr) : B Expr := do
       | .eff none .. => "effNone"
     app (Name.mkStr ``WF generic) ((`ha, ha) :: xs)
 
-/-- Certify the body `body` of a block that writes the slots in
-`[lo, hi)`, followed by `spec`: add its chunks' lists, well-formedness,
-terms and theorems under `ns`. -/
-def certifyBlock (ns : Name) (body : Array Instr) (lo hi : Nat) (spec : Spec) (K : Nat)
-    (native : Bool) (stats : Stats) : TermElabM (BlockCert × Stats) := do
-  let tStart ← IO.monoMsNow
-  let n := body.size
-  let m := max 1 ((n + K - 1) / K)
-  let mut stats := { stats with ops := stats.ops + n, chunks := stats.chunks + m }
-  -- pass 1: the terms of the ops and the types of the slots, by a dry
-  -- run of the steps
+/-- Pass 1 of `certifyBlock`: the terms of the ops and the types of the
+slots (those of `ext`, written before the body, and those the body
+writes), by a dry run of the steps. -/
+def bodyOps (body : Array Instr) (ext : Array (Nat × Ty)) :
+    MetaM (Array Expr × Std.HashMap Nat Ty × Std.HashMap Name (Array Name)) := do
   let ((ops, slotTy), s1) ← ((do
     let o ← fresh; let t0 ← fresh; let ρ ← fresh
     modify fun (s : S) => { s with o := o, ρ := ρ, tcur := t0 }
+    for (a, ty) in ext do
+      let v ← fresh
+      modify fun (s : S) => { s with slots := s.slots.insert a { val := v, ty := ty, rd := v } }
     let mut ops : Array Expr := #[]
     for i in body do
       match i with
@@ -605,7 +611,20 @@ def certifyBlock (ns : Name) (body : Array Instr) (lo hi : Nat) (spec : Spec) (K
     let tys := (← get).slots.fold (init := ({} : Std.HashMap Nat Ty)) fun acc d si =>
       acc.insert d si.ty
     return (ops, tys)) : B _).run {}
-  let mut lems := s1.lems
+  return (ops, slotTy, s1.lems)
+
+/-- Certify the body `body` of a block that writes the slots in
+`[lo, hi)`, followed by `spec`: add its chunks' lists, well-formedness,
+terms and theorems under `ns`. -/
+def certifyBlock (ns : Name) (body : Array Instr) (lo hi : Nat) (spec : Spec) (K : Nat)
+    (native : Bool) (stats : Stats) (listsAdded : Bool := false) :
+    TermElabM (BlockCert × Stats) := do
+  let tStart ← IO.monoMsNow
+  let n := body.size
+  let m := max 1 ((n + K - 1) / K)
+  let mut stats := { stats with ops := stats.ops + n, chunks := stats.chunks + m }
+  let (ops, slotTy, lems0) ← bodyOps body spec.liveIn
+  let mut lems := lems0
   -- the values a chunk takes from the chunks before it
   let mut defChunk : Std.HashMap Nat Nat := {}
   let mut constOf : Std.HashMap Nat Expr := {}
@@ -613,23 +632,35 @@ def certifyBlock (ns : Name) (body : Array Instr) (lo hi : Nat) (spec : Spec) (K
     if let some d := dstOf body[i] then
       defChunk := defChunk.insert d (i / K)
       if let some v := constVal body[i] then constOf := constOf.insert d v
+  -- a slot written before the block (`spec.liveIn`) is written before
+  -- every chunk
+  let ext : Std.HashSet Nat := spec.liveIn.foldl (fun acc (a, _) => acc.insert a) {}
+  let earlier (a c : Nat) : Bool := match defChunk[a]? with
+    | some dc => dc < c
+    | none => true
   let mut liveIn : Array (Array Nat) := Array.replicate (m + 1) #[]
   for a in spec.endUses do
-    unless defChunk.contains a do throwError "sea_cert: the terminator reads slot {a}, which the body does not write"
+    unless defChunk.contains a || ext.contains a do
+      throwError "sea_cert: the terminator reads slot {a}, which is not written before it"
   liveIn := liveIn.set! m spec.endUses
   for cj in [0:m] do
     let c := m - 1 - cj
     let mut need : Std.HashSet Nat := {}
     for a in liveIn[c + 1]! do
-      if defChunk.getD a 0 < c then need := need.insert a
+      if earlier a c then need := need.insert a
     for i in [c * K : min n (c * K + K)] do
       for a in argsOf body[i]! do
-        if defChunk.getD a 0 < c then need := need.insert a
-    liveIn := liveIn.set! c (need.toArray.qsort (· < ·))
+        if earlier a c then need := need.insert a
+    if c == 0 then
+      for a in need do
+        unless ext.contains a do throwError "sea_cert: slot {a} is read before it is written"
+      need := ext
+      liveIn := liveIn.set! 0 (spec.liveIn.map (·.1))
+    else
+      liveIn := liveIn.set! c (need.toArray.qsort (· < ·))
     let nvals := (need.toArray.filter fun a => !constOf.contains a).size
     stats := { stats with maxLive := max stats.maxLive nvals,
                           maxFacts := max stats.maxFacts need.size }
-  unless liveIn[0]!.isEmpty do throwError "sea_cert: a slot is read before it is written"
   -- shared terms
   let instrT := mkConst ``SeaBed.Deep.Instr
   let nil := mkApp (mkConst ``List.nil [l0]) instrT
@@ -693,7 +724,8 @@ def certifyBlock (ns : Name) (body : Array Instr) (lo hi : Nat) (spec : Spec) (K
       let mut es : Array Expr := #[]
       for _ in spec.extras do es := es.push (← fresh)
       let st ← fresh
-      modify fun (s : S) => { s with o := o, ρ := ρ, X := X, tcur := t, kcur := k, st := st }
+      modify fun (s : S) =>
+        { s with o := o, ρ := ρ, X := X, tcur := t, kcur := k, st := st, es := es }
       let mut defBs : Array (Name × Expr × Expr) := #[(`o, oracleT, o), (`t, tableT, t),
         (`k, excT, k)]
       let mut thmBs : Array (Name × Expr × Expr) := #[(`o, oracleT, o), (`ρ, envT, ρ),
@@ -746,7 +778,8 @@ def certifyBlock (ns : Name) (body : Array Instr) (lo hi : Nat) (spec : Spec) (K
     lems := s'.lems
     let tK ← IO.monoMsNow
     let env ← getEnv
-    let listMs ← timeDecl (mkDef env (rName c) listT rValue (isAbbrev := true))
+    let listMs ← if listsAdded then pure 0 else
+      timeDecl (mkDef env (rName c) listT rValue (isAbbrev := true))
     let wfMs ← if native then pure 0 else timeDecl (mkThm (wName c) wfType wfValue)
     let defMs ← timeDecl (mkDef (← getEnv) (cName c) defType defValue)
     let thmMs ← timeDecl (mkThm (sName c) thmType thmValue)
