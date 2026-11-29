@@ -3,7 +3,9 @@
 # docs/verso/_out/html-single, with the line-numbered source pages that
 # build.py bundles; its links are relative, so it works under the
 # /sea-bed/ subpath. Pages must be enabled in the repository settings
-# (source: GitHub Actions) before the deploy job can succeed. Pull
+# (source: GitHub Actions) before the deploy job can succeed, and the
+# github-pages environment must allow deployments from the tag rule `v*`
+# besides the branch `main`, or tag deploys are refused. Pull
 # requests check the build in ci.yml (job docs); this workflow only
 # deploys.
 name: docs

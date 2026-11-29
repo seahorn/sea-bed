@@ -127,10 +127,26 @@ that does not certify or whose theorem uses an axiom other than
 `propext`, `Classical.choice` and `Quot.sound`; `xargs` then exits
 non-zero. The gate passes when all 843 programs certify.
 
-Cost, as measured on the corpus: about 1,300 s of kernel time in all;
-the median program takes about 2 s of wall time, and the largest (the
-nki gather N512 program) about 75 s and 3 GB. Each job needs up to about
-4 GB of memory, so `-P 4` needs about 16 GB.
+Cost, as measured on the corpus with 4 parallel jobs (`-P 4`): all 843
+programs certify, each with only `propext`, `Classical.choice` and
+`Quot.sound`, in about 14 minutes of wall time. The kernel time summed
+over the programs is about 1,500 s, and their wall times sum to about
+3,200 s. The largest program (the nki gather N512 program) takes about
+86 s of wall time and 3 GB of memory; each job needs up to about 3 GB,
+so `-P 4` needs about 12 GB.
+
+## Making a release
+
+1. Run the certificate gate above on the commit to release; all 843
+   programs must certify.
+2. Update the release notes at the top of this file: the version, what
+   is in it, and what changed.
+3. After the release notes are merged, a maintainer tags the merged
+   commit of public `main` as `vX.Y.Z`, by hand. `just publish` and the
+   pre-push hook refuse tags, so that no tag is pushed by accident; the
+   tag is a separate, reviewed step.
+4. The new tag runs `.github/workflows/docs.yml`, which deploys the
+   manual.
 
 ## Versioning
 

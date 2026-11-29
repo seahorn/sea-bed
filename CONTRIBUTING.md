@@ -41,6 +41,32 @@ internal labels, unpublished revisions. Publish a branch only after its
 **whole history** is checked; removing a private reference in a later
 commit does not remove it from the commits a push exposes.
 
+### The initial publication
+
+The guard files (`utils/publish.py`, the pre-push hook, the workflows)
+assume that `seahorn/sea-bed` is the public repository. Once they are in
+the development repository, nothing may be pushed to the private
+repository under that name. The first publication is therefore done
+once, in this order:
+
+1. Rename the private repository to `seahorn/sea-bed-dev` and point the
+   development clones' `origin` at the new name.
+2. Create the public repository `seahorn/sea-bed`, empty.
+3. Publish `main`, set up as in steps 2 and 3 below:
+   `just publish main --strict --dry-run`, then `just publish main
+   --strict`. The destination has no `main` yet, so `utils/publish.py`
+   checks the whole history of the branch, not only new commits.
+4. Add the `PRIVACY_TERMS` secret, enable Pages (source: GitHub Actions)
+   with the deployment rules `main` and `v*` on the `github-pages`
+   environment, and, after the first CI run has reported its checks,
+   import the ruleset `.github/rulesets/main.json`.
+
+On this first push the `commits` job is red: the earlier history does
+not follow Conventional Commits. This is expected and does not affect
+pull requests, where the job checks only the pull request's commits.
+
+### Each publication
+
 1. Start the branch from public `main` and bring onto it the commits
    meant for release.
 2. Configure a remote named `public` for `seahorn/sea-bed`, install
