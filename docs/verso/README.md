@@ -42,8 +42,9 @@ that `theme.css` sets occurs in Verso's own CSS.
 
 `theme.css` gives the manual the colors and fonts of the sea-mlir
 documentation. It sets only Verso's `--verso-*` custom properties, plus
-one rule for the color of links; `Main.lean` copies it into the site and
-links it last in `<head>`.
+one rule for the color of links, and loads Inter and JetBrains Mono from
+Google Fonts as sea-mlir's site does. `Main.lean` copies it into the site
+and links it last in `<head>`.
 
 The same steps by hand:
 

@@ -7,9 +7,11 @@
  * --verso-* custom properties are set; check.py fails when Verso stops
  * using one of them. Verso v4.35.0 has no dark mode, so neither has this.
  *
- * Fonts: sea-mlir's Inter and JetBrains Mono when installed, else the
- * system's; nothing is loaded from a font service.
+ * Fonts: sea-mlir's Inter and JetBrains Mono, loaded from Google Fonts
+ * with the same URL its site uses, with system fallbacks.
  */
+@import url("https://fonts.googleapis.com/css?family=Inter:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback");
+
 :root {
   --verso-text-font-family: Inter, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
   --verso-structure-font-family: var(--verso-text-font-family);
