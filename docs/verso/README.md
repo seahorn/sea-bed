@@ -1,8 +1,9 @@
 # The sea-bed manual
 
 A [Verso](https://github.com/leanprover/verso) manual for sea-bed: the
-high-level picture, the two embeddings, the passive form, certificates,
-what is trusted, and measured costs. It explains the ideas and shows the
+high-level picture, the two embeddings, the sea dialect read from the side
+of sea-mlir, the passive form, certificates, what is trusted, and measured
+costs. It explains the ideas and shows the
 statements; it does not walk through the proofs.
 
 The manual is a Lake package of its own. It requires sea-bed by the

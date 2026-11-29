@@ -108,9 +108,8 @@ monad, the outcomes and the memory model of the shallow embedding, then the
 data types and the denotation of the deep one. The third reads the semantics
 from the side of sea-mlir: which part of the dialect sea-bed covers, the
 definition of each op, and how the definitions are tested against `sea-run`.
-The next two describe how
-sea-bed handles large programs: the passive form, and certificates. A
-chapter on trust lists, for each path through the picture, what a reader
+The next two describe how sea-bed handles large programs: the passive form,
+and certificates. A chapter on trust lists, for each path through the picture, what a reader
 must believe. The last chapter gives measured costs, limits and the commands
 to try.
 

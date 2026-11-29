@@ -33,8 +33,9 @@ RENDERED = [
     'SeaBed.Sea.assume', 'SeaBed.Sea.ptrCmp', 'SeaBed.Sea.ptrDeref', 'SeaBed.Deep.BoolK',
 ]
 
-# Section tags that the sea-mlir documentation links to
-# (https://seahorn.github.io/sea-bed/#<tag>); renaming one breaks those links.
+# Section tags that are stable link targets for outside links, such as the
+# sea-mlir documentation (https://seahorn.github.io/sea-bed/#<tag>); renaming
+# one breaks those links.
 ANCHORS = [
     'sea-dialect', 'sea-dialect-scope', 'sea-dialect-reading', 'sea-dialect-map',
     'sea-dialect-ub', 'sea-dialect-contrast', 'sea-dialect-conformance',

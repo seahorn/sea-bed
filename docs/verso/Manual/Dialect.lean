@@ -71,7 +71,8 @@ so the comparisons below give both tools the same file.
 The reference is `sea-run` in its abstract mode, with its default options.
 Each definition cites the code of sea-mlir at revision `e15adaa`, the code of
 release v0.6.0, by file and line; the citation key is in the module
-documentation of [`Monad.lean`](source/SeaBed/Shallow/Monad.lean.html). The
+documentation of [`Monad.lean`](source/SeaBed/Shallow/Monad.lean.html) and
+[`Ops.lean`](source/SeaBed/Shallow/Ops.lean.html). The
 changes to `sea-run` in release v0.6.1 add warnings and concern keyed
 memories, which sea-bed does not cover; they change no value and no outcome
 of the fragment below.
@@ -79,7 +80,7 @@ of the fragment below.
 ## What is covered
 
 The checker of the deep embedding, `checkProgram` in
-[`Check.lean`](source/SeaBed/Deep/Check.lean.html#L97), decides what sea-bed
+[`Check.lean`](source/SeaBed/Deep/Check.lean.html#L367), decides what sea-bed
 covers. It accepts a program only if every value has one of these types:
 
 * `iN` for any `N ≥ 1`; `i1` is a Lean `Bool`, and `iN` for `N ≠ 1` is
@@ -297,7 +298,7 @@ block, which a loop-free program never exhausts.
 *
   * `sea.nondet [s] : iN`
   * [`Sea.nondet`](source/SeaBed/Shallow/Monad.lean.html#L259), [`Sea.nondetBool`](source/SeaBed/Shallow/Ops.lean.html#L77)
-  * the oracle's value for site `s`; the same value at every execution
+  * the oracle's value for site `s`
 :::
 
 {docstring SeaBed.Sea.assume}
@@ -420,8 +421,9 @@ disjunction, which is what the bit-vector ops compute on one bit:
 
 {docstring SeaBed.Deep.BoolK}
 
-The shifts, divisions, minima and maxima, and the overflow tests on `i1` are
-reported as unsupported.
+These are reported as unsupported on `i1`: the shifts, divisions, minima and
+maxima, the overflow tests, `sea.bswap`, `sea.fshl`, `sea.fshr`, and the
+extensions `sea.zext` and `sea.sext` to it.
 
 ## Pointers
 
@@ -601,7 +603,8 @@ the definition.
 The one place where sea-bed and `sea-run` differ by design is a read of an
 earlier version. `sea-run` executes each chain of memory versions in one
 buffer, in place, so a load, a memmove source or an `is_modified` of an
-earlier version sees the current contents; it warns when that happens.
+earlier version sees the current contents; it warns when that happens (for a memmove source or an `is_modified` since
+v0.6.1).
 sea-bed reads the version it is given, as the verification conditions of
 `sea-vc` do. The two agree unless the program reads a version after a later
 store has overwritten the cells it reads.
@@ -623,9 +626,10 @@ shown above. There is nothing to check and nothing to guard.
 and `sea.shl`, the flags `inbounds`, `nusw` and `nuw` of `sea.ptr.index`,
 and the `align` of an access are promises of the front end. No value depends
 on them: `sea-run` computes the wrapped value and warns when a broken
-promise matters, and the pass `sea-wrap-flags` can turn the promises into explicit
-`sea.assume` or `sea.assert` ops. sea-bed drops the flags when it decodes an
-op. The checker produces the same core program with or without them:
+promise matters, and passes can turn the promises into explicit checks:
+`sea-wrap-flags` for `nsw` and `nuw`, `sea-check-ptr-index` for the flags of
+`sea.ptr.index`, `sea-check-align` for `align`. sea-bed drops the flags when
+it decodes an op. The checker produces the same core program with or without them:
 
 ```lean
 def Dialect.addText (flags : String) : String :=
@@ -756,7 +760,10 @@ example (n : Nat) (m : Mem) (p : Ptr) :
 ```
 
 Check the `n` cells against the object table, then refuse cells that hold
-pointer pieces, then read the bytes. Several things are easier to see here.
+pointer pieces, then read the bytes. The Lean side is short: besides
+`Sea.load` it is `checkCells`, `Mem.bitsOnly` and `Mem.readBytes`, a few dozen
+lines of `Memory.lean`, and the rest is arguments and cases. Several things
+are easier to see here.
 
 * The memory is an argument. That a load reads the version it is given is
   in the signature, not in a warning.

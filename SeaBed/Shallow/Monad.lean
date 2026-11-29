@@ -146,8 +146,8 @@ side of `Except`.
   a label the Lean program chooses, so a proof or a run can tell asserts
   apart. sea-run reports the op's location instead.
 * `memError kind`: a memory-safety violation, sea-run's `error` status with
-  a memory-safety kind (H:151-163). Without `--defer-memory-errors` (the
-  default) the run stops at the first one.
+  a memory-safety kind (H:151-163). Without sea-run's `defer-memory-errors`
+  option (the default) the run stops at the first one.
 * `limit`: a run that sea-run stops with its `error` status and the
   `limit` kind (H:151-163; I:588-590): a step that has no meaning before
   placement, such as `sea.ptr.to_int` of a non-null pointer, a pointer
@@ -196,7 +196,7 @@ def Outcome.Benign : Outcome → Prop
 /-! ## Oracle -/
 
 /-- The values of a run's nondeterministic choices: sea-run's inputs
-(`--input`, R:64-68; key forms in F:47-83).
+(the `input` option, R:64-68; key forms in F:47-83).
 
 * `scalar site w` is the value of `sea.nondet [site] : iw`, sea-run's key
   `<site>=<v>`. One value per site: sea-run gives a site the same input
@@ -217,7 +217,7 @@ structure Oracle where
   cell : Nat → ObjId → BitVec 64 → BitVec 8
 
 /-- The all-zero oracle: every nondet value and every memory cell is 0, as
-sea-run's `--missing=zero` gives them. -/
+sea-run's `missing=zero` option gives them. -/
 def Oracle.zero : Oracle := ⟨fun _ w => 0#w, fun _ _ _ => 0⟩
 
 /-! ## The monad -/
