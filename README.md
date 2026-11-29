@@ -92,6 +92,19 @@ lake build
 
 Status: experimental, a research prototype.
 
+## Authors
+
+sea-bed was developed with an AI coding agent: **Claude** (Claude Code, by
+Anthropic) wrote most of the code, proofs, tests and documentation, under
+the direction of [Arie Gurfinkel](https://ece.uwaterloo.ca/~agurfink/)
+(University of Waterloo), who designed sea-bed and leads the project. See
+[AUTHORS](AUTHORS).
+
+This work is supported by Anthropic through the Claude Team plan for
+scientists, which provides access to Claude. Anthropic does not endorse
+this project. Claude is a trademark of Anthropic.
+
 ## License
 
-Apache License v2.0 with LLVM Exceptions; see [LICENSE](LICENSE).
+Apache License v2.0 with LLVM Exceptions; see [LICENSE](LICENSE) and
+[AUTHORS](AUTHORS).

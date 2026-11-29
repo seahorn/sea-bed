@@ -8,7 +8,7 @@
 version = 1
 
 # Markdown, YAML and JSON data and configuration, sea programs (test and
-# benchmark inputs), the Lean toolchain pins, the license file and the
+# benchmark inputs), the Lean toolchain pins, the license and authors files and the
 # images of docs/assets (the logo and the banner).
 [[annotations]]
 path = [
@@ -19,6 +19,7 @@ path = [
   "**.mlir",
   "**lean-toolchain",
   "LICENSE",
+  "AUTHORS",
   "docs/assets/*.svg",
 ]
 precedence = "aggregate"
