@@ -36,8 +36,15 @@ them: about three minutes of wall time with `LEAN_NUM_THREADS=8`, about
 13 CPU-minutes. Later builds take well under a minute.
 
 `check.py` checks the rendered site: every local link has a target, the
-key declarations are rendered from the library, and a document with a
-wrong expected output fails to elaborate.
+key declarations are rendered from the library, a document with a
+wrong expected output fails to elaborate, and every `--verso-*` property
+that `theme.css` sets occurs in Verso's own CSS.
+
+`theme.css` gives the manual the colors and fonts of the sea-mlir
+documentation. It sets only Verso's `--verso-*` custom properties, plus
+one rule for the color of links, and loads Inter and JetBrains Mono from
+Google Fonts as sea-mlir's site does. `Main.lean` copies it into the site
+and links it last in `<head>`.
 
 The same steps by hand:
 

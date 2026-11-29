@@ -10,8 +10,12 @@
      library (their names occur as bindings in the page), and the anchors
      that other sites link to exist;
   3. the expected outputs are live: a document whose expected output differs
-     from what Lean prints fails to elaborate.
+     from what Lean prints fails to elaborate;
+  4. theme.css is linked from the page, and every --verso-* property it sets
+     occurs in Verso's own CSS of the site, so that a Verso upgrade that
+     renames one fails here instead of silently dropping the styling.
 """
+import re
 import subprocess
 import tempfile
 from html.parser import HTMLParser
@@ -81,6 +85,26 @@ def parse(path):
     return page
 
 
+def check_theme(text):
+    """theme.css is linked; Verso's CSS uses every property it sets."""
+    if '<link rel="stylesheet" href="theme.css"' not in text:
+        fail('theme.css is not linked from index.html')
+    if not (site / 'theme.css').exists():
+        fail('theme.css is not in the site')
+    ours = set(re.findall(r'(--verso-[\w-]+)\s*:', (doc / 'theme.css').read_text()))
+    if not ours:
+        fail('theme.css sets no --verso-* property')
+    # Verso's CSS: its stylesheets in the site and the <style> elements of
+    # the page.
+    verso = [p.read_text() for p in site.rglob('*.css') if p.name != 'theme.css']
+    verso += re.findall(r'<style>(.*?)</style>', text, re.S)
+    known = set(re.findall(r'--verso-[\w-]+', '\n'.join(verso)))
+    unknown = sorted(ours - known)
+    if unknown:
+        fail('theme.css sets properties that Verso does not use: ' + ', '.join(unknown))
+    return len(ours)
+
+
 def main():
     index = site / 'index.html'
     if not index.exists():
@@ -110,6 +134,7 @@ def main():
     for anchor in ANCHORS:
         if anchor not in page.ids:
             fail(f'missing anchor: #{anchor}')
+    themed = check_theme(text)
     with tempfile.TemporaryDirectory(prefix='sea-bed-manual-') as tmp:
         bad = Path(tmp) / 'Mismatch.lean'
         bad.write_text(MISMATCH)
@@ -118,7 +143,8 @@ def main():
         if result.returncode == 0 or "Didn't match" not in result.stdout:
             fail('a wrong expected output was accepted:\n' + result.stdout + result.stderr)
     print(f'check: {sources} source links, {len(RENDERED)} rendered declarations, '
-          f'{len(ANCHORS)} anchors, wrong expected output rejected')
+          f'{len(ANCHORS)} anchors, wrong expected output rejected, '
+          f'{themed} theme properties known to Verso')
 
 
 if __name__ == '__main__':

@@ -56,7 +56,7 @@ core; the traces come from `sea-run --missing=zero --trace
 [--input-file=F]` on the program text with `\"` unescaped.
 
 The programs are kept small: the kernel's check of step 3 grows faster
-than the program (README, "The deep embedding").
+than the program (docs/Details.md, "The deep embedding").
 -/
 
 -- the generated defs bind values they do not use

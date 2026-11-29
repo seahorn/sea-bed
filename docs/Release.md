@@ -51,7 +51,7 @@ change between 0.x releases. The manual is at
 
 Not yet covered: `sea.free`, loops, word layouts, placement, structs,
 and safety proofs of the large generated programs. The certificates
-cover loop-free programs; the README lists what they refuse.
+cover loop-free programs; docs/Details.md lists what they refuse.
 
 ## Which sea-mlir it follows
 

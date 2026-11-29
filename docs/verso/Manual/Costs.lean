@@ -11,7 +11,7 @@ set_option verso.code.warnLineLength 100
 
 # Measured costs
 
-The numbers below come from the repository's `README.md`, with Lean 4.35.0.
+The numbers below come from the repository's `docs/Details.md`, with Lean 4.35.0.
 The elaboration rows used `LEAN_NUM_THREADS=8` and `Elab.async false`; the
 certificate rows used `Elab.async false`. The "nki gather" programs are one
 block each; N512 is the largest program of the benchmarks, with about 270,000
