@@ -1,0 +1,66 @@
+# Build the Verso manual (docs/verso/build.py) and deploy it to GitHub
+# Pages: https://seahorn.github.io/sea-bed/. The site is
+# docs/verso/_out/html-single, with the line-numbered source pages that
+# build.py bundles; its links are relative, so it works under the
+# /sea-bed/ subpath. Pages must be enabled in the repository settings
+# (source: GitHub Actions) before the deploy job can succeed. Pull
+# requests check the build in ci.yml (job docs); this workflow only
+# deploys.
+name: docs
+
+# Deploys from the public repository only (seahorn/sea-bed): pushes to main,
+# release tags (v*) and manual runs. Elsewhere (the development repository,
+# forks) the jobs are skipped; GitHub Pages needs the public one.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  site:
+    if: github.repository == 'seahorn/sea-bed'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-lean
+      # Read-only use of the cache that the docs job of ci.yml saves.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .lake
+            docs/verso/.lake
+          key: docs-${{ runner.os }}-${{ hashFiles('lean-toolchain', 'docs/verso/lake-manifest.json') }}-${{ github.sha }}
+          restore-keys: |
+            docs-${{ runner.os }}-${{ hashFiles('lean-toolchain', 'docs/verso/lake-manifest.json') }}-
+      - name: Build
+        run: python3 docs/verso/build.py
+      - name: Check
+        run: python3 docs/verso/check.py
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: docs/verso/_out/html-single
+
+  deploy:
+    needs: site
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
