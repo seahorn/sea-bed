@@ -6,6 +6,11 @@ of sea-mlir, the passive form, certificates, what is trusted, and measured
 costs. It explains the ideas and shows the
 statements; it does not walk through the proofs.
 
+The published manual is at <https://seahorn.github.io/sea-bed/>, deployed
+from `main` and from release tags by `.github/workflows/docs.yml`; the
+`docs` job of `.github/workflows/ci.yml` builds and checks it on every
+pull request.
+
 The manual is a Lake package of its own. It requires sea-bed by the
 relative path `../..`, so `lake build` at the repository root neither
 builds nor fetches anything for it.

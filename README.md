@@ -19,9 +19,11 @@ outcomes, not assumptions.
 
 Status: experimental.
 
-The manual in `docs/verso` explains the design: the two embeddings, the
-passive form, certificates and what each path trusts. Build it with
-`python3 docs/verso/build.py`; see `docs/verso/README.md`.
+The manual, at <https://seahorn.github.io/sea-bed/>, explains the design:
+the two embeddings, the passive form, certificates and what each path
+trusts. Its source is in `docs/verso`; build it with
+`python3 docs/verso/build.py` (see `docs/verso/README.md`). The release
+notes are in [docs/Release.md](docs/Release.md).
 
 ## What exists so far
 
@@ -503,7 +505,7 @@ live-ins, plus a term quadratic in the live-ins of a block (about
 0.8 µs times their square, per edge).
 
 `bench/passive/cert.sh <out-dir> <prog.mlir | chain:N>...` times the
-certificate of programs and chains (see the script for `SEA_BIN`, `CHUNK`,
+certificate of programs and chains (see the script for `SEA_BIN`, `MULTI`, `CHUNK`,
 `ASYNC`); run `lake build sea-bed-elab` first.
 
 ## Build
@@ -582,3 +584,13 @@ SEA_BIN=<dir with sea-opt, sea-run, sea-vc> bench/conform/run.py <family-dir> --
 ```
 
 Lean 4.35, no dependencies.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md): the build and checks, Conventional
+Commits, and how changes are published and reviewed.
+
+## License
+
+sea-bed is licensed under the Apache License v2.0 with LLVM Exceptions
+(`Apache-2.0 WITH LLVM-exception`); see [LICENSE](LICENSE).
