@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 The sea-bed Authors
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
 """Run the baselines of the arithmetic benchmarks and write the results table.
 
 For each program `bench/arith/<name>.mlir` (ground truth in its header):

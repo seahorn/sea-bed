@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2026 The sea-bed Authors
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
 import Lean
 import SeaBed.Deep.CertCheck
 import SeaBed.Deep.CertOps

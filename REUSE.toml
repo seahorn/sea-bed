@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 The sea-bed Authors
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# REUSE.toml: licensing of the files that carry no SPDX header of their
+# own (https://reuse.software/spec-3.3/). Every other file carries the
+# two-line SPDX header; `utils/spdx.py --check` checks it, reading the
+# paths below as its exclusions.
+version = 1
+
+# Markdown, YAML and JSON data and configuration, sea programs (test and
+# benchmark inputs), the Lean toolchain pins and the license file.
+[[annotations]]
+path = [
+  "**.md",
+  "**.yaml",
+  "**.yml",
+  "**.json",
+  "**.mlir",
+  "**lean-toolchain",
+  "LICENSE",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 The sea-bed Authors"
+SPDX-License-Identifier = "Apache-2.0 WITH LLVM-exception"

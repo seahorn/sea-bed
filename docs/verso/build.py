@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 The sea-bed Authors
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
 """Build the sea-bed manual: check the pins, build, render, bundle the sources.
 
 Usage (from any directory): python3 docs/verso/build.py

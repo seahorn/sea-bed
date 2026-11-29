@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-FileCopyrightText: 2026 The sea-bed Authors
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
 # Time the manual elaborator of the passive form on sea programs.
 #
 # Usage: SEA_BIN=<dir with sea-opt> bench/passive/scale.sh <out-dir> <prog.mlir>...

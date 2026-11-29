@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2026 The sea-bed Authors
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
 import Std.Data.HashMap
 import Std.Data.HashSet
 import SeaBed.Deep.Passive

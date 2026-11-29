@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 The sea-bed Authors
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
 """Inputs that reach the checks of a program, for run.py --reach.
 
 Most fuzz runs of a benchmark program end at an assume near the start: the

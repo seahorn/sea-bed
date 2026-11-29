@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 The sea-bed Authors
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
 """Conformance of generated shallow programs with sea-run.
 
 For each program of a benchmark family (default: the vcc family of

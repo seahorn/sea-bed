@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 The sea-bed Authors
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
 """Check the rendered manual. Run after build.py.
 
   1. every local link of the site has a target: fragments of the page, and

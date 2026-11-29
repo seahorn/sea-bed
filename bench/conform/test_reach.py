@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 The sea-bed Authors
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
 """Unit tests of the witness translation of reach.py (no sea-mlir tools
 needed): python3 bench/conform/test_reach.py"""
 

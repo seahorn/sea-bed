@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-FileCopyrightText: 2026 The sea-bed Authors
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
 # Time the certificate of sea programs (one block ending in halt) and of
 # add chains: the shallow term and the kernel-checked proof that it is the
 # program's outcome (SeaBed/Deep/CertElab.lean).
