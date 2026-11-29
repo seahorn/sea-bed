@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2026 The sea-bed Authors
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# Python checks of utils/, bench/ and docs/verso: `ruff check`
+# (.pre-commit-config.yaml pins the version). Errors and likely bugs only;
+# no formatter.
+target-version = "py311"
+
+[lint]
+select = ["E", "F", "W"]
+ignore = [
+  "E501",   # line length: long strings and comments stay
+  "E731",   # lambda assignment: short local helpers read better as lambdas
+  "E741",   # `l` as a name (a line of text): readable in context
+]

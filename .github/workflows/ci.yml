@@ -1,0 +1,128 @@
+# The checks GitHub runs on every pull request and every push to main:
+#   lint     .pre-commit-config.yaml on every file (`just lint`), and the
+#            fixture tests of the privacy check and the publish script
+#   commits  Conventional Commits (.commitlintrc.yml), header <= 72
+#   build    `lake build` (the library, the examples and the tests in
+#            SeaBed/Tests), the executables, a smoke run of each, and the
+#            bench checks that need neither sea-mlir nor a solver
+#   docs     the Verso manual builds and its rendered site checks
+#            (docs/verso/build.py, docs/verso/check.py)
+# These are the required checks. The certificate corpus gate (bench/,
+# sea-mlir and sea-mlir-bench needed) runs locally before a release
+# (docs/Release.md).
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install pre-commit
+        run: python -m pip install pre-commit==4.7.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}
+      - name: pre-commit
+        run: pre-commit run --all-files --show-diff-on-failure --color=always
+      - name: privacy-check fixtures
+        run: python utils/tests/privacy-check.py utils/privacy-check.py
+      - name: publish fixtures (local repositories only)
+        run: python utils/tests/publish.py utils/publish.py
+
+  commits:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: wagoid/commitlint-github-action@b948419dd99f3fd78a6548d48f94e3df7f6bf3ed # v6.2.1
+        with:
+          configFile: .commitlintrc.yml
+          helpURL: https://www.conventionalcommits.org/en/v1.0.0/
+
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-lean
+      # Lake rebuilds what changed since the restored build (it compares
+      # hashes of the inputs), so an older cache of the same toolchain helps.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .lake
+          key: lake-${{ runner.os }}-${{ hashFiles('lean-toolchain', 'lake-manifest.json') }}-${{ github.sha }}
+          restore-keys: |
+            lake-${{ runner.os }}-${{ hashFiles('lean-toolchain', 'lake-manifest.json') }}-
+      - name: Build the library, the examples and the tests
+        run: lake build
+      - name: Build the executables
+        run: lake build sea-bed-gen sea-bed-run sea-bed-elab
+      - name: Smoke run of the executables
+        run: |
+          set -euo pipefail
+          prog=SeaBed/Tests/cert_join.mlir
+          out="$RUNNER_TEMP/smoke"
+          mkdir -p "$out"
+          expect='status: assert-failed (SeaBed.Outcome.failed 0)'
+          .lake/build/bin/sea-bed-run "$prog" | tee "$out/run.txt"
+          grep -qxF "$expect" "$out/run.txt"
+          .lake/build/bin/sea-bed-run --passive "$prog" | tee "$out/passive.txt"
+          grep -qxF 'passive: runs 1 mismatches 0' "$out/passive.txt"
+          .lake/build/bin/sea-bed-gen "$prog" "$out/Prog.lean"
+          lake env lean "$out/Prog.lean" | tee "$out/gen.txt"
+          grep -qxF "$expect" "$out/gen.txt"
+          .lake/build/bin/sea-bed-gen --passive "$prog" "$out/Passive.lean"
+          lake env .lake/build/bin/sea-bed-elab "$out/Passive.lean"
+      - name: bench checks without sea-mlir (reach.py unit tests)
+        run: python3 bench/conform/test_reach.py
+
+  docs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-lean
+      # The manual's package (Verso and its dependencies, fetched by the
+      # pinned docs/verso/lake-manifest.json) and the sea-bed modules it
+      # imports, built in the root .lake.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .lake
+            docs/verso/.lake
+          key: docs-${{ runner.os }}-${{ hashFiles('lean-toolchain', 'docs/verso/lake-manifest.json') }}-${{ github.sha }}
+          restore-keys: |
+            docs-${{ runner.os }}-${{ hashFiles('lean-toolchain', 'docs/verso/lake-manifest.json') }}-
+      - name: Build the manual
+        run: python3 docs/verso/build.py
+      - name: Check the rendered site
+        run: python3 docs/verso/check.py

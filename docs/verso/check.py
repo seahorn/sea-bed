@@ -13,7 +13,6 @@
      from what Lean prints fails to elaborate.
 """
 import subprocess
-import sys
 import tempfile
 from html.parser import HTMLParser
 from pathlib import Path

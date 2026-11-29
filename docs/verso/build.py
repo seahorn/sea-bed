@@ -22,7 +22,6 @@ import json
 import re
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 doc = Path(__file__).resolve().parent

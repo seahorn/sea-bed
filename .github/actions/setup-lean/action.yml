@@ -1,0 +1,28 @@
+# Install elan, the Lean toolchain manager, from a pinned release checked
+# by its SHA-256. elan then installs the toolchain named by lean-toolchain
+# on the first `lake` or `lean` call. Used by the build and docs jobs of
+# ci.yml and by docs.yml; needs the repository checked out first.
+name: setup-lean
+description: Install elan (pinned); the toolchain comes from lean-toolchain
+runs:
+  using: composite
+  steps:
+    - name: Install elan 4.4.0
+      shell: bash
+      run: |
+        set -euo pipefail
+        dir="$RUNNER_TEMP/elan-init"
+        mkdir -p "$dir"
+        curl --fail --silent --show-error --location \
+          https://github.com/leanprover/elan/releases/download/v4.4.0/elan-x86_64-unknown-linux-gnu.tar.gz \
+          --output "$dir/elan.tar.gz"
+        printf '%s  %s\n' \
+          0e8250aa2be86c7af929ade68db617af9edc8b9ccf6eaf5ece228250d0d032e2 \
+          "$dir/elan.tar.gz" | sha256sum --check
+        tar -xzf "$dir/elan.tar.gz" -C "$dir" elan-init
+        "$dir/elan-init" -y --no-modify-path --default-toolchain none
+        echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+    - name: Install the toolchain of lean-toolchain
+      shell: bash
+      run: |
+        lake --version
