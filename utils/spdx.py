@@ -47,6 +47,7 @@ RULES = [
     ("justfile", "#", "top"),
     ("utils/hooks/*", "#", "top"),
     ("**.gitignore", "#", "top"),
+    ("**.css", ("/*", "*/"), "top"),
 ]
 
 

@@ -1,0 +1,43 @@
+/* SPDX-FileCopyrightText: 2026 The sea-bed Authors */
+/* SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception */
+
+/*
+ * The manual in the look of the sea-mlir documentation
+ * (sea-mlir docs/stylesheets/extra.css, light scheme). Only Verso's
+ * --verso-* custom properties are set; check.py fails when Verso stops
+ * using one of them. Verso v4.35.0 has no dark mode, so neither has this.
+ *
+ * Fonts: sea-mlir's Inter and JetBrains Mono when installed, else the
+ * system's; nothing is loaded from a font service.
+ */
+:root {
+  --verso-text-font-family: Inter, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --verso-structure-font-family: var(--verso-text-font-family);
+  --verso-code-font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --verso-text-color: #16191e;
+  --verso-structure-color: #16191e;
+  --verso-code-color: #23272e;
+  --verso-link-color: #3d6488;
+
+  --verso-selected-color: #e6edf4;
+  --verso-code-hover-bg-color: #e6edf4;
+
+  --verso-toc-background-color: #ffffff;
+  --verso-toc-border-color: #e4e6ea;
+  --verso-toc-resize-handle-color: #8b919b;
+
+  --verso-tooltip-color: #16191e;
+  --verso-tooltip-bg-color: #f5f6f8;
+  --verso-tooltip-border-color: #e4e6ea;
+  --verso-tooltip-separator-color: #e4e6ea;
+}
+
+/*
+ * Verso v4.35.0 uses --verso-link-color only for focus outlines; prose
+ * links keep the browser's blue. Verso's own link rules (table of
+ * contents, code, permalinks) have class or id selectors and win.
+ */
+a {
+  color: var(--verso-link-color);
+}
