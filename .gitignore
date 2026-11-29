@@ -1,2 +1,4 @@
 /.lake
 __pycache__/
+# Private regexes of the privacy check (utils/privacy-check.py); never tracked
+/.privacy-terms
