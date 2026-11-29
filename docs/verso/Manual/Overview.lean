@@ -21,6 +21,14 @@ about. To prove a property of a sea program in a proof assistant, or to check
 that a tool treats an op correctly, we need the meaning of a program as a
 mathematical object. sea-bed supplies that object in Lean 4.
 
+sea-mlir's documentation is at
+[seahorn.github.io/sea-mlir](https://seahorn.github.io/sea-mlir/), and its
+[dialect reference](https://seahorn.github.io/sea-mlir/reference/dialect/)
+describes every op in prose. A reader who comes from there and wants the
+meaning of an op can go straight to
+{ref "sea-dialect"}[The sea dialect in Lean], which maps each op that sea-bed
+covers to its Lean definition.
+
 # Two embeddings
 
 sea-bed gives the semantics twice, and connects the two by theorems.
@@ -97,7 +105,10 @@ outcome of the deep program.
 
 The chapters follow the picture. The first two describe the semantics: the
 monad, the outcomes and the memory model of the shallow embedding, then the
-data types and the denotation of the deep one. The next two describe how
+data types and the denotation of the deep one. The third reads the semantics
+from the side of sea-mlir: which part of the dialect sea-bed covers, the
+definition of each op, and how the definitions are tested against `sea-run`.
+The next two describe how
 sea-bed handles large programs: the passive form, and certificates. A
 chapter on trust lists, for each path through the picture, what a reader
 must believe. The last chapter gives measured costs, limits and the commands
@@ -119,6 +130,9 @@ describes; the links open a copy of the file bundled with the manual.
 *
   * The deep embedding
   * `SeaBed/Deep/Syntax`, `Parse`, `Check`, `Core`, `Denote`; `bench/conform`
+*
+  * The sea dialect in Lean
+  * `SeaBed/Shallow/Ops`, `MemOps`, `SeaBed/Deep/Check`; `SeaBed/Tests/DeepOps`
 *
   * Large programs
   * `SeaBed/Shallow/Guards`, `SeaBed/Deep/Passive`, `PassiveSound`, `PassivePrint`, `PassiveElab`

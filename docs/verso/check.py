@@ -4,7 +4,8 @@
   1. every local link of the site has a target: fragments of the page, and
      the bundled source pages;
   2. the declarations the manual is built around are rendered from the
-     library (their names occur as bindings in the page);
+     library (their names occur as bindings in the page), and the anchors
+     that other sites link to exist;
   3. the expected outputs are live: a document whose expected output differs
      from what Lean prints fails to elaborate.
 """
@@ -29,6 +30,14 @@ RENDERED = [
     'SeaBed.Deep.Cert.single_halt', 'SeaBed.Deep.Cert.RunsFrom',
     'SeaBed.Deep.Cert.block_run', 'SeaBed.Deep.Cert.cert_of_entry',
     'SeaBed.Deep.Cert.Check.checkBuilt',
+    'SeaBed.Sea.assume', 'SeaBed.Sea.ptrCmp', 'SeaBed.Sea.ptrDeref', 'SeaBed.Deep.BoolK',
+]
+
+# Section tags that the sea-mlir documentation links to
+# (https://seahorn.github.io/sea-bed/#<tag>); renaming one breaks those links.
+ANCHORS = [
+    'sea-dialect', 'sea-dialect-scope', 'sea-dialect-reading', 'sea-dialect-map',
+    'sea-dialect-ub', 'sea-dialect-contrast', 'sea-dialect-conformance',
 ]
 
 MISMATCH = '''import VersoManual
@@ -95,6 +104,9 @@ def main():
     for name in RENDERED:
         if f'const-{name}"' not in text:
             fail(f'not rendered from the library: {name}')
+    for anchor in ANCHORS:
+        if anchor not in page.ids:
+            fail(f'missing anchor: #{anchor}')
     with tempfile.TemporaryDirectory(prefix='sea-bed-manual-') as tmp:
         bad = Path(tmp) / 'Mismatch.lean'
         bad.write_text(MISMATCH)
@@ -103,7 +115,7 @@ def main():
         if result.returncode == 0 or "Didn't match" not in result.stdout:
             fail('a wrong expected output was accepted:\n' + result.stdout + result.stderr)
     print(f'check: {sources} source links, {len(RENDERED)} rendered declarations, '
-          'wrong expected output rejected')
+          f'{len(ANCHORS)} anchors, wrong expected output rejected')
 
 
 if __name__ == '__main__':

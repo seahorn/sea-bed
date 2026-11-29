@@ -2,6 +2,7 @@ import VersoManual
 import Manual.Overview
 import Manual.Shallow
 import Manual.Deep
+import Manual.Dialect
 import Manual.Passive
 import Manual.Cert
 import Manual.Trust
@@ -19,6 +20,8 @@ shortTitle := "sea-bed"
 {include 1 Manual.Shallow}
 
 {include 1 Manual.Deep}
+
+{include 1 Manual.Dialect}
 
 {include 1 Manual.Passive}
 
