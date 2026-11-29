@@ -1,21 +1,49 @@
-# sea-bed
+<p align="center">
+  <img src="docs/assets/banner.svg" alt="sea-bed: the sea dialect in Lean" width="640">
+</p>
 
-Lean semantics for the `sea` MLIR dialect of
-[sea-mlir](https://github.com/seahorn/sea-mlir).
+<p align="center">
+  <b>A formal, readable semantics of sea-mlir's <code>sea</code> dialect, in Lean.</b><br>
+  Shallow and deep embeddings · passive form · certifying compiler · conformance with sea-run
+</p>
 
-- **Shallow embedding** (`SeaBed/Shallow`): each sea program is readable
+<p align="center">
+  <a href="https://seahorn.github.io/sea-bed/"><img src="https://img.shields.io/badge/docs-seahorn.github.io%2Fsea--bed-blue" alt="Documentation"></a>
+  <a href="https://github.com/seahorn/sea-bed/actions/workflows/ci.yml"><img src="https://github.com/seahorn/sea-bed/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0%20WITH%20LLVM--exception-green" alt="License: Apache-2.0 WITH LLVM-exception"></a>
+  <a href="https://github.com/seahorn/sea-mlir"><img src="https://img.shields.io/badge/semantics%20of-sea--mlir-lightgrey" alt="sea-mlir"></a>
+</p>
+
+---
+
+sea-bed gives the `sea` MLIR dialect of
+[sea-mlir](https://github.com/seahorn/sea-mlir) a semantics in Lean. It
+explains what a sea program means in a way that is fully formal, yet not
+tangled in the C++ of sea-mlir's interpreter `sea-run`: the meaning of each
+op is a few lines of Lean, with its undefined behavior and its outcomes
+(a failed assert, a memory error, a blocked path) written out. The manual
+chapter [The sea dialect in Lean](https://seahorn.github.io/sea-bed/#sea-dialect)
+walks through the ops for readers of sea-mlir.
+
+sea-run remains the reference semantics; sea-bed is checked against it by
+running both on a corpus of programs and comparing the outcomes. On top of
+the semantics, sea-bed has:
+
+- **a shallow embedding** (`SeaBed/Shallow`): each sea program is readable
   `do` code in a small monad (nondeterminism, `assume`, `assert`, memory).
-  It runs, so it can be compared with the reference interpreter `sea-run`,
-  and Lean's `vcgen` tactic generates its verification conditions.
-- **Deep embedding** (`SeaBed/Deep`): an AST of imported sea programs and a
-  denotation into the shallow embedding.
+  It runs, so it can be compared with `sea-run`, and Lean's `vcgen` tactic
+  generates its verification conditions;
+- **a deep embedding** (`SeaBed/Deep`): an AST of imported sea programs and
+  a denotation into the shallow embedding;
+- **a passive form** and **a certifying compiler**: for a loop-free
+  program, the compiler produces a shallow term with a kernel-checked
+  proof that the term has the program's outcome.
 
-The reference semantics is that of `sea-run`, with one exception: memory is
-version-indexed (a load reads the version it is given, as in sea-vc); sea-run
-reads the current contents and agrees when no earlier version is read after a
-clobber. Programs are abstract:
-pointers are (object, offset) pairs, and memory-safety violations are
-outcomes, not assumptions.
+sea-bed follows sea-run with one exception: memory is version-indexed (a
+load reads the version it is given, as in sea-vc); sea-run reads the
+current contents and agrees when no earlier version is read after a
+clobber. Programs are abstract: pointers are (object, offset) pairs, and
+memory-safety violations are outcomes, not assumptions.
 
 Status: experimental.
 
