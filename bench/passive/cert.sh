@@ -54,10 +54,22 @@ for f in "$@"; do
   echo "$name:"
   /usr/bin/time -f "  sea-bed-elab: %e s, %M KB" lake env .lake/build/bin/sea-bed-elab \
     "$out/${name}_cert.lean" | tee "$out/${name}_cert.out"
-  axioms=$(sed -n "s/^'C\.cert' depends on axioms: \[\(.*\)\]$/\1/p" "$out/${name}_cert.out")
-  extra=$(printf '%s\n' "$axioms" | tr -d ' ' | tr ',' '\n' \
-    | grep -vxE 'propext|Classical\.choice|Quot\.sound' || true)
-  if ! grep -qE "^'C\.cert' (depends on axioms: |does not depend on any axioms)" "$out/${name}_cert.out" || [ -n "$extra" ]; then
+  # Lean wraps a long axiom list over several lines: join them first. An
+  # axiom list that is present but does not parse fails, as does a missing
+  # line or an axiom outside the standard three.
+  res="$out/${name}_cert.out"
+  if grep -q "^'C\.cert' depends on axioms: " "$res"; then
+    axioms=$(tr '\n' ' ' < "$res" \
+      | sed -n "s/.*'C\.cert' depends on axioms: \[\([^]]*\)\].*/\1/p" | tr -d ' ')
+    extra=$(printf '%s\n' "$axioms" | tr ',' '\n' \
+      | grep -vxE 'propext|Classical\.choice|Quot\.sound' || true)
+    ok=$([ -n "$axioms" ] && [ -z "$extra" ] && echo 1 || echo 0)
+  elif grep -q "^'C\.cert' does not depend on any axioms" "$res"; then
+    ok=1
+  else
+    ok=0
+  fi
+  if [ "$ok" != 1 ]; then
     echo "cert.sh: $name: no certificate with the standard axioms only" >&2
     exit 1
   fi
