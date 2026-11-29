@@ -8,7 +8,8 @@
 version = 1
 
 # Markdown, YAML and JSON data and configuration, sea programs (test and
-# benchmark inputs), the Lean toolchain pins and the license file.
+# benchmark inputs), the Lean toolchain pins, the license file and the
+# images of docs/assets (the logo and the banner).
 [[annotations]]
 path = [
   "**.md",
@@ -18,6 +19,7 @@ path = [
   "**.mlir",
   "**lean-toolchain",
   "LICENSE",
+  "docs/assets/*.svg",
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 The sea-bed Authors"
