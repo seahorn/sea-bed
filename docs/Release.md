@@ -131,9 +131,9 @@ Cost, as measured on the corpus with 4 parallel jobs (`-P 4`): all 843
 programs certify, each with only `propext`, `Classical.choice` and
 `Quot.sound`, in about 14 minutes of wall time. The kernel time summed
 over the programs is about 1,500 s, and their wall times sum to about
-3,200 s. The largest program (the nki gather N512 program) takes about
-86 s of wall time and 3 GB of memory; each job needs up to about 3 GB,
-so `-P 4` needs about 12 GB.
+3,200 s. The largest program (an nki gather program of about 270,000
+ops) takes about 86 s of wall time and 3 GB of memory; each job needs up
+to about 3 GB, so `-P 4` needs about 12 GB.
 
 ## Making a release
 

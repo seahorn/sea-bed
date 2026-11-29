@@ -19,8 +19,8 @@
 sea-bed gives the `sea` MLIR dialect of
 [sea-mlir](https://github.com/seahorn/sea-mlir) a semantics in Lean. It
 explains what a sea program means in a way that is fully formal, yet not
-tangled in the C++ of sea-mlir's interpreter `sea-run`: the meaning of each
-op is a few lines of Lean, with its undefined behavior and its outcomes
+tangled in the C++ of sea-mlir's interpreter `sea-run`: the meaning of most
+ops is a few lines of Lean, with its undefined behavior and its outcomes
 (a failed assert, a memory error, a blocked path) written out. The manual
 chapter [The sea dialect in Lean](https://seahorn.github.io/sea-bed/#sea-dialect)
 walks through the ops for readers of sea-mlir.
