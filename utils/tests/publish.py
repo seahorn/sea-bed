@@ -241,11 +241,6 @@ sys.exit(code)
             code=code,
         )
     git("push", "-q", "public", clean + ":refs/heads/main")
-    git(
-        "config",
-        "url." + remote.as_uri() + ".insteadOf",
-        "https://github.com/seahorn/sea-bed.git",
-    )
     run(
         "--pre-push",
         "public",
