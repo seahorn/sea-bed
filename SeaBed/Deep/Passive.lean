@@ -404,6 +404,8 @@ def PassiveProg.runBlocks (p : PassiveProg) (mode : Mode) (o : Oracle) :
             if b then p.runBlocks mode o fuel tb (p.enter tb ta env) t
             else p.runBlocks mode o fuel fb (p.enter fb fa env) t
           | _ => .error .stuck
+        -- the passive form covers loop-free programs (`passivize_sound`)
+        | .loop .. | .next .. | .exit .. => .error .stuck
 
 /-- The outcome of a run from the entry block with table `t`, in a mode. -/
 def PassiveProg.outcomeIn (p : PassiveProg) (mode : Mode) (o : Oracle) (t : ObjTable) :

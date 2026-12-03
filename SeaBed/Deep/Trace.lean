@@ -2,6 +2,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 import SeaBed.Shallow.Memory
+import SeaBed.Shallow.Loop
 import SeaBed.Deep.Inputs
 
 /-!
@@ -163,6 +164,49 @@ compile-time difference was measured on vcc. -/
 instance : Monad SeaTr where
   pure := SeaTr.pure
   bind := SeaTr.bind
+
+/-- `Sea.loopFromTR` with the trace: iteration `n` runs the body on the
+oracle shifted by `[.iter n]`, and the log goes on across iterations. -/
+def loopFromTR {X S E : Type} (body : X → S → SeaTr (LoopStep S E)) (x : X) :
+    (fuel n : Nat) → S → Oracle → ObjTable → TraceLog → Except Outcome (E × ObjTable) × TraceLog
+  | 0, _, _, _, _, l => (.error .blocked, l)
+  | fuel + 1, n, s, o, t, l =>
+    match body x s (o.shift [.iter n]) t l with
+    | (.ok (.next s', t'), l') => loopFromTR body x fuel (n + 1) s' o t' l'
+    | (.ok (.exit e, t'), l') => (.ok (e, t'), l')
+    | (.error e, l') => (.error e, l')
+
+/-- `Sea.loop` with the trace: at most `fuel` iterations, then `blocked`. -/
+def loop {X S E : Type} (fuel : Nat) (body : X → S → SeaTr (LoopStep S E)) (x : X) (s0 : S) :
+    SeaTr E :=
+  fun o t l => loopFromTR body x fuel 0 s0 o t l
+
+/-- The trace does not change the loop's run, when it does not change
+the body's. -/
+theorem loopFromTR_fst {X S E : Type} (body : X → S → SeaTr (LoopStep S E))
+    (body' : X → S → Sea (LoopStep S E)) (h : ∀ x s o t l, (body x s o t l).1 = body' x s o t)
+    (x : X) : ∀ (fuel n : Nat) (s : S) (o : Oracle) (t : ObjTable) (l : TraceLog),
+      (loopFromTR body x fuel n s o t l).1 = Sea.loopFromTR body' x fuel n s o t := by
+  intro fuel
+  induction fuel with
+  | zero => intros; rfl
+  | succ fuel ih =>
+    intro n s o t l
+    simp only [loopFromTR, Sea.loopFromTR]
+    have hb := h x s (o.shift [.iter n]) t l
+    revert hb
+    cases body x s (o.shift [.iter n]) t l with
+    | mk r l' =>
+      intro hb
+      simp only at hb
+      subst hb
+      cases body' x s (o.shift [.iter n]) t with
+      | error e => rfl
+      | ok r =>
+        obtain ⟨a, t'⟩ := r
+        cases a with
+        | next s' => exact ih ..
+        | exit e => rfl
 
 end SeaTr
 

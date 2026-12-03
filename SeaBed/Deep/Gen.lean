@@ -2,6 +2,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 import SeaBed.Deep.Syntax
+import SeaBed.Deep.Regions
 import Std.Data.HashMap
 import Std.Data.HashSet
 
@@ -22,7 +23,8 @@ written as `do` code over the shallow embedding, following the recipe of
   with a tail call in each branch; `sea.halt` is `pure ()`.
 * Blocks are emitted in reverse topological order (every block after the
   blocks it branches to), so each `def` only refers to earlier ones. A
-  program with a loop is not handled (sea-vc checks loop-free programs).
+  cycle of blocks (a CFG loop) is not handled; a `sea.loop` is (see
+  `genProgram`, "Loops"), its body blocks emitted as defs of their own.
 * Every join (a block with several predecessors) gets its contract as a
   statement, `bbN_spec : Prop`, with the default precondition `bbN_pre`
   of the recipe. The statement is not proved here.
@@ -404,7 +406,10 @@ def succsOf (op : Op) : GenM (Array (String × Array String)) := do
     let t := op.operands.extract 1 (1 + nt)
     let f := op.operands.extract (1 + nt) op.operands.size
     return #[(op.successors[0]?.getD "?", t), (op.successors[1]?.getD "?", f)]
-  | "sea.halt" | "sea.unreachable" => return #[]
+  | "sea.halt" | "sea.unreachable" | "sea.loop.next" | "sea.loop.exit" => return #[]
+  -- the exits of a sea.loop: no values are passed from this block (the
+  -- loop's `sea.loop.exit` passes them)
+  | "sea.loop" => return op.successors.map (·, #[])
   | n => problem s!"unsupported terminator {n}"; return #[]
 
 def blockInfo (b : Block) : GenM BlockInfo := do
@@ -580,6 +585,53 @@ structure GenResult where
   blocks : Nat
   joins : Nat
 
+/-- The ops that sea-mlir's verifier refuses in a `sea.loop` body: they
+create or name an object (PureLoops.md, section 1), or end the run. -/
+def forbiddenInLoop : List String :=
+  ["sea.alloca", "sea.malloc", "sea.ptr.nondet", "sea.global", "sea.segment", "sea.halt",
+   "sea.unreachable"]
+
+/-- The Lean type of a tuple of values of the types `ts`, as `Kinds.T`
+nests it: `Unit`, the one type, or `A × B × C`. -/
+def tupleTy (ts : Array Ty) : String :=
+  match ts.toList with
+  | [] => "Unit"
+  | [t] => (leanTy t).getD "?"
+  | ts => " × ".intercalate (ts.map fun t => (leanTy t).getD "?")
+
+/-- The Lean type of a loop's exits, as `Exits.T` nests it: `Empty`, the
+one exit's tuple, or `A ⊕ B ⊕ C`. -/
+def exitsTy (es : Array (Array Ty)) : String :=
+  match es.toList with
+  | [] => "Empty"
+  | [e] => tupleTy e
+  | es => " ⊕ ".intercalate (es.map fun e => match e.toList with
+      | [] | [_] => tupleTy e
+      | _ => s!"({tupleTy e})")
+
+/-- The tuple of the values `vs`, as Lean writes it. -/
+def tupleExpr (vs : Array String) : String :=
+  match vs.toList with
+  | [] => "()"
+  | [v] => v
+  | vs => "(" ++ ", ".intercalate vs ++ ")"
+
+/-- Component `i` of a tuple variable `v` of `n` components. -/
+def tupleComp (v : String) (n i : Nat) : String :=
+  if n ≤ 1 then v
+  else String.join (List.replicate i ".2") |> (v ++ ·) |> fun s => if i + 1 < n then s ++ ".1" else s
+
+/-- Exit `j` of `n` with the value `e`, as `Exits.T` injects it. -/
+def exitInj (n j : Nat) (e : String) : String :=
+  if n ≤ 1 then e
+  else
+    let inner := if j + 1 < n then s!".inl {e}" else s!".inr {e}"
+    let depth := if j + 1 < n then j else n - 2
+    (List.range depth).foldl (fun acc _ => s!".inr ({acc})") inner
+
+/-- The pattern of exit `j` of `n` (`n ≥ 2`), binding `v`. -/
+def exitPat (n j : Nat) : String := exitInj n j "v"
+
 /-- Generate the Lean file of a program. `modName` is the namespace of
 the program's definitions.
 
@@ -615,74 +667,157 @@ compiler, whose cost on a `do` block is about its length times the
 number of values that stay live across it: the values the def only
 passes on (`v1 ... v900` above) are then captured once, by `k`, and no
 longer by the closure of every statement (see `Sea.cont`). The default
-is off; the join contracts read the block's statements, not `k`. -/
+is off; the join contracts read the block's statements, not `k`.
+
+## Loops
+
+A program with `sea.loop` ops (`SeaBed.Deep.Regions`) is written with
+`Sea.loop` (`SeaBed.Shallow.Loop`). Every def then takes the loop fuel
+`fuel : Nat` first, the iterations each loop may run, and passes it on.
+The blocks of the body of loop `k` are defs `loop<k>_<label>` that
+compute one iteration, a `Sea (LoopStep S E)`: the state `S` is the
+tuple of the `iter` types (`BitVec 32 × Mem`), and the exits `E` the sum
+of the exits' tuples (`BitVec 32 ⊕ Unit`), as `SeaBed.Deep.Kinds.T` and
+`SeaBed.Deep.Exits.T` nest them. `sea.loop.next` is `pure (.next s)`,
+`sea.loop.exit j` is `pure (.exit e)` with `e` injected into exit `j`.
+A block that ends in `sea.loop` runs
+
+    let e : E ← Sea.loop fuel (fun x s => loop<k>_<head> fuel s.1 s.2 x) ins iter
+
+and continues at the exit `e` names, with its values. The `#eval`s run
+the program with `loopFuel` (`sea-bed-gen --loop-fuel`). In trace mode
+the loop is `SeaTr.loop`; the values a loop binds to its head's
+arguments are logged on entry and at each `sea.loop.next`, as sea-run
+logs them. -/
 def genProgram (p : Program) (modName : String) (trace : Bool := false) (split : Nat := 0)
-    (tailClosure : Bool := false) : GenResult := Id.run do
+    (tailClosure : Bool := false) (loopFuel : Nat := 1000000) : GenResult := Id.run do
+  let flat := flatten p
+  let hasLoops := !flat.loops.isEmpty
+  let fuelArgs : Array String := if hasLoops then #["fuel"] else #[]
   let act : GenM (Option String × Nat × Nat) := do
+    for m in flat.problems do problem m
     let mut infos : Std.HashMap String BlockInfo := {}
-    for b in p.blocks do
-      infos := infos.insert b.label (← blockInfo b)
+    for r in flat.regions do
+      for b in r.blocks do
+        infos := infos.insert b.label (← blockInfo b)
     let some entry := p.blocks[0]? | problem "a program without blocks"; return (none, 0, 0)
     -- check the types
     for (v, t) in (← get).types.toList do
       if (leanTy t).isNone then problem s!"value %{v} of unsupported type {t}"
-    let order ← match postorder infos entry.label with
-      | .ok o => pure o
-      | .error m => do problem m; pure #[]
+    -- the order of each region, and the reachable blocks; a region is
+    -- reachable when its loop's block is (parents come before children)
+    let mut orders : Array (Array String) := #[]
+    let mut reach : Std.HashSet String := {}
+    let mut ok := true
+    for r in flat.regions do
+      let live := match r.loop with
+        | none => true
+        | some k => reach.contains (flat.loops[k]!).block
+      let some e := r.blocks[0]? | orders := orders.push #[]; continue
+      if !live then orders := orders.push #[]; continue
+      match postorder infos e.label with
+      | .ok o =>
+        orders := orders.push o
+        for l in o do reach := reach.insert l
+      | .error m =>
+        problem m
+        ok := false
+        orders := orders.push #[]
+        for b in r.blocks do reach := reach.insert b.label
+    let order := orders.flatten
+    -- after a loop, translate every block, so that all the problems are
+    -- reported at once
+    if !ok then
+      for r in flat.regions do
+        for b in r.blocks do reach := reach.insert b.label
+    -- the region of each block
+    let mut regionOf : Std.HashMap String Nat := {}
+    for (r, rid) in flat.regions.zipIdx do
+      for b in r.blocks do regionOf := regionOf.insert b.label rid
     -- predecessor counts over reachable blocks
     let mut preds : Std.HashMap String Nat := {}
     for l in order do
       for (s, _) in (infos.get! l).succs do
         preds := preds.insert s (preds.getD s 0 + 1)
-    -- free values, in reverse topological order
+    -- free values, in reverse topological order, region by region
     let mut free : Std.HashMap String (Array String) := {}
-    for l in order do
-      let bi := infos.get! l
-      let mut fs : Std.HashSet String := {}
-      for v in bi.uses do
-        if !bi.defs.contains v then fs := fs.insert v
-      for (s, _) in bi.succs do
-        for v in free.getD s #[] do
+    for o in orders do
+      for l in o do
+        let bi := infos.get! l
+        let mut fs : Std.HashSet String := {}
+        for v in bi.uses do
           if !bi.defs.contains v then fs := fs.insert v
-      free := free.insert l (sortNames fs.toArray)
+        for (s, _) in bi.succs do
+          for v in free.getD s #[] do
+            if !bi.defs.contains v then fs := fs.insert v
+        free := free.insert l (sortNames fs.toArray)
     if !(free.getD entry.label #[]).isEmpty then
       problem s!"the entry block uses undefined values {free.getD entry.label #[]}"
+    for (lp, k) in flat.loops.zipIdx do
+      if !(free.getD lp.head #[]).isEmpty then
+        problem s!"the body of loop {k} uses values defined outside it: {free.getD lp.head #[]}"
+    -- the loop each head belongs to
+    let mut headOf : Std.HashMap String Nat := {}
+    for (lp, k) in flat.loops.zipIdx do headOf := headOf.insert lp.head k
+    let types0 := (← get).types
+    let tyOfV (v : String) : Ty := types0.getD v (.other "?")
+    -- the types of a loop's state, inputs and exits
+    let stateTys (k : Nat) : Array Ty :=
+      let lp := flat.loops[k]!
+      lp.op.operands.extract 0 lp.nIter |>.map tyOfV
+    let exitTys (k : Nat) : Array (Array Ty) :=
+      (flat.loops[k]!).exits.map fun l => match infos.get? l with
+        | some bi => bi.block.args.map (·.2)
+        | none => #[]
+    -- the head's arguments, with their locations
+    let headArgs (k : Nat) : Array ((String × Ty) × String) :=
+      match infos.get? (flat.loops[k]!).head with
+      | some bi => bi.block.args.zip (bi.block.argLocs.map locText)
+      | none => #[]
     -- statements, in program order so that asserts are numbered in order
     let mut stmts : Std.HashMap String (Array Stmt) := {}
     -- the values each statement uses and defines, for `splitBlock`
     let mut vals : Std.HashMap String (Array (Array String × Array String)) := {}
-    -- after a loop, `order` is empty: translate every block, so that all
-    -- the problems are reported at once
-    let reach : Std.HashSet String :=
-      Std.HashSet.ofArray (if order.isEmpty then p.blocks.map (·.label) else order)
-    for b in p.blocks do
-      if !reach.contains b.label then continue
-      let mut ss := #[]
-      let mut vs := #[]
-      if trace then
-        -- sea-run binds the integer arguments first, then the pointers
-        let args := b.args.zip (b.argLocs.map locText)
-        for ((n, _), l) in args.filter (fun ((_, t), _) => t matches .int _) ++
-            args.filter (fun ((_, t), _) => t matches .ptr _) do
-          ss := ss.push (.observe l (valName n))
-          vs := vs.push (#[n], #[])
-      for op in b.ops.pop do
-        let st ← opStmt op
-        ss := ss.push (if trace then st.traced (locText op.loc) else st)
-        vs := vs.push (op.operands, op.results)
-      stmts := stmts.insert b.label ss
-      vals := vals.insert b.label vs
+    for r in flat.regions do
+      for b in r.blocks do
+        if !reach.contains b.label then continue
+        let inBody := r.loop.isSome
+        let mut ss := #[]
+        let mut vs := #[]
+        -- a head's arguments are logged by its loop, not on entry
+        if trace && !headOf.contains b.label then
+          -- sea-run binds the integer arguments first, then the pointers
+          let args := b.args.zip (b.argLocs.map locText)
+          for ((n, _), l) in args.filter (fun ((_, t), _) => t matches .int _) ++
+              args.filter (fun ((_, t), _) => t matches .ptr _) do
+            ss := ss.push (.observe l (valName n))
+            vs := vs.push (#[n], #[])
+        for op in b.ops do
+          if inBody && forbiddenInLoop.contains op.name then
+            problem s!"{op.name} in a sea.loop body (sea-mlir refuses it: a loop body creates no object and does not end the run)"
+        for op in b.ops.pop do
+          let st ← opStmt op
+          ss := ss.push (if trace then st.traced (locText op.loc) else st)
+          vs := vs.push (op.operands, op.results)
+        stmts := stmts.insert b.label ss
+        vals := vals.insert b.label vs
     if !(← get).errors.isEmpty then return (none, order.size, 0)
     let types := (← get).types
     let tyStr (v : String) : String := (leanTy (types.getD v (.other "?"))).getD "?"
+    let fuelParam : Array String := if hasLoops then #["(fuel : Nat)"] else #[]
     let params (l : String) : Array String :=
       let bi := infos.get! l
+      fuelParam ++
       bi.block.args.map (fun (n, t) => s!"({valName n} : {(leanTy t).getD "?"})") ++
       (free.getD l #[]).map fun v => s!"({valName v} : {tyStr v})"
     let paramNames (l : String) : Array String :=
-      (infos.get! l).block.args.map (valName ·.1) ++ (free.getD l #[]).map valName
+      fuelArgs ++ (infos.get! l).block.args.map (valName ·.1) ++ (free.getD l #[]).map valName
     let call (indent : String) (l : String) (args : Array String) : String :=
-      let all := args.map valName ++ (free.getD l #[]).map valName
+      let all := fuelArgs ++ args.map valName ++ (free.getD l #[]).map valName
+      wrapWords (indent ++ blockName l) all (indent ++ "    ")
+    -- a call with the arguments as Lean expressions
+    let callE (indent : String) (l : String) (args : Array String) : String :=
+      let all := fuelArgs ++ args ++ (free.getD l #[]).map valName
       wrapWords (indent ++ blockName l) all (indent ++ "    ")
     -- `tailClosure`: the statements `ss` of a def (or a part) whose tail
     -- `e` (written at indentation 4) is a call, with the tail built first
@@ -702,87 +837,163 @@ def genProgram (p : Program) (modName : String) (trace : Bool := false) (split :
         let tail := if bs.isEmpty then "k ()"
           else (wrapWords "  k" (bs.map valName) "      ").drop 2 |>.toString
         return (#[Stmt.eff (head ++ "\n    " ++ e)] ++ ss).push (.term tail)
+    -- the loop whose body region `rid` is
+    let loopOfRegion (rid : Nat) : Option Nat := (flat.regions[rid]!).loop
+    -- the result type of the defs of region `rid`
+    let resultTy (rid : Nat) : String :=
+      match loopOfRegion rid with
+      | none => "Unit"
+      | some k => s!"(LoopStep ({tupleTy (stateTys k)}) ({exitsTy (exitTys k)}))"
+    -- the values a loop logs on entry (operand, head argument location):
+    -- the integers of the state, its pointers, then the integer and pointer
+    -- inputs in order
+    let entryObs (k : Nat) : Array (String × String) := Id.run do
+      let lp := flat.loops[k]!
+      let ha := headArgs k
+      let st := (lp.op.operands.extract 0 lp.nIter).zip (ha.extract 0 lp.nIter)
+      let ins := (lp.op.operands.extract lp.nIter lp.op.operands.size).zip
+        (ha.extract lp.nIter ha.size)
+      let isInt := fun (((_, t), _) : (String × Ty) × String) => t matches .int _
+      let isPtr := fun (((_, t), _) : (String × Ty) × String) => t matches .ptr _
+      return (st.filter (isInt ·.2) ++ st.filter (isPtr ·.2) ++
+        ins.filter (fun (_, a) => isInt a || isPtr a)).map fun (v, (_, l)) => (v, l)
+    -- the values `sea.loop.next` logs: its operands for the state's
+    -- integers, then its pointers
+    let nextObs (k : Nat) (vs : Array String) : Array (String × String) :=
+      let st := vs.zip ((headArgs k).extract 0 (flat.loops[k]!).nIter)
+      (st.filter (fun (_, ((_, t), _)) => t matches .int _) ++
+        st.filter (fun (_, ((_, t), _)) => t matches .ptr _)).map fun (v, (_, l)) => (v, l)
+    let observeLines (ind : String) (obs : Array (String × String)) : String :=
+      String.join (obs.toList.map fun (v, l) => s!"Sea.observe {repr l} {valName v}\n{ind}")
     let mut out : Array String := #[]
     let mut joins := 0
-    for l in order do
-      let bi := infos.get! l
-      let term := bi.block.ops.back!
-      -- the terminator as the last expression of a `do` block indented by
-      -- `ind`: its first line without the indentation, the others with it;
-      -- `none` for a terminator that is not a branch
-      let branchAt (ind : String) : Option String := match term.name, bi.succs with
-        | "sea.br", #[(s, as)] => some ((call ind s as).drop ind.length |>.toString)
-        | "sea.cond_br", #[(s, as), (f, bs)] =>
-          some s!"if {valName (term.operands[0]?.getD "?")} then\n{call (ind ++ "  ") s as}\n{ind}else\n{call (ind ++ "  ") f bs}"
-        | _, _ => none
-      let termExpr := match branchAt "  ", term.name with
-        | some e, _ => e
-        | none, "sea.unreachable" =>
-          if trace then s!"Sea.step {repr (locText term.loc)} Sea.unreachable"
-          else "Sea.unreachable"
-        | none, _ => if trace then s!"Sea.step {repr (locText term.loc)} (pure ())" else "pure ()"
-      let monad := if trace then " : SeaTr Unit := do" else " : Sea Unit := do"
-      let ps := params l
-      let argText := if bi.block.args.isEmpty then "" else
-        "(" ++ ", ".intercalate (bi.block.args.toList.map fun (n, _) => "%" ++ n) ++ ")"
-      -- the values the terminator needs: its operands and the free values
-      -- of its successors
-      let termUses := term.operands ++ bi.succs.flatMap fun (s, _) => free.getD s #[]
-      let allVals := vals.getD l #[]
-      let chunks := splitBlock split (stmts.getD l #[]) allVals termUses
-      -- The statements of part `k` and its tail: a call of the next part,
-      -- or the terminator. With `tailClosure`, a tail that is a call is
-      -- built first (`tailFirst`).
-      let body (k : Nat) : Array Stmt :=
-        let ss := chunks[k]!.2
-        let tailAt (ind : String) : Option String :=
-          if k + 1 < chunks.size then
-            some (chunkCall ind l (k + 1) (chunks[k + 1]!.1) |>.drop ind.length |>.toString)
-          else branchAt ind
-        let needs := if k + 1 < chunks.size then chunks[k + 1]!.1 else termUses
-        let start := if chunks.size > 1 then k * split else 0
-        let defs := (allVals.extract start (start + ss.size)).flatMap (·.2)
-        match tailClosure && !ss.isEmpty, tailAt "    " with
-        | true, some e => tailFirst ss defs needs e
-        | _, _ => ss.push (.term ((tailAt "  ").getD termExpr))
-      -- the chunks after the first, last first, so that each def only
-      -- refers to earlier ones
-      for k in (List.range chunks.size).reverse do
-        if k == 0 then continue
-        let live := chunks[k]!.1
-        out := out.push s!"/-- Part {k + 1} of `^{l}`. -/"
-        out := out.push (wrapWords s!"def {chunkName l k}"
-          (live.map fun v => s!"({valName v} : {tyStr v})") "    " monad)
-        for s in body k do
+    for rid in (List.range flat.regions.size).reverse do
+      for l in orders[rid]! do
+        let bi := infos.get! l
+        let term := bi.block.ops.back!
+        -- the terminator as the last expression of a `do` block indented by
+        -- `ind`: its first line without the indentation, the others with it;
+        -- `none` for a terminator that is not a branch
+        let branchAt (ind : String) : Option String := match term.name, bi.succs with
+          | "sea.br", #[(s, as)] => some ((call ind s as).drop ind.length |>.toString)
+          | "sea.cond_br", #[(s, as), (f, bs)] =>
+            some s!"if {valName (term.operands[0]?.getD "?")} then\n{call (ind ++ "  ") s as}\n{ind}else\n{call (ind ++ "  ") f bs}"
+          | _, _ => none
+        -- `sea.loop`, `sea.loop.next` and `sea.loop.exit`, at indentation `ind`
+        let loopTerm (ind : String) : Option String :=
+          match term.name with
+          | "sea.loop" =>
+            let k := (flat.loops.findIdx? (·.block == l)).getD 0
+            let lp := flat.loops[k]!
+            let st := (lp.op.operands.extract 0 lp.nIter).map valName
+            let ins := (lp.op.operands.extract lp.nIter lp.op.operands.size).map valName
+            let ns := st.size
+            let nx := ins.size
+            let headCall := (callE "" lp.head
+              ((List.range ns).toArray.map (tupleComp "s" ns) ++
+                (List.range nx).toArray.map (tupleComp "x" nx))).replace "\n" " "
+            let loopFn := if trace then "SeaTr.loop" else "Sea.loop"
+            let eTy := exitsTy (exitTys k)
+            let first := s!"let e : {eTy} ← {loopFn} fuel (fun x s => {headCall})\n{ind}    {tupleExpr ins} {tupleExpr st}"
+            let ne := lp.exits.size
+            let argsOf (j : Nat) (v : String) : Array String :=
+              let n := (exitTys k)[j]!.size
+              (List.range n).toArray.map (tupleComp v n)
+            let dispatch :=
+              if ne == 0 then "nomatch e"
+              else if ne == 1 then (callE ind lp.exits[0]! (argsOf 0 "e")).drop ind.length |>.toString
+              else
+                "match e with" ++ String.join ((List.range ne).map fun j =>
+                  s!"\n{ind}| {exitPat ne j} =>\n" ++ callE (ind ++ "  ") lp.exits[j]! (argsOf j "v"))
+            let obs := if trace then observeLines ind (entryObs k) else ""
+            some (obs ++ first ++ "\n" ++ ind ++ dispatch)
+          | "sea.loop.next" =>
+            let k := (loopOfRegion (regionOf.getD l 0)).getD 0
+            let v := s!"pure (.next {tupleExpr (term.operands.map valName)})"
+            if trace then
+              some (observeLines ind (nextObs k term.operands) ++
+                s!"Sea.step {repr (locText term.loc)} ({v})")
+            else some v
+          | "sea.loop.exit" =>
+            let k := (loopOfRegion (regionOf.getD l 0)).getD 0
+            let j := (term.intAttr? "exit").getD 0 |>.toNat
+            let n := (flat.loops[k]!).exits.size
+            let inj := exitInj n j (tupleExpr (term.operands.map valName))
+            some (if n ≤ 1 then s!"pure (.exit {inj})" else s!"pure (.exit ({inj}))")
+          | _ => none
+        let termExpr := match branchAt "  ", loopTerm "  ", term.name with
+          | some e, _, _ => e
+          | none, some e, _ => e
+          | none, none, "sea.unreachable" =>
+            if trace then s!"Sea.step {repr (locText term.loc)} Sea.unreachable"
+            else "Sea.unreachable"
+          | none, none, _ =>
+            if trace then s!"Sea.step {repr (locText term.loc)} (pure ())" else "pure ()"
+        let rty := resultTy rid
+        let monad := if trace then s!" : SeaTr {rty} := do" else s!" : Sea {rty} := do"
+        let ps := params l
+        let argText := if bi.block.args.isEmpty then "" else
+          "(" ++ ", ".intercalate (bi.block.args.toList.map fun (n, _) => "%" ++ n) ++ ")"
+        -- the values the terminator needs: its operands and the free values
+        -- of its successors
+        let termUses := term.operands ++ bi.succs.flatMap fun (s, _) => free.getD s #[]
+        let allVals := vals.getD l #[]
+        let chunks := splitBlock split (stmts.getD l #[]) allVals termUses
+        -- The statements of part `k` and its tail: a call of the next part,
+        -- or the terminator. With `tailClosure`, a tail that is a call is
+        -- built first (`tailFirst`).
+        let body (k : Nat) : Array Stmt :=
+          let ss := chunks[k]!.2
+          let tailAt (ind : String) : Option String :=
+            if k + 1 < chunks.size then
+              some (wrapWords (ind ++ chunkName l (k + 1)) (fuelArgs ++ (chunks[k + 1]!.1).map valName)
+                (ind ++ "    ") |>.drop ind.length |>.toString)
+            else branchAt ind
+          let needs := if k + 1 < chunks.size then chunks[k + 1]!.1 else termUses
+          let start := if chunks.size > 1 then k * split else 0
+          let defs := (allVals.extract start (start + ss.size)).flatMap (·.2)
+          match tailClosure && !ss.isEmpty, tailAt "    " with
+          | true, some e => tailFirst ss defs needs e
+          | _, _ => ss.push (.term ((tailAt "  ").getD termExpr))
+        -- the chunks after the first, last first, so that each def only
+        -- refers to earlier ones
+        for k in (List.range chunks.size).reverse do
+          if k == 0 then continue
+          let live := chunks[k]!.1
+          out := out.push s!"/-- Part {k + 1} of `^{l}`. -/"
+          out := out.push (wrapWords s!"def {chunkName l k}"
+            (fuelParam ++ live.map fun v => s!"({valName v} : {tyStr v})") "    " monad)
+          for s in body k do
+            out := out.push ("  " ++ s.line)
+          out := out.push ""
+        let ss := body 0
+        let head := wrapWords s!"def {blockName l}" ps "    " monad
+        out := out.push s!"/-- `^{l}{argText}`. -/"
+        out := out.push head
+        for s in ss do
           out := out.push ("  " ++ s.line)
         out := out.push ""
-      let ss := body 0
-      let head := wrapWords s!"def {blockName l}" ps "    " monad
-      out := out.push s!"/-- `^{l}{argText}`. -/"
-      out := out.push head
-      for s in ss do
-        out := out.push ("  " ++ s.line)
-      out := out.push ""
-      if preds.getD l 0 ≥ 2 then joins := joins + 1
-      if preds.getD l 0 ≥ 2 && !trace then
-        let pn := paramNames l
-        let app := wrapWords "" pn "      "
-        out := out.push s!"/-- The default precondition of the join `^{l}`: its leading asserts and assumes. -/"
-        out := out.push (wrapWords s!"def {blockName l}_pre" ps "    " " : Prop :=")
-        for line in defaultPre (stmts.getD l #[]) do
-          out := out.push ("  " ++ line)
-        out := out.push ""
-        out := out.push s!"/-- The contract of the join `^{l}` (stated, not proved). -/"
-        out := out.push s!"def {blockName l}_spec : Prop :="
-        if !ps.isEmpty then out := out.push (wrapWords "  ∀" ps "     " ",")
-        let sp := if app.isEmpty then "" else " "
-        out := out.push s!"    Sea.SafeFrom ⌜{blockName l}_pre{sp}{app}⌝\n      ({blockName l}{sp}{app})"
-        out := out.push ""
+        if preds.getD l 0 ≥ 2 then joins := joins + 1
+        if preds.getD l 0 ≥ 2 && !trace then
+          let pn := paramNames l
+          let app := wrapWords "" pn "      "
+          out := out.push s!"/-- The default precondition of the join `^{l}`: its leading asserts and assumes. -/"
+          out := out.push (wrapWords s!"def {blockName l}_pre" ps "    " " : Prop :=")
+          for line in defaultPre (stmts.getD l #[]) do
+            out := out.push ("  " ++ line)
+          out := out.push ""
+          out := out.push s!"/-- The contract of the join `^{l}` (stated, not proved). -/"
+          out := out.push s!"def {blockName l}_spec : Prop :="
+          if !ps.isEmpty then out := out.push (wrapWords "  ∀" ps "     " ",")
+          let sp := if app.isEmpty then "" else " "
+          out := out.push s!"    Sea.SafeFrom ⌜{blockName l}_pre{sp}{app}⌝\n      ({blockName l}{sp}{app})"
+          out := out.push ""
     let header := #[
       s!"-- Generated by sea-bed-gen from the sea program @{p.name}. Do not edit.",
       "import SeaBed.Shallow.Blocks",
       "import SeaBed.Shallow.Ops",
-      "import SeaBed.Shallow.MemOps",
+      "import SeaBed.Shallow.MemOps"] ++
+      (if hasLoops then #["import SeaBed.Shallow.Loop"] else #[]) ++ #[
       "import SeaBed.Deep.Inputs"] ++
       (if trace then #["import SeaBed.Deep.Trace"] else #[]) ++ #[
       "",
@@ -794,17 +1005,21 @@ def genProgram (p : Program) (modName : String) (trace : Bool := false) (split :
       "",
       "open SeaBed Std.WP Lean.Order",
       ""]
+    let run0 := if hasLoops then s!"({blockName entry.label} {loopFuel})" else blockName entry.label
+    let fuelNote := if hasLoops then
+        #[s!"-- Every loop runs at most {loopFuel} iterations (sea-bed-gen --loop-fuel)."]
+      else #[]
     let footer := if trace then #[
       "-- The traced runs: the all-zero oracle (sea-run's `--missing=zero`), then",
-      "-- the sea-run input files named by $SEA_BED_INPUTS, if set.",
-      s!"#eval Sea.reportTraces {blockName entry.label}",
+      "-- the sea-run input files named by $SEA_BED_INPUTS, if set."] ++ fuelNote ++ #[
+      s!"#eval Sea.reportTraces {run0}",
       "",
       s!"end SeaBed.Gen.{modName}",
       ""] else #[
-      "-- The run on the all-zero oracle (sea-run's `--missing=zero`).",
-      s!"#eval IO.println (Sea.report {blockName entry.label} Oracle.zero)",
+      "-- The run on the all-zero oracle (sea-run's `--missing=zero`)."] ++ fuelNote ++ #[
+      s!"#eval IO.println (Sea.report {run0} Oracle.zero)",
       "-- The runs on the sea-run input files named by $SEA_BED_INPUTS, if set.",
-      s!"#eval Sea.reportInputs {blockName entry.label}",
+      s!"#eval Sea.reportInputs {run0}",
       "",
       s!"end SeaBed.Gen.{modName}",
       ""]

@@ -10,6 +10,7 @@ import SeaBed.Shallow.Guards
 import SeaBed.Shallow.Loop
 import SeaBed.Deep.Syntax
 import SeaBed.Deep.Parse
+import SeaBed.Deep.Regions
 import SeaBed.Deep.Gen
 import SeaBed.Deep.Inputs
 import SeaBed.Deep.Trace
@@ -29,6 +30,7 @@ import SeaBed.Tests.Ops
 import SeaBed.Tests.Trace
 import SeaBed.Tests.Deep
 import SeaBed.Tests.DeepOps
+import SeaBed.Tests.DeepLoops
 import SeaBed.Tests.Passive
 import SeaBed.Tests.PassiveElab
 import SeaBed.Tests.Cert

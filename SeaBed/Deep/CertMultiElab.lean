@@ -77,17 +77,35 @@ def termReads : SeaBed.Deep.Term → List Nat
   | .condBr c _ ta _ fa => c :: ta ++ fa
   | _ => []
 
+def obsE (obs : List (Nat × String)) : Expr :=
+  mkList (mkApp2 (mkConst ``Prod [l0, l0]) natT (mkConst ``String))
+    (obs.map fun (x, l) =>
+      mkApp4 (mkConst ``Prod.mk [l0, l0]) natT (mkConst ``String) (mkRawNatLit x) (mkStrLit l))
+
+def kindE : SeaBed.Deep.Kind → Expr
+  | .bool => mkConst ``SeaBed.Deep.Kind.bool
+  | .bv w => mkApp (mkConst ``SeaBed.Deep.Kind.bv) (mkRawNatLit w)
+  | .ptr => mkConst ``SeaBed.Deep.Kind.ptr
+  | .mem => mkConst ``SeaBed.Deep.Kind.mem
+
+def kindsE (ks : List SeaBed.Deep.Kind) : Expr := mkList (mkConst ``SeaBed.Deep.Kind) (ks.map kindE)
+
+/-- The term of a terminator. The loop terminators are written too, but
+a program with a loop is refused before (`certifyProg`). -/
 def termE : SeaBed.Deep.Term → Expr
   | .br d as => mkApp2 (mkConst ``SeaBed.Deep.Term.br) (mkRawNatLit d) (listNat as)
   | .condBr c tb ta fb fa => mkApp5 (mkConst ``SeaBed.Deep.Term.condBr) (mkRawNatLit c)
       (mkRawNatLit tb) (listNat ta) (mkRawNatLit fb) (listNat fa)
   | .halt loc => mkApp (mkConst ``SeaBed.Deep.Term.halt) (mkStrLit loc)
   | .unreachable loc => mkApp (mkConst ``SeaBed.Deep.Term.unreachable) (mkStrLit loc)
-
-def obsE (obs : List (Nat × String)) : Expr :=
-  mkList (mkApp2 (mkConst ``Prod [l0, l0]) natT (mkConst ``String))
-    (obs.map fun (x, l) =>
-      mkApp4 (mkConst ``Prod.mk [l0, l0]) natT (mkConst ``String) (mkRawNatLit x) (mkStrLit l))
+  | .loop it ins ss xs es head exits obs =>
+    mkAppN (mkConst ``SeaBed.Deep.Term.loop) #[listNat it, listNat ins, kindsE ss, kindsE xs,
+      mkList (mkApp (mkConst ``List [l0]) (mkConst ``SeaBed.Deep.Kind)) (es.map kindsE),
+      mkRawNatLit head, listNat exits, obsE obs]
+  | .next as obs loc => mkApp3 (mkConst ``SeaBed.Deep.Term.next) (listNat as) (obsE obs)
+      (mkStrLit loc)
+  | .exit j as loc => mkApp3 (mkConst ``SeaBed.Deep.Term.exit) (mkRawNatLit j) (listNat as)
+      (mkStrLit loc)
 
 /-- What the builder knows of a block before it certifies it. -/
 structure Plan where
@@ -384,6 +402,8 @@ def finishBlock (cx : Ctx) (b : Nat) : B (Expr × Expr) := do
       (`fb, mkRawNatLit fb), (`ta, listNat ta), (`fa, listNat fa), (`x, sc.val),
       (`r₁, e₁), (`r₂, e₂), (`hc, sc.rd), (`ht, r₁), (`hf, r₂)])
     return (p, chkE s.kcur (mkApp4 (mkConst ``cond [l1]) excT sc.val e₁ e₂))
+  | .loop .. | .next .. | .exit .. =>
+    throwError "sea_cert: a sea.loop (certificates cover loop-free programs)"
 
 /-- The spec of block `b` for `certifyBlock`. -/
 def blockSpec (cx : Ctx) (b : Nat) : Spec :=
@@ -439,6 +459,8 @@ def blockTop (cx : Ctx) (b : Nat) (bc : BlockCert) : MetaM (Expr × Expr × Expr
 when there is one (the kernel then checks that `<ns>.A` unfolds to it),
 else about `<ns>.A`. -/
 def certifyProg (ns : Name) (p : Prog) (userTerm : Option Expr := none) : CommandElabM Unit := do
+  if p.blocks.any (!·.loopFree) then
+    throwError "sea_cert: the program has a sea.loop; certificates cover loop-free programs"
   let K := max 1 (sea_cert.chunk.get (← getOptions))
   let stats ← liftTermElabM <| withTheReader Core.Context (fun ctx => { ctx with maxHeartbeats := 0 }) do
     let tStart ← IO.monoMsNow

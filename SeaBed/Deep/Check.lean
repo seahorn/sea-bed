@@ -11,8 +11,8 @@ import SeaBed.Deep.Denote
 value gets a slot, every block an index (the entry is 0), and every op
 is decoded into a `PureOp` or an `EffOp`. It reports the problems the
 generator (`SeaBed.Deep.Gen`) reports: unsupported types and ops, an
-update without `inplace`, a loop, a branch to a label that is not a
-block, a value used where it is not defined. Asserts are numbered as the
+update without `inplace`, a cycle of blocks (a CFG loop), a branch to a
+label that is not a block, a value used where it is not defined. Asserts are numbered as the
 generator numbers them, so a denotation and a generated program fail
 with the same `Outcome.failed k`.
 
@@ -29,6 +29,21 @@ the part of sea-opt's verifier that the denotation relies on:
   in its block, or is in a block that the defining block dominates (the
   generator's free values: a use that is not dominated is free up to
   the entry block).
+
+A `sea.loop` (sea-mlir's pure loop) is read through `flatten`
+(`SeaBed.Deep.Regions`): the blocks of every loop body are blocks of the
+program, indexed after the program's own, region by region. The checker
+checks each region as it checks the program's: its blocks are acyclic, a
+nested `sea.loop` is a terminator and not a cycle, and its values are
+defined in it (a body reads nothing from outside its loop; the head has
+no free values). It also checks the loop ops: the head's arguments have
+the `iter` types followed by the `ins` types, `sea.loop.next` passes
+values of the `iter` types, `sea.loop.exit j` names an exit of the loop
+and passes values of its successor's argument types, and neither is
+outside a body. A body makes no object and does not end the run: an
+`sea.alloca`, `sea.malloc`, `sea.ptr.nondet`, `sea.global`,
+`sea.segment`, `sea.halt` or `sea.unreachable` in a body is reported, as
+sea-mlir's verifier refuses it.
 
 A program it accepts does not reach the `stuck` cases of the denotation
 for a wrong kind of operand, an unwritten slot, or a block out of
@@ -360,6 +375,14 @@ def checkBranch (infos : Std.HashMap String BlockInfo) (s : String) (as : Array 
       let u ← tyOf v
       if u != t then problem s!"a branch to ^{s} passes %{v} of type {u} for %{n} of type {t}"
 
+/-- The kind of a value of a supported type. -/
+def tyKind : Ty → Option Kind
+  | .int 1 => some .bool
+  | .int w => some (.bv w)
+  | .ptr 64 => some .ptr
+  | .mem (.ptr 64) (.int 8) "" => some .mem
+  | _ => none
+
 /-- The result of checking a program. -/
 structure CheckResult where
   prog : Option Prog
@@ -368,52 +391,83 @@ structure CheckResult where
 
 /-- Resolve and check a program (see the module docstring). -/
 def checkProgram (p : Program) : CheckResult := Id.run do
+  let flat := flatten p
   let act : GenM (Option Prog × Nat) := do
+    for m in flat.problems do problem m
     let mut infos : Std.HashMap String BlockInfo := {}
-    for b in p.blocks do
-      if infos.contains b.label then problem s!"block ^{b.label} is defined twice"
-      infos := infos.insert b.label (← blockInfo b)
+    for r in flat.regions do
+      for b in r.blocks do
+        if infos.contains b.label then problem s!"block ^{b.label} is defined twice"
+        infos := infos.insert b.label (← blockInfo b)
     let some entry := p.blocks[0]? | problem "a program without blocks"; return (none, 0)
     if !entry.args.isEmpty then problem "the entry block has arguments"
     for (v, t) in (← get).types.toList do
       if (leanTy t).isNone then problem s!"value %{v} of unsupported type {t}"
-    -- SSA: one definition per value
+    -- SSA: one definition per value, in the whole program
     let mut defined : Std.HashSet String := {}
-    for b in p.blocks do
-      for v in b.args.map (·.1) ++ b.ops.flatMap (·.results) do
-        if defined.contains v then problem s!"value %{v} is defined twice"
-        defined := defined.insert v
-    let order ← match postorder infos entry.label with
-      | .ok o => pure o
-      | .error m => do problem m; pure #[]
+    for r in flat.regions do
+      for b in r.blocks do
+        for v in b.args.map (·.1) ++ b.ops.flatMap (·.results) do
+          if defined.contains v then problem s!"value %{v} is defined twice"
+          defined := defined.insert v
+    -- the order of each region from its entry; a loop's region is
+    -- reachable when the block of its loop is (parents come first). A
+    -- cycle in a region (a loop of the CFG, also in a loop body) is
+    -- reported, and then every block is decoded.
+    let mut orders : Array (Array String) := #[]
+    let mut reach : Std.HashSet String := {}
+    let mut acyclic := true
+    for r in flat.regions do
+      let live := match r.loop with
+        | none => true
+        | some k => reach.contains (flat.loops[k]!).block
+      let some e := r.blocks[0]? | orders := orders.push #[]; continue
+      if !live then orders := orders.push #[]; continue
+      match postorder infos e.label with
+      | .ok o =>
+        orders := orders.push o
+        for l in o do reach := reach.insert l
+      | .error m =>
+        problem m
+        acyclic := false
+        orders := orders.push #[]
+    if !acyclic then
+      for r in flat.regions do
+        for b in r.blocks do reach := reach.insert b.label
+    let nOrder := orders.foldl (· + ·.size) 0
     -- free values (as in the generator): a use not defined on every path.
     -- A use in a block of a value defined in another block that does not
-    -- dominate it is free all the way back to the entry.
+    -- dominate it is free all the way back to the entry of its region.
     let mut free : Std.HashMap String (Array String) := {}
-    for l in order do
-      let bi := infos.get! l
-      let mut fs : Std.HashSet String := {}
-      for v in bi.uses do
-        if !bi.defs.contains v then fs := fs.insert v
-      for (s, _) in bi.succs do
-        for v in free.getD s #[] do
+    for o in orders do
+      for l in o do
+        let bi := infos.get! l
+        let mut fs : Std.HashSet String := {}
+        for v in bi.uses do
           if !bi.defs.contains v then fs := fs.insert v
-      free := free.insert l fs.toArray
+        for (s, _) in bi.succs do
+          for v in free.getD s #[] do
+            if !bi.defs.contains v then fs := fs.insert v
+        free := free.insert l fs.toArray
     if !(free.getD entry.label #[]).isEmpty then
       problem s!"the entry block uses undefined values {sortNames (free.getD entry.label #[])}"
-    let reach : Std.HashSet String :=
-      Std.HashSet.ofArray (if order.isEmpty then p.blocks.map (·.label) else order)
-    -- block indices: the reachable blocks in file order, the entry first
-    let labels := p.blocks.filter (reach.contains ·.label) |>.map (·.label)
+    for (lp, k) in flat.loops.zipIdx do
+      if !(free.getD lp.head #[]).isEmpty then
+        problem s!"the body of loop {k} uses values defined outside it: {sortNames (free.getD lp.head #[])}"
+    -- block indices: the reachable blocks region by region, each in file
+    -- order; the entry first
     let mut index : Std.HashMap String Nat := {}
-    for l in labels do index := index.insert l index.size
+    for r in flat.regions do
+      for b in r.blocks do
+        if reach.contains b.label then index := index.insert b.label index.size
     -- slots: block arguments and op results of the reachable blocks
     let mut slot : Std.HashMap String Nat := {}
-    for b in p.blocks do
-      if !reach.contains b.label then continue
-      for (n, _) in b.args do slot := slot.insert n slot.size
-      for op in b.ops do
-        for r in op.results do slot := slot.insert r slot.size
+    for r in flat.regions do
+      for b in r.blocks do
+        if !reach.contains b.label then continue
+        for (n, _) in b.args do slot := slot.insert n slot.size
+        for op in b.ops do
+          for r in op.results do slot := slot.insert r slot.size
     -- after the checks above a used value has a slot and a successor an
     -- index; a miss is reported, not mapped to slot or block 0
     let sl (v : String) : GenM Nat := do
@@ -428,72 +482,150 @@ def checkProgram (p : Program) : CheckResult := Id.run do
         -- from the entry; report a miss only if nothing was
         if (← get).errors.isEmpty then problem s!"block ^{l} has no index"
         return 0
+    let kindOf (v : String) : GenM Kind := do
+      match tyKind (← tyOf v) with
+      | some k => return k
+      | none => problem s!"value %{v} of unsupported type"; return .bool
+    -- the loop of each head, and the head's arguments with their locations
+    let mut headOf : Std.HashMap String Nat := {}
+    for (lp, k) in flat.loops.zipIdx do headOf := headOf.insert lp.head k
+    let headArgs (k : Nat) : Array ((String × Ty) × String) :=
+      match infos.get? (flat.loops[k]!).head with
+      | some bi => bi.block.args.zip (bi.block.argLocs.map locText)
+      | none => #[]
+    let exitArgs (k : Nat) (j : Nat) : Option (Array (String × Ty)) :=
+      match (flat.loops[k]!).exits[j]? with
+      | some l => (infos.get? l).map (·.block.args)
+      | none => none
+    -- the values a trace logs: integers first, then pointers (sea-run's
+    -- `bindArgs`)
+    let intsThenPtrs (xs : Array (String × ((String × Ty) × String))) : Array (String × String) :=
+      (xs.filter (fun (_, ((_, t), _)) => t matches .int _) ++
+        xs.filter (fun (_, ((_, t), _)) => t matches .ptr _)).map fun (v, (_, l)) => (v, l)
     let mut blocks : Array CBlock := #[]
-    for b in p.blocks do
-      if !reach.contains b.label then continue
-      let bi := infos.get! b.label
-      -- a use in the block of a value the block defines later
-      let mut seen : Std.HashSet String := Std.HashSet.ofArray (b.args.map (·.1))
-      for op in b.ops do
-        for v in op.operands do
-          if bi.defs.contains v && !seen.contains v then
-            problem s!"value %{v} is used before its definition in block ^{b.label}"
-        for r in op.results do seen := seen.insert r
-      let mut body : Array Instr := #[]
-      for op in b.ops.pop do
-        let d ← decodeOp op
-        let loc := locText op.loc
-        let args ← op.operands.toList.mapM sl
-        let res := op.results[0]?
-        let traced := match op.resultTypes[0]? with
-          | some (.mem ..) | none => false
-          | _ => true
-        match d with
-        | .pure pop =>
-          checkSig op pop.sig.1 [pop.sig.2]
-          match res with
-          | some r => body := body.push (.pure (← sl r) pop args traced loc)
-          | none => pure ()
-        | .eff eop =>
-          checkSig op eop.sig.1 eop.sig.2
-          body := body.push (.eff (← res.mapM sl) eop args traced loc)
-        | .none => pure ()
-      let args := b.args.zip (b.argLocs.map locText)
-      let obs ← (args.filter (fun ((_, t), _) => t matches .int _) ++
-          args.filter (fun ((_, t), _) => t matches .ptr _)).mapM fun ((n, _), l) => do
-            return (← sl n, l)
-      let term := b.ops.back?.getD default
-      for (s, as) in bi.succs do checkBranch infos s as
-      let t : Term ← match term.name, bi.succs with
-        | "sea.br", #[(s, as)] =>
-          if term.successors.size != 1 then problem "sea.br without exactly one successor"
-          pure (.br (← idx s) (← as.toList.mapM sl))
-        | "sea.cond_br", #[(s, as), (f, bs)] =>
-          if term.successors.size != 2 then problem "sea.cond_br without exactly two successors"
-          if as.size + bs.size + 1 != term.operands.size then
-            problem "sea.cond_br: operandSegmentSizes do not match the operands"
-          let c := term.operands[0]?.getD "?"
-          let ct ← tyOf c
-          if ct != boolTy then problem s!"sea.cond_br on %{c} of type {ct}, expected i1"
-          pure (.condBr (← sl c) (← idx s) (← as.toList.mapM sl) (← idx f)
-            (← bs.toList.mapM sl))
-        | "sea.unreachable", _ => pure (.unreachable (locText term.loc))
-        | "sea.halt", _ => pure (.halt (locText term.loc))
-        | n, _ => do problem s!"unsupported terminator {n}"; pure (.halt "")
-      blocks := blocks.push
-        { params := ← b.args.toList.mapM (sl ·.1), observe := obs.toList, body := body.toList,
-          term := t }
-    if !(← get).errors.isEmpty then return (none, order.size)
-    return (some { slots := slot.size, blocks }, order.size)
+    for r in flat.regions do
+      for b in r.blocks do
+        if !reach.contains b.label then continue
+        let bi := infos.get! b.label
+        -- a use in the block of a value the block defines later
+        let mut seen : Std.HashSet String := Std.HashSet.ofArray (b.args.map (·.1))
+        for op in b.ops do
+          for v in op.operands do
+            if bi.defs.contains v && !seen.contains v then
+              problem s!"value %{v} is used before its definition in block ^{b.label}"
+          for r in op.results do seen := seen.insert r
+        if r.loop.isSome then
+          for op in b.ops do
+            if forbiddenInLoop.contains op.name then
+              problem s!"{op.name} in a sea.loop body (sea-mlir refuses it: a loop body creates no object and does not end the run)"
+        let mut body : Array Instr := #[]
+        for op in b.ops.pop do
+          let d ← decodeOp op
+          let loc := locText op.loc
+          let args ← op.operands.toList.mapM sl
+          let res := op.results[0]?
+          let traced := match op.resultTypes[0]? with
+            | some (.mem ..) | none => false
+            | _ => true
+          match d with
+          | .pure pop =>
+            checkSig op pop.sig.1 [pop.sig.2]
+            match res with
+            | some r => body := body.push (.pure (← sl r) pop args traced loc)
+            | none => pure ()
+          | .eff eop =>
+            checkSig op eop.sig.1 eop.sig.2
+            body := body.push (.eff (← res.mapM sl) eop args traced loc)
+          | .none => pure ()
+        -- a head's arguments are logged by its loop (on entry and at
+        -- `sea.loop.next`), not on entry to the block
+        let args := b.args.zip (b.argLocs.map locText)
+        let obs ← if headOf.contains b.label then pure #[] else
+          (args.filter (fun ((_, t), _) => t matches .int _) ++
+            args.filter (fun ((_, t), _) => t matches .ptr _)).mapM fun ((n, _), l) => do
+              return (← sl n, l)
+        let term := b.ops.back?.getD default
+        let inLoop := r.loop
+        let t : Term ← match term.name, bi.succs with
+          | "sea.br", #[(s, as)] =>
+            if term.successors.size != 1 then problem "sea.br without exactly one successor"
+            checkBranch infos s as
+            pure (.br (← idx s) (← as.toList.mapM sl))
+          | "sea.cond_br", #[(s, as), (f, bs)] =>
+            if term.successors.size != 2 then problem "sea.cond_br without exactly two successors"
+            if as.size + bs.size + 1 != term.operands.size then
+              problem "sea.cond_br: operandSegmentSizes do not match the operands"
+            checkBranch infos s as
+            checkBranch infos f bs
+            let c := term.operands[0]?.getD "?"
+            let ct ← tyOf c
+            if ct != boolTy then problem s!"sea.cond_br on %{c} of type {ct}, expected i1"
+            pure (.condBr (← sl c) (← idx s) (← as.toList.mapM sl) (← idx f)
+              (← bs.toList.mapM sl))
+          | "sea.unreachable", _ => pure (.unreachable (locText term.loc))
+          | "sea.halt", _ => pure (.halt (locText term.loc))
+          | "sea.loop", _ =>
+            let k := (flat.loops.findIdx? (·.block == b.label)).getD 0
+            let lp := flat.loops[k]!
+            if !term.results.isEmpty then problem "sea.loop with results"
+            let st := lp.op.operands.extract 0 lp.nIter
+            let ins := lp.op.operands.extract lp.nIter lp.op.operands.size
+            let ha := headArgs k
+            let want := (← lp.op.operands.mapM tyOf).toList
+            if ha.toList.map (·.1.2) != want then
+              problem s!"sea.loop: the head arguments have types {ha.toList.map (·.1.2)}, expected the iter types followed by the ins types {want}"
+            let mut exitK : List (List Kind) := []
+            for j in [0:lp.exits.size] do
+              match exitArgs k j with
+              | some as => exitK := exitK ++ [← as.toList.mapM fun (n, _) => kindOf n]
+              | none => pure ()
+            let obs := intsThenPtrs (st.zip (ha.extract 0 lp.nIter)) ++
+              ((ins.zip (ha.extract lp.nIter ha.size)).filter (fun (_, ((_, t), _)) =>
+                (t matches .int _) || (t matches .ptr _))).map fun (v, (_, l)) => (v, l)
+            pure (.loop (← st.toList.mapM sl) (← ins.toList.mapM sl) (← st.toList.mapM kindOf)
+              (← ins.toList.mapM kindOf) exitK (← idx lp.head) (← lp.exits.toList.mapM idx)
+              (← obs.toList.mapM fun (v, l) => return (← sl v, l)))
+          | "sea.loop.next", _ =>
+            match inLoop with
+            | none => problem "sea.loop.next outside a sea.loop body"; pure (.halt "")
+            | some k =>
+              let lp := flat.loops[k]!
+              let want ← (lp.op.operands.extract 0 lp.nIter).toList.mapM tyOf
+              let got ← term.operands.toList.mapM tyOf
+              if got != want then
+                problem s!"sea.loop.next passes values of types {got}, expected the iter types {want}"
+              let obs := intsThenPtrs (term.operands.zip ((headArgs k).extract 0 lp.nIter))
+              pure (.next (← term.operands.toList.mapM sl)
+                (← obs.toList.mapM fun (v, l) => return (← sl v, l)) (locText term.loc))
+          | "sea.loop.exit", _ =>
+            match inLoop with
+            | none => problem "sea.loop.exit outside a sea.loop body"; pure (.halt "")
+            | some k =>
+              let some j := term.intAttr? "exit"
+                | problem "sea.loop.exit without an integer exit"; pure (.halt "")
+              match exitArgs k j.toNat with
+              | none => problem s!"sea.loop.exit {j}: the loop has {(flat.loops[k]!).exits.size} exits"
+                        pure (.halt "")
+              | some as =>
+                let got ← term.operands.toList.mapM tyOf
+                if got != as.toList.map (·.2) then
+                  problem s!"sea.loop.exit {j} passes values of types {got}, expected the arguments of exit {j}, {as.toList.map (·.2)}"
+                pure (.exit j.toNat (← term.operands.toList.mapM sl) (locText term.loc))
+          | n, _ => do problem s!"unsupported terminator {n}"; pure (.halt "")
+        blocks := blocks.push
+          { params := ← b.args.toList.mapM (sl ·.1), observe := obs.toList, body := body.toList,
+            term := t }
+    if !(← get).errors.isEmpty then return (none, nOrder)
+    return (some { slots := slot.size, blocks }, nOrder)
   let ((prog, nb), st) := act.run {}
   return { prog, problems := st.errors, blocks := nb }
 
-/-- The denotation of a parsed program, or the problems that keep it
-from having one in this slice. -/
-def Program.denote (p : Program) : Except (Array String) (Sea Unit) :=
+/-- The denotation of a parsed program at each loop fuel, or the problems
+that keep it from having one in this slice. -/
+def Program.denote (p : Program) : Except (Array String) (Nat → Sea Unit) :=
   let r := checkProgram p
   match r.prog with
-  | some c => .ok c.denote
+  | some c => .ok c.denoteAt
   | none => .error r.problems
 
 end SeaBed.Deep

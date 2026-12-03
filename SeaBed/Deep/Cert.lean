@@ -259,7 +259,7 @@ theorem single_halt {slots hi : Nat} {params : List Nat} {observe : List (Nat ×
     (P := fun _ X => chk X.2 (.ok ()) = r o t) hwf
     (by simpa using Nat.le_of_ble_eq_true hhi) (fun ρ X _ _ st => h o t ρ X st)
   rw [← Prog.run_eq_denote, ← hP]
-  simp only [Prog.run, List.size_toArray, List.length_cons, List.length_nil, Nat.zero_add,
+  simp only [Prog.run, Prog.runAt, List.size_toArray, List.length_cons, List.length_nil, Nat.zero_add,
     Prog.runBlocks, Prog.env0, List.getElem?_toArray, List.getElem?_cons_zero, hrun]
   obtain ⟨t', k⟩ := X
   rcases k with e | ⟨⟩ <;> rfl

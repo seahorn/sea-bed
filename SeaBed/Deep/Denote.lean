@@ -6,34 +6,64 @@ import SeaBed.Deep.Core
 /-!
 # The denotation of a resolved program, and its evaluator
 
-`Prog.denote p : Sea Unit` is the meaning of a program in the shallow
-embedding. It is defined by desugaring: every op is the shallow op the
+`Prog.denoteAt p lf : Sea Unit` is the meaning of a program in the
+shallow embedding, with every `sea.loop` cut after `lf` iterations per
+entry. It is defined by desugaring: every op is the shallow op the
 generator writes for it (`PureOp.eval`, `EffOp.denote`), the environment
 of SSA values is an array of slots, a block runs its ops in order, and
 its terminator continues with a successor. Written in continuation
 style, the denotation of a program unfolds to the generated program's
-own terms, so that `p.denote = bb0` holds by `rfl` for a generated
-`bb0` (`SeaBed.Examples.Deep`).
+own terms, so that `p.denoteAt = bb0` holds by `rfl` for a generated
+`bb0` (`SeaBed.Examples.Deep`, `SeaBed.Tests.DeepLoops`).
+`Prog.denote p = p.denoteAt 0` is the denotation of a loop-free program,
+where the loop fuel does not matter (`Prog.denoteAt_loopFree`); the
+passive form and the certificates use it, and refuse programs with loops.
 
-`Prog.run` is the evaluator: the same run written as loops, with the
+`Prog.runAt` is the evaluator: the same run written as loops, with the
 oracle and the object table as explicit arguments and the monad's bind
-unfolded by hand, so that every recursive call is a tail call and the
-compiled code does not grow the stack with the length of a run.
-`Prog.run_eq_denote` proves that the two are the same function, for
-every program. `Prog.runTr` is the evaluator with a value trace in the
-format of `sea-bed-gen --trace`; `Prog.runTr_fst` proves that the trace
-does not change the run.
+unfolded by hand, so that every recursive call is a tail call, except
+the run of a loop body, and the compiled code does not grow the stack
+with the length of a run. `Prog.runAt_eq_denoteAt` proves that the two
+are the same function, for every program. `Prog.runTrAt` is the
+evaluator with a value trace in the format of `sea-bed-gen --trace`;
+`Prog.runTrAt_fst` proves that the trace does not change the run.
+`Prog.run` and `Prog.runTr` are their forms at loop fuel 0.
 
 ## Blocks
 
-Programs have no loops (the checker rejects a cycle), so a run visits at
-most as many blocks as the program has. The block functions recurse on
-that count as fuel: each branch uses one unit, and running out is
-`stuck`, which a checked program never reaches; so is a branch to a
-block index the program does not have. The recursion is
-structural, so the kernel can unfold a denotation, and the values a
-block uses from the blocks that dominate it are simply in the
-environment, where the generator passes them as parameters.
+The checker rejects a cycle of blocks in a region (a CFG loop); a
+`sea.loop` is not a cycle of blocks but a terminator whose body is a
+region of its own, whose blocks are blocks of the program
+(`SeaBed.Deep.Regions`). So one run of a region, the body of one
+iteration included, visits at most as many blocks as the program has.
+The block functions recurse on that count as fuel: each branch uses one
+unit, and running out is `stuck`, which a checked program never
+reaches; so is a branch to a block index the program does not have.
+The recursion is structural, so the kernel can unfold a denotation, and
+the values a block uses from the blocks that dominate it are simply in
+the environment, where the generator passes them as parameters.
+
+## Loops
+
+A block that ends in `sea.loop` (`Term.loop`) reads its state and
+inputs into typed tuples (`Kinds.ofVals`: `Kinds.T` is `BitVec w`,
+`Bool`, `Ptr` or `Mem` per value, nested pairs for several), and runs
+`Sea.loop lf body x s0`, whose body is the run of the head block with
+the state and the inputs as its arguments, on an empty environment (a
+body reads nothing from outside: `sea.loop` is isolated from above). A
+body block ends in `sea.loop.next` (`Term.next`: the next state) or
+`sea.loop.exit j` (`Term.exit`: exit `j` and its values, an `Exits.T`,
+nested sums for several exits). The block functions are indexed by the
+`Frame` they run in, which gives their result type (`Frame.R`: `Unit`
+for the program, `LoopStep` for a body). The exit's values enter its
+successor block in the enclosing region, with the environment the loop
+was entered with. Iteration `n` reads its sites at the context
+`[.iter n]` relative to the loop's (`Sea.loop`).
+
+Two fuels: the block fuel above, structural and never exhausted by a
+checked program, and the loop fuel `lf`, which bounds the iterations of
+each loop entry and ends the run `blocked` when exhausted, as `Sea.loop`
+does. `sea-bed-run --loop-fuel` sets it.
 -/
 
 namespace SeaBed.Deep
@@ -60,13 +90,20 @@ arguments. A block that does not exist binds nothing (the run of it is
   | some blk => bindParams blk.params (env.gets args) env
   | none => env
 
+/-- Enter block `b` with the values `vals` as its arguments (a loop's
+head on each iteration, an exit block after the loop). -/
+@[inline] def Prog.enterVals (p : Prog) (b : Nat) (vals : List Val) (env : Env) : Env :=
+  match p.blocks[b]? with
+  | some blk => bindParams blk.params vals env
+  | none => env
+
 /-- The empty environment of a program. -/
 def Prog.env0 (p : Prog) : Env := Array.replicate p.slots default
 
 /-! ## The denotation -/
 
 /-- One op, then the continuation `k` with the environment it leaves. -/
-def Instr.denote (i : Instr) (env : Env) (k : Env → Sea Unit) : Sea Unit :=
+def Instr.denote {β : Type} (i : Instr) (env : Env) (k : Env → Sea β) : Sea β :=
   match i with
   | .pure dst op args _ _ =>
     match op.eval (env.gets args) with
@@ -75,31 +112,90 @@ def Instr.denote (i : Instr) (env : Env) (k : Env → Sea Unit) : Sea Unit :=
   | .eff dst op args _ _ => op.denote (env.gets args) fun v => k (env.setDst dst v)
 
 /-- The ops of a block in order, then `k`. -/
-def denoteBody : List Instr → Env → (Env → Sea Unit) → Sea Unit
+def denoteBody {β : Type} : List Instr → Env → (Env → Sea β) → Sea β
   | [], env, k => k env
   | i :: is, env, k => i.denote env fun env => denoteBody is env k
 
-/-- From block `b`, at most `fuel` blocks. -/
-def Prog.denoteBlocks (p : Prog) : (fuel : Nat) → (b : Nat) → Env → Sea Unit
-  | 0, _, _ => fun _ _ => .error .stuck
-  | fuel + 1, b, env =>
+/-! ## The ends of a block in a frame -/
+
+/-- `sea.halt`: the end of the run in the program's region; a loop body
+has none (`stuck`). -/
+def Frame.halt : (fr : Frame) → Sea fr.R
+  | .top => pure ()
+  | .loop .. => fun _ _ => .error .stuck
+
+/-- `sea.unreachable`, in the program's region only. -/
+def Frame.unreachable : (fr : Frame) → Sea fr.R
+  | .top => Sea.unreachable
+  | .loop .. => fun _ _ => .error .stuck
+
+/-- `sea.loop.next` with the values `vs`: the next state of the loop
+whose body this is. -/
+def Frame.next : (fr : Frame) → List Val → Sea fr.R
+  | .top, _ => fun _ _ => .error .stuck
+  | .loop ss _, vs =>
+    match Kinds.ofVals ss vs with
+    | .ok s => pure (.next s)
+    | .error e => fun _ _ => .error e
+
+/-- `sea.loop.exit j` with the values `vs`. -/
+def Frame.exit : (fr : Frame) → Nat → List Val → Sea fr.R
+  | .top, _, _ => fun _ _ => .error .stuck
+  | .loop _ es, j, vs =>
+    match Exits.ofVals es j vs with
+    | .ok e => pure (.exit e)
+    | .error e => fun _ _ => .error e
+
+/-! ## The denotation -/
+
+/-- From block `b` in frame `fr`, at most `fuel` blocks; every loop runs
+at most `lf` iterations (`Sea.loop lf`). A loop's body is the run from
+its head in the loop's frame, from the empty environment with the head's
+arguments bound: the body reads nothing else (`sea.loop` is isolated
+from above). After the loop, its exit goes on in this frame, with the
+environment of the block that holds the loop. -/
+def Prog.denoteBlocks (p : Prog) (lf : Nat) :
+    (fuel : Nat) → (fr : Frame) → (b : Nat) → Env → Sea fr.R
+  | 0, _, _, _ => fun _ _ => .error .stuck
+  | fuel + 1, fr, b, env =>
     match p.blocks[b]? with
     | none => fun _ _ => .error .stuck
     | some blk =>
       denoteBody blk.body env fun env =>
         match blk.term with
-        | .halt _ => pure ()
-        | .unreachable _ => Sea.unreachable
-        | .br d args => p.denoteBlocks fuel d (p.enter d args env)
+        | .halt _ => fr.halt
+        | .unreachable _ => fr.unreachable
+        | .br d args => p.denoteBlocks lf fuel fr d (p.enter d args env)
         | .condBr c tb ta fb fa =>
           match env[c]! with
           | .bool b =>
-            if b then p.denoteBlocks fuel tb (p.enter tb ta env)
-            else p.denoteBlocks fuel fb (p.enter fb fa env)
+            if b then p.denoteBlocks lf fuel fr tb (p.enter tb ta env)
+            else p.denoteBlocks lf fuel fr fb (p.enter fb fa env)
           | _ => fun _ _ => .error .stuck
+        | .loop it ins ss xs es head exits _ =>
+          match Kinds.ofVals xs (env.gets ins), Kinds.ofVals ss (env.gets it) with
+          | .ok x, .ok s0 => do
+            let e ← Sea.loop lf (fun x s => p.denoteBlocks lf fuel (.loop ss es) head
+              (p.enterVals head (Kinds.toVals ss s ++ Kinds.toVals xs x) p.env0)) x s0
+            Exits.elim es (fun j vs =>
+              match exits[j]? with
+              | some d => p.denoteBlocks lf fuel fr d (p.enterVals d vs env)
+              | none => fun _ _ => .error .stuck) e
+          | .error e, _ => fun _ _ => .error e
+          | .ok _, .error e => fun _ _ => .error e
+        | .next args _ _ => fr.next (env.gets args)
+        | .exit j args _ => fr.exit j (env.gets args)
 
-/-- The denotation of a program: its run from the entry block. -/
-def Prog.denote (p : Prog) : Sea Unit := p.denoteBlocks p.blocks.size 0 p.env0
+/-- The denotation of a program with every loop cut after `lf`
+iterations (`Sea.loop lf`): its run from the entry block. The program
+is safe when it is safe at every `lf` (as `Sea.LoopSafe`). -/
+def Prog.denoteAt (p : Prog) (lf : Nat) : Sea Unit := p.denoteBlocks lf p.blocks.size .top 0 p.env0
+
+/-- The denotation of a loop-free program. The loop fuel does not matter
+there (`Prog.denoteAt_loopFree`); in a program with loops this is the
+denotation that cuts every loop before its first iteration, and
+`Prog.denoteAt` is the one to use. -/
+def Prog.denote (p : Prog) : Sea Unit := p.denoteAt 0
 
 /-! ## The evaluator -/
 
@@ -124,11 +220,29 @@ def runBody : List Instr → Env → Oracle → ObjTable → Except Outcome (Env
     | .ok (env', t') => runBody is env' o t'
     | .error e => .error e
 
-/-- Run from block `b`, at most `fuel` blocks. -/
-def Prog.runBlocks (p : Prog) :
-    (fuel : Nat) → (b : Nat) → Env → Oracle → ObjTable → Except Outcome (Unit × ObjTable)
-  | 0, _, _, _, _ => .error .stuck
-  | fuel + 1, b, env, o, t =>
+/-- Go on with `k` after a loop's run `r`. -/
+@[inline] def afterLoop {E β : Type} (r : Except Outcome (E × ObjTable))
+    (k : E → ObjTable → Except Outcome (β × ObjTable)) : Except Outcome (β × ObjTable) :=
+  match r with
+  | .ok (e, t') => k e t'
+  | .error e => .error e
+
+/-- Go on with `k` after a loop's traced run `r`. -/
+@[inline] def afterLoopTr {E β : Type} (r : Except Outcome (E × ObjTable) × TraceLog)
+    (k : E → ObjTable → TraceLog → Except Outcome (β × ObjTable) × TraceLog) :
+    Except Outcome (β × ObjTable) × TraceLog :=
+  match r with
+  | (.ok (e, t'), l') => k e t' l'
+  | (.error e, l') => (.error e, l')
+
+/-- Run from block `b` in frame `fr`, at most `fuel` blocks, every loop at
+most `lf` iterations. A loop iterates by `Sea.loopFromTR`, a tail call
+per iteration. -/
+def Prog.runBlocks (p : Prog) (lf : Nat) :
+    (fuel : Nat) → (fr : Frame) → (b : Nat) → Env → Oracle → ObjTable →
+      Except Outcome (fr.R × ObjTable)
+  | 0, _, _, _, _, _ => .error .stuck
+  | fuel + 1, fr, b, env, o, t =>
     match p.blocks[b]? with
     | none => .error .stuck
     | some blk =>
@@ -136,19 +250,38 @@ def Prog.runBlocks (p : Prog) :
       | .error e => .error e
       | .ok (env, t) =>
         match blk.term with
-        | .halt _ => .ok ((), t)
-        | .unreachable _ => Sea.unreachable o t
-        | .br d args => p.runBlocks fuel d (p.enter d args env) o t
+        | .halt _ => fr.halt o t
+        | .unreachable _ => fr.unreachable o t
+        | .br d args => p.runBlocks lf fuel fr d (p.enter d args env) o t
         | .condBr c tb ta fb fa =>
           match env[c]! with
           | .bool b =>
-            if b then p.runBlocks fuel tb (p.enter tb ta env) o t
-            else p.runBlocks fuel fb (p.enter fb fa env) o t
+            if b then p.runBlocks lf fuel fr tb (p.enter tb ta env) o t
+            else p.runBlocks lf fuel fr fb (p.enter fb fa env) o t
           | _ => .error .stuck
+        | .loop it ins ss xs es head exits _ =>
+          match Kinds.ofVals xs (env.gets ins), Kinds.ofVals ss (env.gets it) with
+          | .ok x, .ok s0 =>
+            afterLoop (Sea.loopFromTR (fun x s o t => p.runBlocks lf fuel (.loop ss es) head
+                (p.enterVals head (Kinds.toVals ss s ++ Kinds.toVals xs x) p.env0) o t)
+                x lf 0 s0 o t) fun e t' =>
+              Exits.elim es (fun j vs =>
+                match exits[j]? with
+                | some d => p.runBlocks lf fuel fr d (p.enterVals d vs env) o t'
+                | none => .error .stuck) e
+          | .error e, _ => .error e
+          | .ok _, .error e => .error e
+        | .next args _ _ => fr.next (env.gets args) o t
+        | .exit j args _ => fr.exit j (env.gets args) o t
 
-/-- The evaluator: the run of a program from the entry block. -/
+/-- The evaluator with every loop cut after `lf` iterations. -/
+def Prog.runAt (p : Prog) (lf : Nat) (o : Oracle) (t : ObjTable) :
+    Except Outcome (Unit × ObjTable) :=
+  p.runBlocks lf p.blocks.size .top 0 p.env0 o t
+
+/-- The evaluator of a loop-free program (`Prog.denote`). -/
 def Prog.run (p : Prog) (o : Oracle) (t : ObjTable) : Except Outcome (Unit × ObjTable) :=
-  p.runBlocks p.blocks.size 0 p.env0 o t
+  p.runAt 0 o t
 
 /-! ## The evaluator computes the denotation -/
 
@@ -165,7 +298,7 @@ theorem sea_bind_apply (x : Sea α) (f : α → Sea β) (o : Oracle) (t : ObjTab
   rcases h : x o t with e | ⟨a, t'⟩ <;>
     simp [h, andThen, bind, ReaderT.bind, StateT.bind, Except.bind]
 
-theorem Instr.denote_eq (i : Instr) (env : Env) (k : Env → Sea Unit) (o : Oracle)
+theorem Instr.denote_eq {β : Type} (i : Instr) (env : Env) (k : Env → Sea β) (o : Oracle)
     (t : ObjTable) : i.denote env k o t = andThen (i.exec env o t) k o := by
   cases i with
   | pure dst op args _ _ =>
@@ -175,7 +308,7 @@ theorem Instr.denote_eq (i : Instr) (env : Env) (k : Env → Sea Unit) (o : Orac
     simp only [Instr.denote, Instr.exec, EffOp.denote_eq_bind, sea_bind_apply]
     cases op.eval (env.gets args) o t <;> rfl
 
-theorem denoteBody_eq (is : List Instr) (env : Env) (k : Env → Sea Unit) (o : Oracle)
+theorem denoteBody_eq {β : Type} (is : List Instr) (env : Env) (k : Env → Sea β) (o : Oracle)
     (t : ObjTable) : denoteBody is env k o t = andThen (runBody is env o t) k o := by
   induction is generalizing env t with
   | nil => rfl
@@ -183,11 +316,50 @@ theorem denoteBody_eq (is : List Instr) (env : Env) (k : Env → Sea Unit) (o : 
     simp only [denoteBody, runBody, Instr.denote_eq]
     split <;> simp_all [andThen]
 
-theorem Prog.runBlocks_eq_denoteBlocks (p : Prog) (fuel b : Nat) (env : Env) (o : Oracle)
-    (t : ObjTable) : p.runBlocks fuel b env o t = p.denoteBlocks fuel b env o t := by
-  induction fuel generalizing b env t with
-  | zero => rfl
+/-- A function of the continuation passes into `Exits.elim`. -/
+theorem Exits.elim_apply {β γ : Type} (f : β → γ) :
+    ∀ (es : List (List Kind)) (k : Nat → List Val → β) (e : Exits.T es),
+      f (Exits.elim es k e) = Exits.elim es (fun j vs => f (k j vs)) e
+  | [], _, e => nomatch e
+  | [_], _, _ => rfl
+  | _ :: ks' :: es, k, e => by
+    cases e with
+    | inl a => rfl
+    | inr b => exact Exits.elim_apply f (ks' :: es) _ b
+
+theorem Exits.elim_run {β : Type} (es : List (List Kind)) (k : Nat → List Val → Sea β)
+    (e : Exits.T es) (o : Oracle) (t : ObjTable) :
+    Exits.elim es k e o t = Exits.elim es (fun j vs => k j vs o t) e :=
+  Exits.elim_apply (fun m => m o t) es k e
+
+theorem Exits.elim_fst {β : Type} (es : List (List Kind))
+    (k : Nat → List Val → Except Outcome (β × ObjTable) × TraceLog) (e : Exits.T es) :
+    (Exits.elim es k e).1 = Exits.elim es (fun j vs => (k j vs).1) e :=
+  Exits.elim_apply (fun m => m.1) es k e
+
+theorem Exits.elim_congr {β : Type} {k k' : Nat → List Val → β}
+    (h : ∀ j vs, k j vs = k' j vs) (es : List (List Kind)) (e : Exits.T es) :
+    Exits.elim es k e = Exits.elim es k' e := by
+  have : k = k' := funext fun j => funext fun vs => h j vs
+  rw [this]
+
+/-- A run that goes on with `R` after `r` is `andThen r D` when `R` is
+`D` applied. -/
+theorem match_andThen {α β : Type} (r : Except Outcome (α × ObjTable))
+    (R : α → ObjTable → Except Outcome (β × ObjTable)) (D : α → Sea β) (o : Oracle)
+    (h : ∀ a t, R a t = D a o t) :
+    afterLoop r R = andThen r D o := by
+  cases r with
+  | error e => rfl
+  | ok r => obtain ⟨a, t'⟩ := r; exact h a t'
+
+theorem Prog.runBlocks_eq_denoteBlocks (p : Prog) (lf fuel : Nat) :
+    ∀ (fr : Frame) (b : Nat) (env : Env) (o : Oracle) (t : ObjTable),
+      p.runBlocks lf fuel fr b env o t = p.denoteBlocks lf fuel fr b env o t := by
+  induction fuel with
+  | zero => intros; rfl
   | succ fuel ih =>
+    intro fr b env o t
     simp only [runBlocks, denoteBlocks]
     cases p.blocks[b]? with
     | none => rfl
@@ -207,11 +379,84 @@ theorem Prog.runBlocks_eq_denoteBlocks (p : Prog) (fuel b : Nat) (env : Env) (o 
           cases env'[c]! with
           | bool b => cases b <;> simp [ih]
           | _ => rfl
+        | loop it ins ss xs es head exits obs =>
+          simp only
+          cases Kinds.ofVals xs (env'.gets ins) with
+          | error e => rfl
+          | ok x =>
+            cases Kinds.ofVals ss (env'.gets it) with
+            | error e => rfl
+            | ok s0 =>
+              simp only [sea_bind_apply, Sea.loop]
+              have hb : (fun x s o t => p.runBlocks lf fuel (.loop ss es) head
+                  (p.enterVals head (Kinds.toVals ss s ++ Kinds.toVals xs x) p.env0) o t) =
+                  (fun x s => p.denoteBlocks lf fuel (.loop ss es) head
+                  (p.enterVals head (Kinds.toVals ss s ++ Kinds.toVals xs x) p.env0)) := by
+                funext x s o t; exact ih ..
+              rw [hb]
+              erw [Sea.loopFromTR_eq]
+              apply match_andThen
+              intro e t''
+              rw [Exits.elim_run]
+              apply Exits.elim_congr
+              intro j vs
+              cases exits[j]? with
+              | none => rfl
+              | some d => exact ih ..
+        | next args _ _ => rfl
+        | exit j args _ => rfl
+
+/-- The evaluator computes the denotation, at every loop fuel. -/
+theorem Prog.runAt_eq_denoteAt (p : Prog) (lf : Nat) : p.runAt lf = p.denoteAt lf := by
+  funext o t
+  exact p.runBlocks_eq_denoteBlocks _ _ _ _ _ o t
 
 /-- The evaluator computes the denotation. -/
 theorem Prog.run_eq_denote (p : Prog) : p.run = p.denote := by
   funext o t
-  exact p.runBlocks_eq_denoteBlocks _ _ _ o t
+  exact p.runBlocks_eq_denoteBlocks _ _ _ _ _ o t
+
+/-! ## Loop-free programs -/
+
+/-- A block that does not end in `sea.loop`. -/
+def CBlock.loopFree (b : CBlock) : Bool :=
+  match b.term with
+  | .loop .. => false
+  | _ => true
+
+/-- A program without `sea.loop`. -/
+def Prog.LoopFree (p : Prog) : Prop := ∀ blk ∈ p.blocks, blk.loopFree = true
+
+theorem Prog.denoteBlocks_loopFree {p : Prog} (h : p.LoopFree) (lf lf' fuel : Nat) :
+    ∀ (fr : Frame) (b : Nat) (env : Env),
+      p.denoteBlocks lf fuel fr b env = p.denoteBlocks lf' fuel fr b env := by
+  induction fuel with
+  | zero => intros; rfl
+  | succ fuel ih =>
+    intro fr b env
+    simp only [denoteBlocks]
+    cases hb : p.blocks[b]? with
+    | none => rfl
+    | some blk =>
+      have hlf : blk.loopFree = true := h blk (Array.mem_of_getElem? hb)
+      simp only
+      congr 1
+      funext env'
+      cases ht : blk.term with
+      | loop => simp [CBlock.loopFree, ht] at hlf
+      | br d args => exact ih ..
+      | condBr c tb ta fb fa =>
+        simp only
+        cases env'[c]! with
+        | bool v => cases v <;> simp [ih]
+        | _ => rfl
+      | _ => rfl
+
+/-- The loop fuel does not change the denotation of a loop-free
+program. -/
+theorem Prog.denoteAt_loopFree {p : Prog} (h : p.LoopFree) (lf : Nat) :
+    p.denoteAt lf = p.denote :=
+  p.denoteBlocks_loopFree h lf 0 _ _ _ _
 
 /-! ## The traced evaluator -/
 
@@ -244,15 +489,20 @@ def runBodyTr : List Instr → Env → Oracle → ObjTable → TraceLog →
     | (.ok (env', t'), l') => runBodyTr is env' o t' l'
     | (.error e, l') => (.error e, l')
 
-/-- Log the arguments of a block on entry. -/
+/-- Log the arguments of a block on entry, or the values a loop binds to
+its head's arguments. -/
 def logArgs (env : Env) (t : ObjTable) : List (Nat × String) → TraceLog → TraceLog
   | [], l => l
   | (s, loc) :: rest, l => logArgs env t rest (logValue l t loc env[s]!)
 
-def Prog.runBlocksTr (p : Prog) : (fuel : Nat) → (b : Nat) → Env → Oracle → ObjTable →
-    TraceLog → Except Outcome (Unit × ObjTable) × TraceLog
-  | 0, _, _, _, _, l => (.error .stuck, l)
-  | fuel + 1, b, env, o, t, l =>
+/-- `Prog.runBlocks` with the trace. A loop logs the values it binds to
+its head's arguments on entry (`Term.loop`'s `obs`) and at each
+`sea.loop.next` (`Term.next`'s `obs`, after which the `sea.loop.next` is
+the op about to run: a run cut there ends `at:` it). -/
+def Prog.runBlocksTr (p : Prog) (lf : Nat) : (fuel : Nat) → (fr : Frame) → (b : Nat) → Env →
+    Oracle → ObjTable → TraceLog → Except Outcome (fr.R × ObjTable) × TraceLog
+  | 0, _, _, _, _, _, l => (.error .stuck, l)
+  | fuel + 1, fr, b, env, o, t, l =>
     match p.blocks[b]? with
     | none => (.error .stuck, l)
     | some blk =>
@@ -260,19 +510,39 @@ def Prog.runBlocksTr (p : Prog) : (fuel : Nat) → (b : Nat) → Env → Oracle 
       | (.error e, l) => (.error e, l)
       | (.ok (env, t), l) =>
         match blk.term with
-        | .halt loc => (.ok ((), t), { l with last := loc })
-        | .unreachable loc => (Sea.unreachable o t, { l with last := loc })
-        | .br d args => p.runBlocksTr fuel d (p.enter d args env) o t l
+        | .halt loc => (fr.halt o t, { l with last := loc })
+        | .unreachable loc => (fr.unreachable o t, { l with last := loc })
+        | .br d args => p.runBlocksTr lf fuel fr d (p.enter d args env) o t l
         | .condBr c tb ta fb fa =>
           match env[c]! with
           | .bool b =>
-            if b then p.runBlocksTr fuel tb (p.enter tb ta env) o t l
-            else p.runBlocksTr fuel fb (p.enter fb fa env) o t l
+            if b then p.runBlocksTr lf fuel fr tb (p.enter tb ta env) o t l
+            else p.runBlocksTr lf fuel fr fb (p.enter fb fa env) o t l
           | _ => (.error .stuck, l)
+        | .loop it ins ss xs es head exits obs =>
+          let l := logArgs env t obs l
+          match Kinds.ofVals xs (env.gets ins), Kinds.ofVals ss (env.gets it) with
+          | .ok x, .ok s0 =>
+            afterLoopTr (SeaTr.loopFromTR (fun x s o t l => p.runBlocksTr lf fuel (.loop ss es)
+                head (p.enterVals head (Kinds.toVals ss s ++ Kinds.toVals xs x) p.env0) o t l)
+                x lf 0 s0 o t l) fun e t' l' =>
+              Exits.elim es (fun j vs =>
+                match exits[j]? with
+                | some d => p.runBlocksTr lf fuel fr d (p.enterVals d vs env) o t' l'
+                | none => (.error .stuck, l')) e
+          | .error e, _ => (.error e, l)
+          | .ok _, .error e => (.error e, l)
+        | .next args obs loc =>
+          (fr.next (env.gets args) o t, { logArgs env t obs l with last := loc })
+        | .exit j args _ => (fr.exit j (env.gets args) o t, l)
 
-/-- The traced run of a program, in the trace monad. -/
-def Prog.runTr (p : Prog) : SeaTr Unit := fun o t l =>
-  p.runBlocksTr p.blocks.size 0 p.env0 o t l
+/-- The traced run of a program with every loop cut after `lf`
+iterations, in the trace monad. -/
+def Prog.runTrAt (p : Prog) (lf : Nat) : SeaTr Unit := fun o t l =>
+  p.runBlocksTr lf p.blocks.size .top 0 p.env0 o t l
+
+/-- The traced run of a loop-free program. -/
+def Prog.runTr (p : Prog) : SeaTr Unit := p.runTrAt 0
 
 /-! ## The trace does not change the run -/
 
@@ -297,12 +567,25 @@ theorem runBodyTr_fst (is : List Instr) (env : Env) (o : Oracle) (t : ObjTable)
       | ok r => obtain ⟨env', t'⟩ := r; exact ih ..
       | error e => rfl
 
-theorem Prog.runBlocksTr_fst (p : Prog) (fuel b : Nat) (env : Env) (o : Oracle)
-    (t : ObjTable) (l : TraceLog) :
-    (p.runBlocksTr fuel b env o t l).1 = p.runBlocks fuel b env o t := by
-  induction fuel generalizing b env t l with
-  | zero => rfl
+theorem afterLoopTr_fst {E β : Type} (r : Except Outcome (E × ObjTable) × TraceLog)
+    (r' : Except Outcome (E × ObjTable))
+    (k : E → ObjTable → TraceLog → Except Outcome (β × ObjTable) × TraceLog)
+    (k' : E → ObjTable → Except Outcome (β × ObjTable)) (hr : r.1 = r')
+    (hk : ∀ e t l, (k e t l).1 = k' e t) : (afterLoopTr r k).1 = afterLoop r' k' := by
+  obtain ⟨r, l⟩ := r
+  simp only at hr
+  subst hr
+  cases r with
+  | error e => rfl
+  | ok r => obtain ⟨e, t⟩ := r; exact hk e t l
+
+theorem Prog.runBlocksTr_fst (p : Prog) (lf fuel : Nat) :
+    ∀ (fr : Frame) (b : Nat) (env : Env) (o : Oracle) (t : ObjTable) (l : TraceLog),
+      (p.runBlocksTr lf fuel fr b env o t l).1 = p.runBlocks lf fuel fr b env o t := by
+  induction fuel with
+  | zero => intros; rfl
   | succ fuel ih =>
+    intro fr b env o t l
     simp only [runBlocksTr, runBlocks]
     cases p.blocks[b]? with
     | none => rfl
@@ -320,19 +603,52 @@ theorem Prog.runBlocksTr_fst (p : Prog) (fuel b : Nat) (env : Env) (o : Oracle)
         | ok r =>
           obtain ⟨env', t'⟩ := r
           simp only
-          split
-          · rfl
-          · rfl
-          · exact ih ..
-          · split
-            · split <;> exact ih ..
-            · rfl
+          cases blk.term with
+          | halt => rfl
+          | unreachable => rfl
+          | br d args => exact ih ..
+          | condBr c tb ta fb fa =>
+            simp only
+            cases env'[c]! with
+            | bool b => cases b <;> simp [ih]
+            | _ => rfl
+          | loop it ins ss xs es head exits obs =>
+            simp only
+            cases Kinds.ofVals xs (env'.gets ins) with
+            | error e => rfl
+            | ok x =>
+              cases Kinds.ofVals ss (env'.gets it) with
+              | error e => rfl
+              | ok s0 =>
+                simp only
+                have hl := SeaTr.loopFromTR_fst
+                  (fun x s o t l => p.runBlocksTr lf fuel (.loop ss es) head
+                    (p.enterVals head (Kinds.toVals ss s ++ Kinds.toVals xs x) p.env0) o t l)
+                  (fun x s o t => p.runBlocks lf fuel (.loop ss es) head
+                    (p.enterVals head (Kinds.toVals ss s ++ Kinds.toVals xs x) p.env0) o t)
+                  (fun x s o t l => ih ..) x lf 0 s0 o t' (logArgs env' t' obs l')
+                apply afterLoopTr_fst _ _ _ _ hl
+                intro e t'' l''
+                rw [Exits.elim_fst]
+                apply Exits.elim_congr
+                intro j vs
+                cases exits[j]? with
+                | none => rfl
+                | some d => exact ih ..
+          | next args _ _ => rfl
+          | exit j args _ => rfl
+
+/-- The traced run has the outcome of the denotation, at every loop
+fuel: the trace only observes. -/
+theorem Prog.runTrAt_fst (p : Prog) (lf : Nat) (o : Oracle) (t : ObjTable) (l : TraceLog) :
+    (p.runTrAt lf o t l).1 = p.denoteAt lf o t := by
+  rw [← p.runAt_eq_denoteAt]
+  exact p.runBlocksTr_fst _ _ _ _ _ o t l
 
 /-- The traced run has the outcome of the denotation: the trace only
 observes. -/
 theorem Prog.runTr_fst (p : Prog) (o : Oracle) (t : ObjTable) (l : TraceLog) :
-    (p.runTr o t l).1 = p.denote o t := by
-  rw [← p.run_eq_denote]
-  exact p.runBlocksTr_fst _ _ _ o t l
+    (p.runTr o t l).1 = p.denote o t :=
+  p.runTrAt_fst 0 o t l
 
 end SeaBed.Deep

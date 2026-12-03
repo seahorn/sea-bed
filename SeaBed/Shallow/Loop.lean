@@ -7,12 +7,13 @@ import SeaBed.Shallow.Memory
 /-!
 # Pure loops and their summaries
 
-This module gives the meaning of sea-mlir's planned `sea.loop` op in the
+This module gives the meaning of sea-mlir's `sea.loop` op in the
 shallow embedding, and proves that a loop summary with an invariant is
 sound and composes. The op is described in sea-mlir's design note
 PureLoops.md (section 1, "Semantics", and "Formal semantics and
-summaries"); sea-mlir has not implemented it yet, and the deep embedding
-does not parse it.
+summaries"); sea-run runs it from sea-mlir main 4bac58c. The deep
+embedding parses it, and denotes and generates it as `Sea.loop`
+(`SeaBed.Deep.Denote`, `SeaBed.Deep.Gen`).
 
 ## The loop
 
@@ -41,7 +42,10 @@ means, so the loop is safe when `Sea.loop fuel` is safe for every fuel
 (`Sea.LoopSafe`). Its other outcomes do not change once the fuel is
 large enough (`Sea.loopFrom_fuel_mono`): they are the outcomes of the
 least fixpoint of the design note. `stuck` keeps its meaning (a run that
-sea-run cannot reach); running out of fuel is not `stuck`.
+sea-run cannot reach); running out of fuel is not `stuck`. Compiled,
+`loopFrom` runs as the tail-recursive `Sea.loopFromTR` (the `csimp`
+lemma `Sea.loopFrom_eq_loopFromRun`), so a run of many iterations does
+not grow the stack.
 
 ## The context-relative oracle
 
@@ -540,6 +544,54 @@ theorem loopFrom_fuel_mono (body : X → S → Sea (LoopStep S E)) (x : X) (o : 
       cases a with
       | next s' => exact ih k _ _ _ r h hr
       | exit e => exact h
+
+/-- `loopFrom` with the oracle and the object table as arguments, so that
+the next iteration is a tail call. The compiled code of `loopFrom` is
+this function (`loopFrom_eq_loopFromRun`, a `csimp` lemma), so a long
+loop runs in constant stack; the evaluator of the deep embedding
+(`SeaBed.Deep.Prog.runAt`) calls it directly. -/
+def loopFromTR (body : X → S → Sea (LoopStep S E)) (x : X) :
+    (fuel n : Nat) → S → Oracle → ObjTable → Except Outcome (E × ObjTable)
+  | 0, _, _, _, _ => .error .blocked
+  | fuel + 1, n, s, o, t =>
+    match body x s (o.shift [.iter n]) t with
+    | .ok (.next s', t') => loopFromTR body x fuel (n + 1) s' o t'
+    | .ok (.exit e, t') => .ok (e, t')
+    | .error e => .error e
+
+theorem loopFromTR_eq (body : X → S → Sea (LoopStep S E)) (x : X) :
+    ∀ (fuel n : Nat) (s : S) (o : Oracle) (t : ObjTable),
+      loopFromTR body x fuel n s o t = (loopFrom body x fuel n s).run' o t := by
+  intro fuel
+  induction fuel with
+  | zero => intro n s o t; rfl
+  | succ fuel ih =>
+    intro n s o t
+    rw [run'_loopFrom_succ]
+    show (match body x s (o.shift [.iter n]) t with
+      | .ok (.next s', t') => loopFromTR body x fuel (n + 1) s' o t'
+      | .ok (.exit e, t') => .ok (e, t')
+      | .error e => .error e) = _
+    change _ = (match (body x s) (o.shift [.iter n]) t with
+      | .ok (.next s', t') => (loopFrom body x fuel (n + 1) s').run' o t'
+      | .ok (.exit e, t') => .ok (e, t')
+      | .error e => .error e)
+    cases body x s (o.shift [.iter n]) t with
+    | error e => rfl
+    | ok p =>
+      obtain ⟨a, t'⟩ := p
+      cases a with
+      | next s' => exact ih (n + 1) s' o t'
+      | exit e => rfl
+
+/-- `loopFromTR` as a computation of `Sea`. -/
+def loopFromRun (body : X → S → Sea (LoopStep S E)) (x : X) (fuel n : Nat) (s : S) : Sea E :=
+  fun o t => loopFromTR body x fuel n s o t
+
+/-- The compiled code of `loopFrom` is the tail-recursive `loopFromTR`. -/
+@[csimp] theorem loopFrom_eq_loopFromRun : @loopFrom = @loopFromRun := by
+  funext X S E body x fuel n s o t
+  exact (loopFromTR_eq body x fuel n s o t).symm
 
 /-- A loop ignores a key set whose keys under `[.iter m]`, for every
 iteration `m` it can run, are keys its body ignores. -/

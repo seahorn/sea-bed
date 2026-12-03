@@ -8,7 +8,7 @@ import SeaBed.Deep.Passive
 /-!
 # `sea-bed-run`: run a sea program by its denotation
 
-    sea-bed-run [--trace | --check | --passive] <input.mlir>
+    sea-bed-run [--trace | --check | --passive] [--loop-fuel=<n>] <input.mlir>
 
 Reads a module in MLIR's generic form (`sea-opt --mlir-print-op-generic`)
 with one `sea.program`, resolves and checks it (`SeaBed.Deep.Check`),
@@ -38,9 +38,19 @@ With `--check` it only resolves and checks the program, and prints
 it: one call without it parses, checks and runs, and its exit code
 tells a parse error or an unsupported program from a run.
 
-It exits with 0 after the runs, with 1 on a parse error, and with 2,
-after a line `run: unsupported` and one line per problem, when the
-program is outside the slice.
+A program with `sea.loop` runs with every loop cut after `--loop-fuel`
+iterations per entry (`Prog.runAt`; default 1000000, sea-run's default
+`--max-steps`): a loop that runs out of fuel ends the run `blocked`
+(`Sea.loop`), reported as `status: assume-blocked`, with `at:` the
+`sea.loop.next` of its last iteration in a trace. Every iteration takes
+sea-run at least one step, so a run that sea-run completes within
+`--max-steps` steps is not cut at a loop fuel of at least that many. A
+nest of loops may run the product of their fuels. `--passive` refuses a
+program with a loop: the passive form covers loop-free programs.
+
+It exits with 0 after the runs, with 1 on a parse error or a bad option,
+and with 2, after a line `run: unsupported` and one line per problem,
+when the program is outside the slice.
 -/
 
 open SeaBed SeaBed.Deep
@@ -51,12 +61,12 @@ def statusOf : Except Outcome Unit → String
   | .error e => s!"status: {e.seaRunStatus} ({reprStr e})"
 
 /-- The report of one plain run, as `Sea.report` prints it. -/
-def plainReport (p : Prog) (o : Oracle) : String :=
-  statusOf ((p.run o .empty).map (·.1))
+def plainReport (p : Prog) (lf : Nat) (o : Oracle) : String :=
+  statusOf ((p.runAt lf o .empty).map (·.1))
 
 /-- Print one traced run, as `Sea.reportTrace` prints it. -/
-def printTrace (out : IO.FS.Stream) (p : Prog) (o : Oracle) : IO Unit := do
-  let (r, log) := p.runTr o .empty {}
+def printTrace (out : IO.FS.Stream) (p : Prog) (lf : Nat) (o : Oracle) : IO Unit := do
+  let (r, log) := p.runTrAt lf o .empty {}
   for v in log.values do
     out.putStr "value: "
     out.putStrLn v
@@ -81,12 +91,22 @@ def passiveRun (out : IO.FS.Stream) (p : Prog) (pp : PassiveProg) (key pre : Str
     out.putStrLn s!"passive-mismatch {key} run: {statusOf r} passive: {statusOf q}"
   return same
 
+/-- The loop fuel of the options `--loop-fuel=<n>` (the last one), 1000000
+without one; none for a value that is not a number. -/
+def loopFuelOf (args : List String) : Option Nat :=
+  args.foldl (init := some 1000000) fun acc a =>
+    if a.startsWith "--loop-fuel=" then acc.bind fun _ => (a.drop 12).toString.toNat?
+    else acc
+
 def main (args : List String) : IO UInt32 := do
   let trace := args.contains "--trace"
   let checkOnly := args.contains "--check"
   let passive := args.contains "--passive"
-  let args := args.filter (fun a => a != "--trace" && a != "--check" && a != "--passive")
-  let usage := "usage: sea-bed-run [--trace | --check | --passive] <input.mlir>"
+  let usage := "usage: sea-bed-run [--trace | --check | --passive] [--loop-fuel=<n>] <input.mlir>"
+  let some lf := loopFuelOf args
+    | IO.eprintln usage; return 1
+  let args := args.filter (fun a => a != "--trace" && a != "--check" && a != "--passive"
+    && !a.startsWith "--loop-fuel=")
   let [inp] := args
     | IO.eprintln usage; return 1
   if passive && (trace || checkOnly) then
@@ -115,6 +135,9 @@ def main (args : List String) : IO UInt32 := do
   let inputs := ((← IO.getEnv "SEA_BED_INPUTS").getD "").splitOn "\n"
     |>.filter (!·.trimAscii.isEmpty)
   if passive then
+    if p.blocks.any (!·.loopFree) then
+      IO.println "run: unsupported\n  a sea.loop (the passive form covers loop-free programs)"
+      return 2
     let pp := passivize p
     let mut runs := 1
     let mut bad := if ← passiveRun out p pp "zero" "" Oracle.zero then 0 else 1
@@ -131,9 +154,9 @@ def main (args : List String) : IO UInt32 := do
     return 0
   if trace then
     out.putStrLn "trace: zero"
-    printTrace out p Oracle.zero
+    printTrace out p lf Oracle.zero
   else
-    out.putStrLn (plainReport p Oracle.zero)
+    out.putStrLn (plainReport p lf Oracle.zero)
   for path in inputs do
     let text ← IO.FS.readFile path
     match Inputs.parse text with
@@ -144,8 +167,8 @@ def main (args : List String) : IO UInt32 := do
       let o := Oracle.ofInputs i
       if trace then
         out.putStrLn s!"trace: {path}"
-        printTrace out p o
+        printTrace out p lf o
       else
-        out.putStrLn s!"input {path} {plainReport p o}"
+        out.putStrLn s!"input {path} {plainReport p lf o}"
   out.flush
   return 0

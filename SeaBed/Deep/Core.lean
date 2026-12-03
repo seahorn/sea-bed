@@ -3,6 +3,7 @@
 
 import SeaBed.Shallow.Ops
 import SeaBed.Shallow.MemOps
+import SeaBed.Shallow.Loop
 import SeaBed.Deep.Trace
 
 /-!
@@ -429,6 +430,100 @@ theorem EffOp.denote_eq_bind (op : EffOp) (args : List Val) (k : Val → Sea β)
        split <;> simp only [bind_assoc, pure_bind, map_eq_pure_bind])
     | rfl
 
+/-! ## Loop states
+
+A loop's state, its inputs and the values of each exit are tuples of
+typed values, as the generated program writes them: `Kinds.T [k₁, k₂, k₃]`
+is `k₁.T × k₂.T × k₃.T`, one kind alone is its type, and no kind is
+`Unit`. The exits of a loop are a sum, `Exits.T [e₀, e₁, e₂]` is
+`e₀.T ⊕ e₁.T ⊕ e₂.T`, one exit alone is its tuple, and none is `Empty`.
+The conversions to and from `Val` test the kinds, as the operand tests
+of the ops do, so that the denotation of a loop unfolds to the generated
+program's terms. -/
+
+/-- The shallow type of a kind. -/
+def Kind.T : Kind → Type
+  | .bool => Bool
+  | .bv w => BitVec w
+  | .ptr => Ptr
+  | .mem => Mem
+
+/-- A tuple of the kinds `ks`, right-nested. -/
+def Kinds.T : List Kind → Type
+  | [] => Unit
+  | [k] => k.T
+  | k :: k' :: ks => k.T × Kinds.T (k' :: ks)
+
+/-- The exits of a loop: a sum of their tuples, right-nested. -/
+def Exits.T : List (List Kind) → Type
+  | [] => Empty
+  | [ks] => Kinds.T ks
+  | ks :: ks' :: es => Kinds.T ks ⊕ Exits.T (ks' :: es)
+
+def Kind.toVal : (k : Kind) → k.T → Val
+  | .bool, b => .bool b
+  | .bv w, x => .bv w x
+  | .ptr, p => .ptr p
+  | .mem, m => .mem m
+
+/-- A value of kind `k`, or `stuck`. -/
+def Kind.ofVal : (k : Kind) → Val → Except Outcome k.T
+  | .bool, v => v.getBool
+  | .bv w, v => v.getBv w
+  | .ptr, v => v.getPtr
+  | .mem, v => v.getMem
+
+def Kinds.toVals : (ks : List Kind) → Kinds.T ks → List Val
+  | [], _ => []
+  | [k], v => [k.toVal v]
+  | k :: k' :: ks, v => k.toVal v.1 :: Kinds.toVals (k' :: ks) v.2
+
+/-- A tuple of the kinds `ks` from values, or `stuck` for a value of
+another kind or another number of values. -/
+def Kinds.ofVals : (ks : List Kind) → List Val → Except Outcome (Kinds.T ks)
+  | [], [] => .ok ()
+  | [k], [v] => k.ofVal v
+  | k :: k' :: ks, v :: vs =>
+    match k.ofVal v, Kinds.ofVals (k' :: ks) vs with
+    | .ok a, .ok b => .ok (a, b)
+    | .error e, _ => .error e
+    | .ok _, .error e => .error e
+  | _, _ => .error .stuck
+
+/-- Exit `j` with the values `vs`, or `stuck`. -/
+def Exits.ofVals : (es : List (List Kind)) → Nat → List Val → Except Outcome (Exits.T es)
+  | [ks], 0, vs => Kinds.ofVals ks vs
+  | ks :: _ :: _, 0, vs =>
+    match Kinds.ofVals ks vs with
+    | .ok a => .ok (.inl a)
+    | .error e => .error e
+  | _ :: ks' :: es, j + 1, vs =>
+    match Exits.ofVals (ks' :: es) j vs with
+    | .ok b => .ok (.inr b)
+    | .error e => .error e
+  | _, _, _ => .error .stuck
+
+/-- Continue after an exit: `k j vs` for exit `j` with the values `vs`. -/
+def Exits.elim {β : Type} : (es : List (List Kind)) → (Nat → List Val → β) → Exits.T es → β
+  | [], _, e => nomatch e
+  | [ks], k, e => k 0 (Kinds.toVals ks e)
+  | ks :: ks' :: es, k, e =>
+    match e with
+    | .inl a => k 0 (Kinds.toVals ks a)
+    | .inr b => Exits.elim (ks' :: es) (fun j => k (j + 1)) b
+
+/-- Where a block runs: in the program's region, where it ends with
+`sea.halt` and computes `Unit`, or in the body of a loop with this state
+and these exits, where an iteration computes a `LoopStep`. -/
+inductive Frame where
+  | top
+  | loop (state : List Kind) (exits : List (List Kind))
+
+/-- What a block computes in a frame. -/
+def Frame.R : Frame → Type
+  | .top => Unit
+  | .loop ss es => LoopStep (Kinds.T ss) (Exits.T es)
+
 /-! ## Programs -/
 
 /-- One op of a block. `args` are the operand slots; `loc` is the op's
@@ -442,12 +537,33 @@ inductive Instr where
   deriving Repr, BEq
 
 /-- The terminator of a block. Successors are block indices; the
-operands passed are slots. -/
+operands passed are slots.
+
+The three loop terminators are those of sea-mlir's `sea.loop`
+(PureLoops.md, section 1). A block of a loop body is a block of the
+program like any other; the body's blocks are those reachable from its
+head without passing a nested `loop`.
+
+* `loop iter ins state inK exitK head exits obs`: `sea.loop` with the
+  initial state in the slots `iter` (of the kinds `state`) and the
+  inputs in the slots `ins` (kinds `inK`); the body's entry block is
+  `head`, whose arguments are the state and then the inputs; the exit
+  successors are the blocks `exits`, and exit `j` passes values of the
+  kinds `exitK[j]`. `obs` are the values a trace logs on entry (slot and
+  location), as sea-run binds the head's arguments: the integers of
+  the state, its pointers, then the integer and pointer inputs in order.
+* `next args obs loc`: `sea.loop.next`; `obs` are the values a trace logs,
+  as sea-run binds the state again.
+* `exit j args loc`: `sea.loop.exit j`. -/
 inductive Term where
   | br (dest : Nat) (args : List Nat)
   | condBr (c : Nat) (t : Nat) (targs : List Nat) (f : Nat) (fargs : List Nat)
   | halt (loc : String)
   | unreachable (loc : String)
+  | loop (iter ins : List Nat) (state inK : List Kind) (exitK : List (List Kind)) (head : Nat)
+      (exits : List Nat) (obs : List (Nat × String))
+  | next (args : List Nat) (obs : List (Nat × String)) (loc : String)
+  | exit (j : Nat) (args : List Nat) (loc : String)
   deriving Repr, BEq, Inhabited
 
 /-- A block: the slots of its arguments, the arguments a trace logs on
