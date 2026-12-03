@@ -510,9 +510,14 @@ def one(name, src, cfg):
     for path, (sr, flags, source) in fuzz.items():
         ls, detail = lean_in.get(path, ("missing", ""))
         ls = lean_status(ls, detail)
+        verdict = step_verdict(sr, ls)
+        if values:
+            fv = next((v for v in row["values"] if v["run"] == Path(path).name), None)
+            if fv is not None and fv["verdict"] in ("cut", "unknown"):
+                verdict = fv["verdict"]  # by the trace, as for the zero run
         row["fuzz"].append({"name": name, "input": Path(path).name, "sea_run": sr, "lean": ls,
                             "flags": flags, "detail": detail, "source": source,
-                            "verdict": step_verdict(sr, ls)})
+                            "verdict": verdict})
     return row
 
 

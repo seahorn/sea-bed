@@ -18,7 +18,8 @@ Its directory holds, per seed n, a program `seed-n.mlir` and inputs
   4. compares, per input, the expected status with sea-run's (a check of
      the corpus against the binary) and sea-run's run with sea-bed's, by
      value trace, end location and status (run.py's compare_values; a
-     run that sea-run cuts at --max-steps is `cut`).
+     run that sea-run cuts at --max-steps is `cut` or `unknown`, as in
+     run.py).
 
 The `read:` lines are not compared: sea-bed's runs do not log the keys
 they read.
@@ -92,7 +93,8 @@ def one(seed, corpus, cfg):
                      "sea_side": res[3], "lean_side": res[4], "compared": res[5],
                      "corpus": "-" if exp is None else ("ok" if exp == sst else "differs")})
     bad = [r for r in rows if r["verdict"] == "mismatch"]
-    return rows, ("mismatch" if bad else "match"), ""
+    unknown = [r for r in rows if r["verdict"] == "unknown"]
+    return rows, ("mismatch" if bad else "unknown" if unknown else "match"), ""
 
 
 def main():
@@ -167,8 +169,8 @@ def main():
     for r in cd[:10]:
         print(f"    {r['seed']} input {r['input']}: expect {r['expect']}, sea-run {r['sea_run']}")
     for r in rows:
-        if r["verdict"] == "mismatch":
-            print(f"  mismatch {r['seed']} input {r['input']}: {r['kind']} {r['where']}: "
+        if r["verdict"] in ("mismatch", "unknown"):
+            print(f"  {r['verdict']} {r['seed']} input {r['input']}: {r['kind']} {r['where']}: "
                   f"sea-run {r['sea_side']!r}, lean {r['lean_side']!r}")
     for s, (v, d) in sorted(progs.items()):
         if v in ("error", "run-error", "run-timeout", "parse-error"):

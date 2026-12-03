@@ -355,8 +355,11 @@ inductive EffOp where
   instead of at the run's context. The checker takes it only outside a
   `sea.loop` body, where the run's context is `[]`. -/
   | nondetAt (c : List Nat) (w site : Nat)
+  /-- `sea.nondet` of an `i1` read at the iteration indices `c`. -/
   | nondetBoolAt (c : List Nat) (site : Nat)
+  /-- `sea.mem.nondet` read at the iteration indices `c`. -/
   | memNondetAt (c : List Nat) (site : Nat)
+  /-- `sea.memhavoc` read at the iteration indices `c`. -/
   | memhavocAt (c : List Nat) (site : Nat) (tracked : Bool)
   deriving Repr, BEq
 

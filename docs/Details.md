@@ -319,7 +319,8 @@ with the meaning of `SeaBed/Shallow/Loop.lean`:
   the checker refuses one in a loop body, as sea-mlir's verifier does,
   and an `alloca`, `malloc` or `ptr.nondet` with a `ctx`, whose object
   sea-run names by site and context (`stack.1.3`). The passive form
-  covers these sites; the certificates refuse them.
+  (`passivize`, `sea-bed-run --passive`) covers these sites;
+  `sea-bed-gen --passive` and the certificates refuse them.
 - **Step limit against loop fuel.** sea-run stops a run after
   `--max-steps` steps (default 1,000,000; every op is a step, terminators
   included) with `status: step-limit`, a cut-off and not a verdict.
@@ -330,8 +331,10 @@ with the meaning of `SeaBed/Shallow/Loop.lean`:
   that never exit runs up to 10^12 iterations before it is cut, so a
   comparison with such programs passes a small `--max-steps` to
   `bench/conform/run.py`, which gives it to both sides. run.py counts a
-  run that sea-run cuts as `cut`: with `--values`, sea-run's trace must be
-  a prefix of Lean's, and the statuses are not compared.
+  run that sea-run cuts as `cut` when Lean's run ends blocked by its loop
+  fuel or, with `--values`, when Lean's trace is longer; with `--values`
+  sea-run's trace must be a prefix of Lean's. A cut run that Lean ends
+  otherwise with no more values is `unknown`, listed apart.
 - **Version-indexed memory.** sea-run executes memory in place and stops
   with `interp.loop-input-version` when a memory input of a loop is not
   the current version of its chain; the Lean semantics reads the version

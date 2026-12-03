@@ -220,9 +220,12 @@ def siteOf (op : Op) : GenM Nat := do
   | none => problem s!"{op.name} without a site"; return 0
 
 /-- The `ctx` attribute of a site op (sea-unroll's copies, `ctx = [3 : i64,
-0 : i64]`): the iteration indices it reads at, outermost first. None
-without the attribute or for `ctx = []`, which is the run's context
-outside a loop; a malformed one is a problem. -/
+0 : i64]`, or `ctx = [3, 0]` as MLIR prints i64 entries): the iteration
+indices it reads at, outermost first. None without the attribute, which is
+the run's context outside a loop. As in sea-mlir's verifier
+(`verifySiteContext`), `ctx = []` is a problem (the empty context is
+written by leaving out `ctx`), and so is an entry that is not a
+non-negative i64. -/
 def ctxOf (op : Op) : GenM (Option (List Nat)) := do
   match op.attr? "ctx" with
   | none => return none
@@ -231,13 +234,22 @@ def ctxOf (op : Op) : GenM (Option (List Nat)) := do
     if !(t.startsWith "[" && t.endsWith "]") then
       problem s!"{op.name}: ctx is not a list of indices"; return none
     let body := ((t.drop 1).dropEnd 1).toString.trimAscii.toString
-    if body.isEmpty then return none
+    if body.isEmpty then
+      problem s!"{op.name}: context must not be empty (the empty context is written by leaving out ctx)"
+      return none
     let mut c : List Nat := []
     for e in body.splitOn "," do
-      let n := ((e.splitOn ":")[0]!).trimAscii.toString
-      match n.toNat? with
-      | some k => c := c ++ [k]
-      | none => problem s!"{op.name}: ctx is not a list of indices"; return none
+      let parts := e.splitOn ":"
+      let n := (parts[0]!).trimAscii.toString
+      let ty := match parts with
+        | [_] => "i64"
+        | [_, t] => t.trimAscii.toString
+        | _ => ""
+      match n.toNat?, ty == "i64" with
+      | some k, true => c := c ++ [k]
+      | _, _ =>
+        problem s!"{op.name}: context entries must be non-negative i64 iteration indices, got {e.trimAscii}"
+        return none
     return some c
   | some _ => problem s!"{op.name}: ctx is not a list of indices"; return none
 

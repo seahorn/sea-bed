@@ -1335,6 +1335,35 @@ def withBody (body : String) : String := "\"builtin.module\"() ({
   }) : () -> ()
 }) : () -> ()").any (·.startsWith "sea.alloca with a ctx")
 
+/-- A one-block program around `ops`. -/
+def topLevel (ops : String) : String := "\"builtin.module\"() ({
+  \"sea.program\"() <{sym_name = \"a\"}> ({
+" ++ ops ++ "
+    \"sea.halt\"() : () -> ()
+  }) : () -> ()
+}) : () -> ()"
+
+#guard (problems (topLevel "    %0 = \"sea.const\"() <{value = 4 : i64}> : () -> i64
+    %1 = \"sea.malloc\"(%0) <{ctx = [3], site = 1 : i64}> : (i64) -> !sea.ptr<64>")).any
+  (·.startsWith "sea.malloc with a ctx")
+
+#guard (problems (topLevel "    %0 = \"sea.ptr.nondet\"() <{ctx = [3], site = 1 : i64}> : () -> !sea.ptr<64>")).any
+  (·.startsWith "sea.ptr.nondet with a ctx")
+
+-- the ctx forms sea-mlir's verifier refuses: an empty one, and an entry
+-- that is not a non-negative i64
+#guard (problems (topLevel "    %0 = \"sea.nondet\"() <{callee = \"v\", ctx = [], site = 7 : i64}> : () -> i8")).any
+  (·.startsWith "sea.nondet: context must not be empty")
+
+#guard (problems (topLevel "    %0 = \"sea.nondet\"() <{callee = \"v\", ctx = [3 : i32], site = 7 : i64}> : () -> i8")).any
+  (·.startsWith "sea.nondet: context entries must be non-negative i64")
+
+#guard (problems (topLevel "    %0 = \"sea.nondet\"() <{callee = \"v\", ctx = [-1], site = 7 : i64}> : () -> i8")).any
+  (·.startsWith "sea.nondet: context entries must be non-negative i64")
+
+-- the i64 forms are taken
+#guard (problems (topLevel "    %0 = \"sea.nondet\"() <{callee = \"v\", ctx = [3 : i64, 0], site = 7 : i64}> : () -> i8")).isEmpty
+
 #guard !(problems (withBody "    ^bb0:
       %0 = \"sea.const\"() <{value = 1 : i64}> : () -> i64
       \"sea.loop.next\"(%0) : (i64) -> ()")).isEmpty

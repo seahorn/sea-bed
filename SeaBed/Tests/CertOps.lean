@@ -176,8 +176,12 @@ run_meta do
   for ind in [``PureOp, ``EffOp] do
     let .inductInfo iv ← getConstInfo ind | throwError "{ind} is not an inductive"
     for c in iv.ctors do
-      if [``EffOp.nondetAt, ``EffOp.nondetBoolAt, ``EffOp.memNondetAt,
-          ``EffOp.memhavocAt].contains c then continue
+      -- skip the constructors `EffOp.ownCtx` holds of
+      let own ← forallTelescope (← getConstInfo c).type fun xs _ => do
+        if ind != ``EffOp then return false
+        let r ← whnfD (mkApp (.const ``EffOp.ownCtx []) (mkAppN (.const c []) xs))
+        return r.isConstOf ``Bool.true
+      if own then continue
       unless ops.contains c do throwError "the test programs do not use {c}"
   -- the step lemmas in the proofs: the chunk theorems `s<c>`
   let mut lems : NameSet := {}

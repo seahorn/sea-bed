@@ -70,6 +70,10 @@ def splitArg : List String → Except String (Option Nat × List String)
   | ["--split"] => .error "--split expects a number"
   | a :: rest => do let (k, r) ← splitArg rest; return (k, a :: r)
 
+/-- The command line. -/
+def usage : String :=
+  "usage: sea-bed-gen [--trace] [--split N] [--tail-closure] [--loop-fuel=<n>] [--passive] <input.mlir> <output.lean> [<module-name>]"
+
 /-- `sea-bed-gen --passive`: the passive form of the program as text. -/
 def mainPassive (p : SeaBed.Deep.Program) (out name : String) : IO UInt32 := do
   let r := checkProgram p
@@ -79,6 +83,9 @@ def mainPassive (p : SeaBed.Deep.Program) (out name : String) : IO UInt32 := do
       return 2
   if core.blocks.any (!·.loopFree) then
     IO.println "gen: unsupported\n  passive: a sea.loop (the passive form covers loop-free programs)"
+    return 2
+  if core.blocks.any (·.body.any fun | .eff _ op _ _ _ => op.ownCtx | _ => false) then
+    IO.println "gen: unsupported\n  passive: a site with a ctx attribute (the passive printer covers sites read at the run's context)"
     return 2
   let pp := passivize core
   match SeaBed.Deep.PassivePrint.passiveFile pp s!"SeaBed.Gen.{modIdent name}" with
@@ -102,7 +109,7 @@ def main (args : List String) : IO UInt32 := do
     | .error e => do IO.eprintln s!"sea-bed-gen: {e}"; return 1
   let split := split?.getD defaultSplit
   if args.contains "--loop-fuel" then
-    IO.eprintln "usage: sea-bed-gen [--trace] [--split N] [--tail-closure] [--loop-fuel=<n>] [--passive] <input.mlir> <output.lean> [<module-name>]"
+    IO.eprintln usage
     return 1
   let fuelArg := args.find? (·.startsWith "--loop-fuel=")
   let args := args.filter (!·.startsWith "--loop-fuel=")
@@ -142,5 +149,5 @@ def main (args : List String) : IO UInt32 := do
           IO.println (s!"  {m}" ++ (if k > 1 then s!" (x{k})" else ""))
         return 2
   | _ =>
-    IO.eprintln "usage: sea-bed-gen [--trace] [--split N] [--tail-closure] [--loop-fuel=<n>] [--passive] <input.mlir> <output.lean> [<module-name>]"
+    IO.eprintln usage
     return 1
