@@ -138,7 +138,9 @@ The checker also requires what the definitions rely on: no cycle of blocks
 (a CFG loop; a `sea.loop` is not one), loop bodies that create no object
 (`sea.alloca`, `sea.malloc`, `sea.ptr.nondet`, `sea.global`, `sea.segment`)
 and do not end the run (`sea.halt`, `sea.unreachable`), loop ops whose
-values have the types of the loop's state and exits, an entry block without
+values have the types of the loop's state and exits, no `ctx` attribute on a
+site in a loop body or on an `alloca`, `malloc` or `ptr.nondet` (elsewhere a
+`ctx` makes a site read at that context, as in `sea-run`), an entry block without
 arguments, every memory update marked
 `inplace` (as `sea-run` requires), loads and stores of whole bytes, sizes,
 lengths and indices of at most 64 bits, and operands and branch arguments of

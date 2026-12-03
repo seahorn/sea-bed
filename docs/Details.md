@@ -313,7 +313,13 @@ with the meaning of `SeaBed/Shallow/Loop.lean`:
   context holds in every context, and one with the context read wins
   (`SeaBed/Deep/Inputs.lean`). A summarized iteration's context
   (`.summary`) has no sea-run key: only keys without a context hold
-  there.
+  there. A site op with a `ctx` attribute (sea-unroll's copies:
+  `sea.nondet`, `sea.mem.nondet`, `sea.memhavoc`) reads at that context,
+  as sea-run does, under `Sea.atCtx` (`EffOp.nondetAt` and its kin);
+  the checker refuses one in a loop body, as sea-mlir's verifier does,
+  and an `alloca`, `malloc` or `ptr.nondet` with a `ctx`, whose object
+  sea-run names by site and context (`stack.1.3`). The passive form
+  covers these sites; the certificates refuse them.
 - **Step limit against loop fuel.** sea-run stops a run after
   `--max-steps` steps (default 1,000,000; every op is a step, terminators
   included) with `status: step-limit`, a cut-off and not a verdict.
@@ -381,8 +387,9 @@ it ends (the first that fails, in program order), then the terminator.
 `∀ p o t, (passivize p).outcome o t = (p.denote o t).map (·.1)` for every
 loop-free program (`p.LoopFree`), with no typing or SSA hypothesis,
 using only the standard axioms. A program with `sea.loop` has no passive
-form: `sea-bed-run --passive` and `sea-bed-gen --passive` refuse it. It is also tested: `sea-bed-run --passive` runs both on every
-oracle and reports each run where they differ, and
+form: `sea-bed-run --passive` and `sea-bed-gen --passive` refuse it. It
+is also tested: `sea-bed-run --passive` runs both on every oracle and
+reports each run where they differ, and
 
 ```sh
 SEA_BIN=<dir with sea-opt and sea-run> bench/conform/run.py <family-dir> --fuzz 3000 --engine passive

@@ -42,17 +42,16 @@ change between 0.x releases. The manual is at
   `lake build`.
 - **Benchmarks and conformance** (`bench/`): `bench/conform/run.py`
   compares generated programs with `sea-run` by outcome or by value
-  traces, and `bench/conform/loopdump.py` compares `sea-bed-run` with
-  `sea-run` on a dumped corpus of loop programs with their inputs;
-  `bench/arith` holds 21 programs on wide multiplication and
+  traces; `bench/arith` holds 21 programs on wide multiplication and
   division with a baseline; `bench/passive` times the passive elaborator
   and the certificates.
 - **The manual** (`docs/verso`): a Verso manual of the design, built by
   `docs/verso/build.py` and published at
   <https://seahorn.github.io/sea-bed/>.
 
-Not yet covered: `sea.free`, loops, word layouts, placement, structs,
-and safety proofs of the large generated programs. The certificates
+Not yet covered: `sea.free`, CFG loops (cycles of blocks; `sea.loop` is
+covered), word layouts, placement, structs, and safety proofs of the
+large generated programs. The certificates
 cover loop-free programs; docs/Details.md lists what they refuse.
 
 ## Which sea-mlir it follows
