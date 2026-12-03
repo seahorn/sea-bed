@@ -101,6 +101,9 @@ def main (args : List String) : IO UInt32 := do
     | .ok (k, r) => pure (k, r)
     | .error e => do IO.eprintln s!"sea-bed-gen: {e}"; return 1
   let split := split?.getD defaultSplit
+  if args.contains "--loop-fuel" then
+    IO.eprintln "usage: sea-bed-gen [--trace] [--split N] [--tail-closure] [--loop-fuel=<n>] [--passive] <input.mlir> <output.lean> [<module-name>]"
+    return 1
   let fuelArg := args.find? (·.startsWith "--loop-fuel=")
   let args := args.filter (!·.startsWith "--loop-fuel=")
   let some loopFuel := (fuelArg.map fun a => (a.drop 12).toString.toNat?).getD (some 1000000)

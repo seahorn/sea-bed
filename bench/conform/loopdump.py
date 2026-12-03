@@ -4,7 +4,8 @@
 
 """Conformance of sea-bed-run with sea-run on a dumped loop corpus.
 
-A corpus directory holds, per seed n, a program `seed-n.mlir` and inputs
+The corpus is the dump of sea-mlir's inline-loops generator (`--dump`).
+Its directory holds, per seed n, a program `seed-n.mlir` and inputs
 `seed-n.input-k.txt` (sea-run input files, keys with contexts), each with
 `seed-n.expect-k.txt`, sea-run's recorded run: a `status:` line, then
 `read:` lines. For each seed this script
