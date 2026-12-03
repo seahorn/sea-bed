@@ -92,10 +92,13 @@ given by `hasPost : E → Bool`, whether the exit of `e` has one, and
 `post : X → S → E → Prop`, the postcondition applied to `x`, `s0` and
 `e`; `exitHavoc x e` is the fresh exit at the exit of `e`
 (`Sea.summaryExit`). Without the assert, a wrong `Post_j` would be
-assumed silently. All asserts carry the label `site`. `Sea.summary` is
-the summary without postconditions, `Sea.summaryPost` with
-`hasPost = fun _ => false` (`Sea.summary_eq_summaryPost`); its theorems
-are the instances of those below.
+assumed silently. The asserts of Init, Step and Exit carry the labels
+`siteInit`, `siteStep` and `siteExit` (sea-mlir's `sea.summary.init`,
+`.step` and `.exit`). `Sea.summary` is the summary without
+postconditions, with one label `site` for its asserts: `Sea.summaryPost`
+with `hasPost = fun _ => false` and `site` three times
+(`Sea.summary_eq_summaryPost`); its theorems are the instances of those
+below.
 
 The obligations Step and Exit of the design note are not hypotheses of
 the theorems: where one fails, the summary's assert fails, which is a
@@ -159,11 +162,11 @@ the summary reads only those keys (`Sea.summaryPost_dependsOn`);
 postconditions. So two loops in sequence, each summarized with havoc and
 body sites of its own, compose by `Refines.bind`; a summarized loop
 nested in another loop's body composes by `Refines.bind` in the body and
-`Refines.loop` around it, its keys being `[.iter j, .summary]` in outer iteration `j`
-(`SeaBed.Examples.CountLoop`). Two summaries that read the same key under
-the same context do not compose: their sites must differ, as they do in a
-sea program, where every op has its own site. The proofs use only the
-standard axioms.
+`Refines.loop` around it, its keys being `[.iter j, .summary]`
+in outer iteration `j` (`SeaBed.Examples.CountLoop`). Two summaries that
+read the same key under the same context do not compose: their sites
+must differ, as they do in a sea program, where every op has its own
+site. The proofs use only the standard axioms.
 -/
 
 namespace SeaBed
@@ -722,8 +725,9 @@ objects. -/
 def KeepsTable (x : Sea α) : Prop :=
   ∀ o t a t', x.run' o t = .ok (a, t') → t' = t
 
-variable (inv : X → S → Prop) [∀ x s, Decidable (inv x s)] (site : Nat) (havoc : X → Sea S)
-  (hasPost : E → Bool) (post : X → S → E → Prop) [∀ x s0 e, Decidable (post x s0 e)]
+variable (inv : X → S → Prop) [∀ x s, Decidable (inv x s)] (site siteInit siteStep siteExit : Nat)
+  (havoc : X → Sea S) (hasPost : E → Bool) (post : X → S → E → Prop)
+  [∀ x s0 e, Decidable (post x s0 e)]
   (exitHavoc : X → E → Sea E) (body : X → S → Sea (LoopStep S E))
 
 /-- The end of the summarized iteration at exit `e`. Without a
@@ -740,10 +744,11 @@ index and havoc only its values. Soundness asks only that it can produce
 `e` itself when `post x s0 e` holds (`Sea.HavocsFromPost`); that `hasPost`
 and the exit index of `exitHavoc`'s result depend on the index alone is
 what makes the model the design note's, and the theorems do not need
-it. -/
+it. The assert carries the label `siteExit` (sea-mlir's
+`sea.summary.exit`). -/
 def summaryExit (x : X) (s0 : S) (e : E) : Sea E :=
   if hasPost e then do
-    Sea.check site (decide (post x s0 e))
+    Sea.check siteExit (decide (post x s0 e))
     let e' ← exitHavoc x e
     Sea.assume (decide (post x s0 e'))
     pure e'
@@ -759,17 +764,19 @@ def summaryIterPost (x : X) (s0 : S) : Sea E := do
   Sea.assume (decide (inv x s))
   match ← body x s with
   | .next s' =>
-    Sea.check site (decide (inv x s'))
+    Sea.check siteStep (decide (inv x s'))
     fun _ _ => .error .blocked
-  | .exit e => summaryExit site hasPost post exitHavoc x s0 e
+  | .exit e => summaryExit siteExit hasPost post exitHavoc x s0 e
 
 /-- The loop replaced by its summary with exit postconditions: assert the
 invariant on the initial state, then one summarized iteration under
-`[.summary]`. This is the summarized program of the design note; every
-assert of the contract (Init, Step and Exit) carries the label `site`. -/
+`[.summary]`. This is the summarized program of the design note. The
+asserts of the contract carry the labels `siteInit`, `siteStep` and
+`siteExit`, as sea-mlir names them `sea.summary.init`, `.step` and
+`.exit`. -/
 def summaryPost (x : X) (s0 : S) : Sea E := do
-  Sea.check site (decide (inv x s0))
-  atCtx [.summary] (summaryIterPost inv site havoc hasPost post exitHavoc body x s0)
+  Sea.check siteInit (decide (inv x s0))
+  atCtx [.summary] (summaryIterPost inv siteStep siteExit havoc hasPost post exitHavoc body x s0)
 
 /-- The summarized iteration without exit postconditions: on `exit` it
 continues with the exit the body computes. -/
@@ -810,17 +817,18 @@ def HavocsFromPost (K : Keys) : Prop :=
     ∀ e t', (body x s).run' w t = .ok (.exit e, t') → hasPost e = true → post x s0 e →
       (exitHavoc x e).run' v t' = .ok (e, t')
 
-variable {inv site havoc hasPost post exitHavoc body}
+variable {inv site siteInit siteStep siteExit havoc hasPost post exitHavoc body}
 
 /-- Without exit postconditions the summary is `Sea.summaryPost` with no
-exit having one; `post` and `exitHavoc` are then never run. -/
+exit having one and the one label `site` for every assert; `post` and
+`exitHavoc` are then never run. -/
 theorem summaryIter_eq_summaryIterPost (x : X) (s0 : S) :
     summaryIter inv site havoc body x =
-      summaryIterPost inv site havoc (fun _ => false) post exitHavoc body x s0 := rfl
+      summaryIterPost inv site site havoc (fun _ => false) post exitHavoc body x s0 := rfl
 
 theorem summary_eq_summaryPost (x : X) (s0 : S) :
     summary inv site havoc body x s0 =
-      summaryPost inv site havoc (fun _ => false) post exitHavoc body x s0 := rfl
+      summaryPost inv site site site havoc (fun _ => false) post exitHavoc body x s0 := rfl
 
 omit [∀ x s, Decidable (inv x s)] [∀ x s0 e, Decidable (post x s0 e)] in
 /-- With no exit postcondition, the exit havoc is never asked for. -/
@@ -832,10 +840,10 @@ theorem HavocsFrom.toPost {K : Keys} (h : HavocsFrom inv havoc body K) :
 
 theorem run'_summaryIterPost_of_havoc {x : X} {s0 : S} {v : Oracle} {t : ObjTable} {s : S}
     (hh : (havoc x).run' v t = .ok (s, t)) (hs : inv x s) :
-    (summaryIterPost inv site havoc hasPost post exitHavoc body x s0).run' v t =
+    (summaryIterPost inv siteStep siteExit havoc hasPost post exitHavoc body x s0).run' v t =
       match (body x s).run' v t with
-      | .ok (.next s', _) => if inv x s' then .error .blocked else .error (.failed site)
-      | .ok (.exit e, t') => (summaryExit site hasPost post exitHavoc x s0 e).run' v t'
+      | .ok (.next s', _) => if inv x s' then .error .blocked else .error (.failed siteStep)
+      | .ok (.exit e, t') => (summaryExit siteExit hasPost post exitHavoc x s0 e).run' v t'
       | .error e => .error e := by
   simp only [summaryIterPost, run'_bind, hh, run'_assume, hs, decide_true, ↓reduceIte]
   cases (body x s).run' v t with
@@ -853,7 +861,7 @@ postcondition it is `e`; with one that fails, the assert fails; with one
 that holds, the exit havoc can return `e`. -/
 theorem summaryExit_covers {x : X} {s0 : S} {e : E} {v : Oracle} {t : ObjTable}
     (he : hasPost e = true → post x s0 e → (exitHavoc x e).run' v t = .ok (e, t)) :
-    Covers (.ok (e, t)) ((summaryExit site hasPost post exitHavoc x s0 e).run' v t) := by
+    Covers (.ok (e, t)) ((summaryExit siteExit hasPost post exitHavoc x s0 e).run' v t) := by
   unfold summaryExit
   cases hp : hasPost e with
   | false => exact Or.inl rfl
@@ -862,7 +870,7 @@ theorem summaryExit_covers {x : X} {s0 : S} {e : E} {v : Oracle} {t : ObjTable}
     · refine Or.inl ?_
       simp only [↓reduceIte, run'_bind, run'_check, hq, decide_true, he hp hq, run'_assume,
         run'_pure]
-    · refine Or.inr ⟨.failed site, ?_, by simp⟩
+    · refine Or.inr ⟨.failed siteExit, ?_, by simp⟩
       simp only [↓reduceIte, run'_bind, run'_check, hq, decide_false]
       rfl
 
@@ -966,7 +974,8 @@ theorem summaryIterPost_covers {K : Keys} (hkeep : ∀ x s, KeepsTable (body x s
     ∀ (fuel n : Nat) (s : S) (t : ObjTable) (r : Except Outcome (E × ObjTable)),
       inv x s → (loopFrom body x fuel n s).run' o t = r → NotBlocked r →
       ∃ v, v.AgreeOff K (o.shift [.summary]) ∧
-        Covers r ((summaryIterPost inv site havoc hasPost post exitHavoc body x s0).run' v t) := by
+        Covers r ((summaryIterPost inv siteStep siteExit havoc hasPost post exitHavoc body x
+          s0).run' v t) := by
   intro fuel
   induction fuel with
   | zero => intro n s t r _ h hr; exact absurd h.symm hr
@@ -974,7 +983,8 @@ theorem summaryIterPost_covers {K : Keys} (hkeep : ∀ x s, KeepsTable (body x s
     intro n s t r hs h hr
     obtain ⟨v, hag, hv, hb, he⟩ := hhav x s0 (o.shift [.iter n]) (o.shift [.summary]) t s hs
     rw [run'_loopFrom_succ] at h
-    have hit := run'_summaryIterPost_of_havoc (site := site) (body := body) (hasPost := hasPost)
+    have hit := run'_summaryIterPost_of_havoc (siteStep := siteStep) (siteExit := siteExit)
+      (body := body) (hasPost := hasPost)
       (post := post) (exitHavoc := exitHavoc) (s0 := s0) hv hs
     rw [hb] at hit
     cases heq : (body x s).run' (o.shift [.iter n]) t with
@@ -993,7 +1003,7 @@ theorem summaryIterPost_covers {K : Keys} (hkeep : ∀ x s, KeepsTable (body x s
         subst ht
         by_cases hs' : inv x s'
         · exact ih (n + 1) s' t' r hs' h hr
-        · refine ⟨v, hag, Or.inr ⟨.failed site, ?_, by simp⟩⟩
+        · refine ⟨v, hag, Or.inr ⟨.failed siteStep, ?_, by simp⟩⟩
           simp only [hs', ↓reduceIte] at hit
           exact hit
 
@@ -1010,16 +1020,17 @@ theorem summaryPost_refines {K : Keys} (hkeep : ∀ x s, KeepsTable (body x s))
     (hhav : HavocsFromPost inv havoc hasPost post exitHavoc body K) (fuel : Nat) (x : X)
     (s0 : S) :
     Refines (K.under [.summary]) (loop fuel body x s0)
-      (summaryPost inv site havoc hasPost post exitHavoc body x s0) := by
+      (summaryPost inv siteInit siteStep siteExit havoc hasPost post exitHavoc body x s0) := by
   intro o t r h hr
   by_cases h0 : inv x s0
   · obtain ⟨v, hag, hc⟩ :=
-      summaryIterPost_covers (site := site) hkeep hhav x s0 o fuel 0 s0 t r h0 h hr
+      summaryIterPost_covers (siteStep := siteStep) (siteExit := siteExit) hkeep hhav x s0 o fuel
+        0 s0 t r h0 h hr
     refine ⟨o.graftAt [.summary] v, Oracle.agreeOff_graftAt hag, ?_⟩
     simp only [summaryPost, run'_bind, run'_check, h0, decide_true, ↓reduceIte, run'_atCtx,
       Oracle.shift_graftAt]
     exact hc
-  · refine ⟨o, .refl _ _, Or.inr ⟨.failed site, ?_, by simp⟩⟩
+  · refine ⟨o, .refl _ _, Or.inr ⟨.failed siteInit, ?_, by simp⟩⟩
     simp only [summaryPost, run'_bind, run'_check, h0, decide_false]
     rfl
 
@@ -1029,7 +1040,8 @@ of `K`. -/
 theorem summaryPost_dependsOn {K : Keys} (hb : ∀ x s, DependsOn K (body x s))
     (hh : ∀ x, DependsOn K (havoc x)) (he : ∀ x e, DependsOn K (exitHavoc x e)) (x : X)
     (s0 : S) :
-    DependsOn (K.under [.summary]) (summaryPost inv site havoc hasPost post exitHavoc body x s0) := by
+    DependsOn (K.under [.summary])
+      (summaryPost inv siteInit siteStep siteExit havoc hasPost post exitHavoc body x s0) := by
   refine Ignores.bind (Ignores.check _ _ _) fun _ =>
     Ignores.atCtx (E := fun c s => ¬ K c s) [.summary] ?_ ?_
   · refine Ignores.bind (hh x) fun s => Ignores.bind (Ignores.assume _ _) fun _ =>
@@ -1047,7 +1059,8 @@ theorem summaryPost_dependsOn {K : Keys} (hb : ∀ x s, DependsOn K (body x s))
 /-- **The loop is safe if its summary with exit postconditions is.** -/
 theorem loopSafe_of_summaryPost {K : Keys} (hkeep : ∀ x s, KeepsTable (body x s))
     (hhav : HavocsFromPost inv havoc hasPost post exitHavoc body K) (x : X) (s0 : S)
-    (hsafe : Sea.Safe (summaryPost inv site havoc hasPost post exitHavoc body x s0)) :
+    (hsafe : Sea.Safe
+      (summaryPost inv siteInit siteStep siteExit havoc hasPost post exitHavoc body x s0)) :
     LoopSafe body x s0 :=
   fun fuel => (summaryPost_refines hkeep hhav fuel x s0).safe hsafe
 
@@ -1056,6 +1069,7 @@ theorem loopSafe_of_summaryPost {K : Keys} (hkeep : ∀ x s, KeepsTable (body x 
 The theorems for `Sea.summary`, from those for `Sea.summaryPost` with no
 exit having a postcondition. -/
 
+variable (inv site havoc body) in
 theorem run'_summaryIter_of_havoc {x : X} {v : Oracle} {t : ObjTable} {s : S}
     (hh : (havoc x).run' v t = .ok (s, t)) (hs : inv x s) :
     (summaryIter inv site havoc body x).run' v t =

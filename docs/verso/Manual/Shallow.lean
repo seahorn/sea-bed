@@ -356,7 +356,10 @@ state `s0` and the exit values.
 The asserts are what make the summary sound without the obligations of
 the contract as hypotheses: an invariant that is not inductive, or a
 postcondition that does not hold at an exit, fails an assert of the
-summary, and a violation covers every outcome of the loop. Assuming a
+summary, and a violation covers every outcome of the loop. The asserts
+of Init, Step and Exit carry labels of their own, as sea-mlir's
+`sea.summary.init`, `.step` and `.exit` do, so a failure says which
+obligation failed. Assuming a
 postcondition without asserting it would let a wrong one through. The
 remaining hypotheses are about the havocs: they can produce every state
 with the invariant and every exit with its postcondition, at keys under

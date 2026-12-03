@@ -56,8 +56,10 @@ memory-safety violations are outcomes, not assumptions.
   at an exit with a postcondition, assert it of the exit (over the inputs,
   the initial state and the exit values), havoc a fresh exit at the same
   exit, assume the postcondition of it and continue with it. An exit
-  without one continues with the exit the iteration computes;
-  `Sea.summary` is the summary without postconditions.
+  without one continues with the exit the iteration computes. The three
+  asserts (Init, Step, Exit) carry labels of their own, as sea-mlir's
+  `sea.summary.init`, `.step` and `.exit`. `Sea.summary` is the summary
+  without postconditions, with one label for its asserts.
   `Sea.Refines D p q` (every exit or violation of `p` is covered by `q` on
   an oracle that differs only on the keys `D`) transfers safety and is
   preserved by bind, `atCtx` and the loop; `Sea.summaryPost_refines` (and
@@ -69,8 +71,8 @@ memory-safety violations are outcomes, not assumptions.
   invariant and the exit havoc every exit with the postcondition, without
   changing what the body reads (`Sea.HavocsFromPost`, from footprints by
   `Sea.havocsFromPost_of_footprints`; `Sea.HavocsFrom` without
-  postconditions). Loops in sequence and
-  nested loops compose when their summaries use sites of their own. A
+  postconditions). Loops in sequence and nested loops compose when their
+  summaries use sites of their own. A
   carried memory is havocked whole by `sea.mem.nondet`, so the invariant
   must say it has no pointer pieces and no tracked marks (`Clean` in the
   memset example). This is the decided limit of the first slice
@@ -82,17 +84,18 @@ memory-safety violations are outcomes, not assumptions.
 - `SeaBed/Examples/CountLoop.lean`: a counting loop whose body reads a
   nondet bit per iteration, proved safe at every fuel through its summary
   with the invariant `i ≤ n`, and again through a summary whose exit
-  postcondition `s0 ≤ i ∧ i = n` gives the assert after the loop; two such loops
-  in sequence; and the loop nested in an outer loop, summarized inside
-  the outer body.
+  postcondition `s0 ≤ i ∧ i = n` gives the assert after the loop; two
+  such loops in sequence; and the loop nested in an outer loop,
+  summarized inside the outer body.
 - `SeaBed/Examples/MemsetLoop.lean`: a loop with a memory in its state,
   zeroing 16 bytes of a fresh object, proved safe through its summary; the
   invariant keeps the memory of plain bytes, which `sea.mem.nondet` can
   havoc.
 - `SeaBed/Tests/Loop.lean`: the contexts each iteration reads, the fuel
   cut, a buggy loop that fails in the original and in its summary, a
-  wrong exit postcondition that fails the summary's assert, and the
-  axioms of the main theorems.
+  wrong exit postcondition and a non-inductive invariant, each failing
+  the summary's assert of its own label, and the axioms of the main
+  theorems.
 - `SeaBed/Examples/StoreLoad.lean`: two programs (an i64 and i32 store with an
   i64 load back; an i32 store with an i8 load from inside it), each run with
   `#eval` and proved safe with `vcgen`, plus buggy variants proved unsafe.

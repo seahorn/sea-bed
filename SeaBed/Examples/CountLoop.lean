@@ -238,11 +238,11 @@ theorem havocsPost (bs hs es : Nat) (h1 : bs ≠ hs) (h2 : bs ≠ es) (h3 : hs �
 /-- What the summary with the postcondition can do, on every oracle:
 exit with `n`, or block. Its exit value is the fresh one, and only the
 postcondition says that it is `n`. -/
-theorem summaryPost_run (bs hs es site : Nat) (n : BitVec 64) (v : Oracle) (t : ObjTable) :
-    (summaryPost inv site (havoc hs) (fun _ => true) post (exitHavoc es) (body bs) n 0).run' v t
-        = .ok (n, t) ∨
-      (summaryPost inv site (havoc hs) (fun _ => true) post (exitHavoc es) (body bs) n 0).run' v t
-        = .error .blocked := by
+theorem summaryPost_run (bs hs es si ss se : Nat) (n : BitVec 64) (v : Oracle) (t : ObjTable) :
+    (summaryPost inv si ss se (havoc hs) (fun _ => true) post (exitHavoc es) (body bs) n 0).run'
+        v t = .ok (n, t) ∨
+      (summaryPost inv si ss se (havoc hs) (fun _ => true) post (exitHavoc es) (body bs) n 0).run'
+        v t = .error .blocked := by
   have h0 : (0 : BitVec 64) ≤ n := by bv_omega
   simp only [summaryPost, summaryIterPost, summaryExit, havoc, exitHavoc, run'_bind, run'_check,
     run'_assume, run'_atCtx, run'_nondet, body_run'_eq, inv, h0, decide_true, ↓reduceIte]
@@ -266,17 +266,18 @@ theorem summaryPost_run (bs hs es site : Nat) (n : BitVec 64) (v : Oracle) (t : 
         exact Or.inr rfl
   · exact Or.inr rfl
 
-/-- The program with the loop summarized with the exit postcondition. -/
+/-- The program with the loop summarized with the exit postcondition; the
+summary's asserts of Init, Step and Exit are labelled 3, 9 and 10. -/
 def countPostSum : Sea Unit := do
   let n ← Sea.nondet 64 0
-  let i ← Sea.summaryPost inv 3 (havoc 1) (fun _ => true) post (exitHavoc 8) (body 4) n 0
+  let i ← Sea.summaryPost inv 3 9 10 (havoc 1) (fun _ => true) post (exitHavoc 8) (body 4) n 0
   Sea.check 2 (i == n)
 
 theorem countPostSum_safe : Sea.Safe countPostSum := by
   rw [safe_iff_run]
   intro o t e he
   simp only [countPostSum, run'_bind, run'_nondet] at he
-  rcases summaryPost_run 4 1 8 3 (o.scalar 0 64) o t with h | h <;> rw [h] at he
+  rcases summaryPost_run 4 1 8 3 9 10 (o.scalar 0 64) o t with h | h <;> rw [h] at he
   · simp at he
   · cases he; rfl
 
