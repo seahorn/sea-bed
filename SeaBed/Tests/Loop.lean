@@ -69,9 +69,11 @@ def readExit (_ : Unit) (s : List Nat × Nat) : Sea (LoopStep (List Nat × Nat) 
 -- The original reads at [.iter 0].
 #guard ((loop 1 readExit () ([], 0)).run' ctxOracle).toOption.map (·.1) == some [1]
 
--- An input file keys context [] only; other contexts read 0.
-#guard match Inputs.parse "1=7\n" with
-  | .ok i => (Oracle.ofInputs i).scalar 1 8 == 7#8 && (Oracle.ofInputs i).scalarAt [.iter 0] 1 8 == 0
+-- A key without a context holds in every context; one with a context
+-- holds there only, and wins over the other.
+#guard match Inputs.parse "1=7\n1@[1]=9\n" with
+  | .ok i => (Oracle.ofInputs i).scalar 1 8 == 7#8 && (Oracle.ofInputs i).scalarAt [.iter 0] 1 8 == 7
+      && (Oracle.ofInputs i).scalarAt [.iter 1] 1 8 == 9
   | .error _ => false
 
 /-! ## A loop with a bug, and its summary
