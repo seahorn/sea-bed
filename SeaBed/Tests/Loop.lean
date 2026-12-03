@@ -1,0 +1,115 @@
+-- SPDX-FileCopyrightText: 2026 The sea-bed Authors
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+import SeaBed.Shallow.Loop
+import SeaBed.Deep.Inputs
+import SeaBed.Examples.CountLoop
+
+/-!
+# Loops: contexts, fuel, and the summary
+
+Checks of `SeaBed.Shallow.Loop`: iteration `n` reads its inputs at
+context `[.iter n]` and a nested loop at `[.iter n, .iter m]`; the
+summarized iteration reads at `[.summary]`; a loop out of fuel is
+`blocked`; an input file gives the keys of context `[]` only. A loop with
+a bug fails in the original and in its summary, on the oracle the
+simulation theorem builds. The main theorems use only the standard
+axioms.
+-/
+
+namespace SeaBed.Tests.Loop
+
+open SeaBed SeaBed.Sea
+
+/-- A number for each context: `iter n` is the digit pair `n + 1`,
+`summary` is 99, outermost first. -/
+def ctxCode (c : Ctx) : Nat :=
+  c.foldl (fun acc e => acc * 100 + match e with | .iter n => n + 1 | .summary => 99) 0
+
+/-- Every scalar site reads the code of its context. -/
+def ctxOracle : Oracle := ⟨fun c _ w => BitVec.ofNat w (ctxCode c), fun _ _ _ _ => 0⟩
+
+/-- Read site 0 in each of `k` iterations and collect the values. -/
+def collect (k : Nat) (acc : List Nat) (i : Nat) : Sea (LoopStep (List Nat × Nat) (List Nat)) := do
+  if i < k then
+    let v ← Sea.nondet 16 0
+    pure (.next (acc ++ [v.toNat], i + 1))
+  else pure (.exit acc)
+
+def collectBody (k : Nat) (s : List Nat × Nat) : Sea (LoopStep (List Nat × Nat) (List Nat)) :=
+  collect k s.1 s.2
+
+-- Iteration n reads at [.iter n]; the loop's own context is [].
+#guard ((loop 10 collectBody 3 ([], 0)).run' ctxOracle).toOption.map (·.1) == some [1, 2, 3]
+
+/-- A loop of two iterations whose body runs an inner loop of two. -/
+def outerBody (_ : Unit) (s : List Nat × Nat) : Sea (LoopStep (List Nat × Nat) (List Nat)) := do
+  if s.2 < 2 then
+    let inner ← loop 10 collectBody 2 ([], 0)
+    pure (.next (s.1 ++ inner, s.2 + 1))
+  else pure (.exit s.1)
+
+-- The inner loop reads at [.iter outer, .iter inner].
+#guard ((loop 10 outerBody () ([], 0)).run' ctxOracle).toOption.map (·.1) ==
+  some [101, 102, 201, 202]
+
+-- Out of fuel: the cut is `blocked`, not `stuck`.
+#guard (loop 2 collectBody 3 ([], 0)).run' ctxOracle matches .error .blocked
+
+/-- Read site 0 and exit with the state and the value. -/
+def readExit (_ : Unit) (s : List Nat × Nat) : Sea (LoopStep (List Nat × Nat) (List Nat)) := do
+  let v ← Sea.nondet 16 0
+  pure (.exit (s.1 ++ [v.toNat]))
+
+-- The summarized iteration havocs and runs the body under [.summary]: the
+-- havoc (site 5) and the body's read (site 0) both read 99.
+#guard ((summary (fun _ _ => True) 7 (do let v ← Sea.nondet 16 5; pure ([v.toNat], 0))
+    readExit () ([], 0)).run' ctxOracle).toOption.map (·.1) == some [99, 99]
+-- The original reads at [.iter 0].
+#guard ((loop 1 readExit () ([], 0)).run' ctxOracle).toOption.map (·.1) == some [1]
+
+-- An input file keys context [] only; other contexts read 0.
+#guard match Inputs.parse "1=7\n" with
+  | .ok i => (Oracle.ofInputs i).scalar 1 8 == 7#8 && (Oracle.ofInputs i).scalarAt [.iter 0] 1 8 == 0
+  | .error _ => false
+
+/-! ## A loop with a bug, and its summary
+
+The counting loop with the assert `i + 1 < n` instead of `i < n` fails in
+its last iteration. On `n = 5` that is iteration 4. The summary fails the
+same assert on the oracle that reads, under `[.summary]`, iteration 4's
+view with the havoc site set to the state of iteration 4. -/
+
+def bugBody (n i : BitVec 64) : Sea (LoopStep (BitVec 64) (BitVec 64)) :=
+  if i < n then do
+    Sea.check 1 (decide (i + 1 < n))
+    pure (.next (i + 1))
+  else pure (.exit i)
+
+def five : Oracle := .ofFlat (fun _ w => BitVec.ofNat w 5) (fun _ _ _ => 0)
+
+#guard (loop 10 bugBody 5 0).run' five matches .error (.failed 1)
+
+/-- The oracle of the simulation: `five` outside `[.summary]`, and under it
+iteration 4's view with the havoc site 1 set to 4. -/
+def five' : Oracle := five.graft .summary ((five.shift [.iter 4]).setScalar 1 64 4)
+
+#guard (summary Examples.CountLoop.inv 3 (Sea.nondet 64 1) bugBody 5 0).run' five'
+  matches .error (.failed 1)
+
+/-! ## Axioms -/
+
+/-- info: 'SeaBed.Sea.summary_simulates' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms summary_simulates
+/-- info: 'SeaBed.Sea.summary_simulates_of_inductive' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms summary_simulates_of_inductive
+/-- info: 'SeaBed.Sea.loopSafe_of_summary' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms loopSafe_of_summary
+/-- info: 'SeaBed.Sea.safe_of_summary_in' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms safe_of_summary_in
+/--
+info: 'SeaBed.Examples.CountLoop.count_safe' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in #print axioms Examples.CountLoop.count_safe
+
+end SeaBed.Tests.Loop

@@ -17,8 +17,10 @@ memory-safety violations are outcomes, not assumptions.
   `Sea := ReaderT Oracle (StateT ObjTable (Except Outcome))`.
   Outcomes are `blocked`, `failed site` (an assert), `memError kind` (`null`,
   `oob` so far) and `stuck`. The oracle gives the value of each nondet site
-  and each cell of a `sea.mem.nondet` memory, keyed as sea-run's `--input`.
-  The ops `nondet`, `assume` and `check` (`sea.assert`) come with `@[spec]`
+  and each cell of a `sea.mem.nondet` memory, keyed as sea-run's `--input`
+  and by a loop context (`Ctx`, a list of `CtxEntry`: `iter n` or
+  `summary`); the ops read at context `[]` (`Oracle.scalar`,
+  `Oracle.cell`), and an input file gives the keys at `[]`. The ops `nondet`, `assume` and `check` (`sea.assert`) come with `@[spec]`
   triples for `vcgen`. `Sea.Safe p` is the safety triple, and
   `Sea.benign_of_safe` shows that a safe program never ends in anything but
   a halt or `blocked`.
@@ -38,6 +40,28 @@ memory-safety violations are outcomes, not assumptions.
   leading asserts and assumes, so a generator can emit contracts without
   invariants; a stronger precondition can replace it. The module docstring
   gives the exact pattern a generator emits.
+- `SeaBed/Shallow/Loop.lean`: the planned `sea.loop` op (sea-mlir's
+  PureLoops.md): a structured loop whose body maps a state and read-only
+  inputs to the next state or an exit (`LoopStep`). Iteration `n` runs
+  under `Sea.atCtx [.iter n]`, on the oracle shifted by that context, so a
+  body reads only keys under its own context, by construction; nested
+  loops extend the context. `Sea.loop fuel` runs at most `fuel` iterations
+  and is cut as `blocked`; the loop is safe when it is safe at every fuel
+  (partial correctness). `Sea.summary` replaces the loop by an invariant:
+  assert it, havoc the state under `[.summary]`, assume it, run one
+  iteration there, assert it after `next` and block. `Sea.summary_simulates`
+  maps every exit or violation of the loop to the same outcome of the
+  summary (or a failed invariant assert) on an oracle that differs only
+  under `[.summary]`; `Sea.loopSafe_of_summary` and `Sea.safe_of_summary_in`
+  give safety. Hypotheses: the body creates no objects
+  (`Sea.KeepsTable`), and the havoc can produce any state without changing
+  what the body reads (`Sea.Havocs`). The deep embedding does not parse
+  `sea.loop` yet.
+- `SeaBed/Examples/CountLoop.lean`: a counting loop, `i < n` asserted in
+  the body and `i = n` after it, proved safe at every fuel through its
+  summary with the invariant `i ≤ n`. `SeaBed/Tests/Loop.lean` checks the
+  contexts each iteration reads, the fuel cut, and a buggy loop that fails
+  in the original and in its summary.
 - `SeaBed/Examples/StoreLoad.lean`: two programs (an i64 and i32 store with an
   i64 load back; an i32 store with an i8 load from inside it), each run with
   `#eval` and proved safe with `vcgen`, plus buggy variants proved unsafe.
@@ -124,8 +148,9 @@ memory-safety violations are outcomes, not assumptions.
   generated program, and the evaluator's value traces are checked
   against `sea-run --trace`.
 
-Not yet: `sea.free`, loops, word layouts, placement, structs, and proofs
-of generated programs beyond the examples.
+Not yet: `sea.free`, loops in the deep embedding (CFG loops, and parsing
+`sea.loop`), word layouts, placement, structs, and proofs of generated
+programs beyond the examples.
 
 ## The deep embedding
 
