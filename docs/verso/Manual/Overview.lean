@@ -144,7 +144,7 @@ describes; the links open a copy of the file bundled with the manual.
 :::
 
 sea-bed is experimental. Its deep embedding and the programs it generates
-have no loops; the shallow embedding has structured loops and their
-summaries (`SeaBed/Shallow/Loop.lean`). It has no `sea.free`, no word
+have sea-mlir's structured `sea.loop` but no CFG loops; the shallow
+embedding also has loop summaries (`SeaBed/Shallow/Loop.lean`). It has no `sea.free`, no word
 layouts and no placement of objects at addresses; the last chapter lists
 the limits.

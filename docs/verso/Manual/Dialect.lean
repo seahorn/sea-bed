@@ -92,7 +92,7 @@ covers. It accepts a program only if every value has one of these types:
 * `!sea.mem<!sea.ptr<64>, i8>`, an exact byte memory: one byte per cell,
   without a layout.
 
-and every op is one of the following 63, besides the container
+and every op is one of the following 66, besides the container
 `sea.program`:
 
 :::table +header
@@ -102,6 +102,9 @@ and every op is one of the following 63, besides the container
 *
   * Control
   * `sea.br`, `sea.cond_br`, `sea.halt`, `sea.unreachable`
+*
+  * Loops
+  * `sea.loop`, `sea.loop.next`, `sea.loop.exit`
 *
   * Checks and inputs
   * `sea.assume`, `sea.assert`, `sea.nondet`
@@ -131,15 +134,19 @@ and every op is one of the following 63, besides the container
   * `sea.mem.nondet`, `sea.load`, `sea.store`, `sea.memset`, `sea.memmove`, `sea.memhavoc`, `sea.mem.is_modified`, `sea.mem.reset_modified`
 :::
 
-The checker also requires what the definitions rely on: a program without
-loops, an entry block without arguments, every memory update marked
+The checker also requires what the definitions rely on: no cycle of blocks
+(a CFG loop; a `sea.loop` is not one), loop bodies that create no object
+(`sea.alloca`, `sea.malloc`, `sea.ptr.nondet`, `sea.global`, `sea.segment`)
+and do not end the run (`sea.halt`, `sea.unreachable`), loop ops whose
+values have the types of the loop's state and exits, an entry block without
+arguments, every memory update marked
 `inplace` (as `sea-run` requires), loads and stores of whole bytes, sizes,
 lengths and indices of at most 64 bits, and operands and branch arguments of
 the types each op expects.
 
 ## What is left out
 
-The dialect has 91 ops. The 27 that sea-bed does not cover are:
+The 27 ops of the dialect that sea-bed does not cover are:
 
 :::table +header
 *
@@ -210,8 +217,12 @@ Within the covered ops, sea-bed fixes the options of `sea-run` at their
 defaults: memory errors stop the run (no `--defer-memory-errors`), address 0
 is null (`--addr0-is-null`), and `sea.memhavoc` of the null pointer does
 nothing (`--memhavoc-null=noop`, which sea-mlir names an open decision of
-the semantics). It has no step limit: its programs have no loops, and the
-shallow `sea.loop` cuts a run by fuel, as `blocked`, instead.
+the semantics). It has no step limit: `sea-run` stops a run after
+`--max-steps` steps with `status: step-limit`, a cut-off and not a verdict,
+while sea-bed cuts each `sea.loop` after a loop fuel of iterations per entry
+(`sea-bed-run --loop-fuel`, default 1,000,000, `sea-run`'s default step
+limit), as `blocked`. An iteration takes `sea-run` at least one step, so a
+run that `sea-run` completes is not cut by sea-bed.
 
 # How to read a definition
 %%%
@@ -282,7 +293,34 @@ values to the target's arguments and continues there; there is no return.
 
 In the shallow embedding a branch is a tail call and `sea.cond_br` an `if`.
 The deep embedding runs the blocks from block 0 with a fuel of one unit per
-block, which a loop-free program never exhausts.
+block, which a program without a cycle of blocks never exhausts.
+
+A `sea.loop` ends its block: it runs its body, a region of blocks, from the
+head with the state (the `iter` operands) and the inputs (the `ins`
+operands) as the head's arguments, once per iteration. A body block ends in
+`sea.loop.next`, the next state, or in `sea.loop.exit j`, which leaves the
+loop to its exit successor `j` with values. Iteration `n` reads its nondet
+sites and memory cells at the context `[n]` after the loop's own, so a site
+in a nest of loops reads at `[i, j]`, as `sea-run` keys its inputs.
+
+:::table +header
+*
+  * sea op
+  * Lean
+  * Meaning
+*
+  * `sea.loop`
+  * [`Term.loop`](source/SeaBed/Deep/Core.lean.html), [`Sea.loop`](source/SeaBed/Shallow/Loop.lean.html)
+  * run the body per iteration under `Sea.atCtx [.iter n]`, at most a loop fuel of iterations, then `blocked`; continue at the exit it takes
+*
+  * `sea.loop.next`
+  * [`Term.next`](source/SeaBed/Deep/Core.lean.html), `LoopStep.next`
+  * the next iteration, with these values as the state
+*
+  * `sea.loop.exit j`
+  * [`Term.exit`](source/SeaBed/Deep/Core.lean.html), `LoopStep.exit`
+  * leave the loop by exit `j`, with these values as its successor's arguments
+:::
 
 ## Assumptions, assertions and inputs
 

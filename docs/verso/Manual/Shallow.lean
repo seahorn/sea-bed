@@ -309,8 +309,9 @@ has larger examples of both kinds.
 A sea program with several blocks becomes one Lean function per block. The
 function's parameters are the block's arguments, followed by the values it
 uses from blocks that dominate it. A branch is a tail call, and
-`sea.cond_br` is an `if`. The generated programs have no loops, so the
-functions are not recursive.
+`sea.cond_br` is an `if`. The generated programs have no cycle of blocks: a
+`sea.loop` is a call of `Sea.loop` whose body calls the functions of the
+body's blocks, so the functions are not recursive.
 
 If `vcgen` unfolded every call, it would verify a block once for each path
 that reaches it, and a chain of `k` diamonds has `2^k` paths. sea-bed avoids

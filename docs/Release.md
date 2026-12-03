@@ -42,7 +42,9 @@ change between 0.x releases. The manual is at
   `lake build`.
 - **Benchmarks and conformance** (`bench/`): `bench/conform/run.py`
   compares generated programs with `sea-run` by outcome or by value
-  traces; `bench/arith` holds 21 programs on wide multiplication and
+  traces, and `bench/conform/loopdump.py` compares `sea-bed-run` with
+  `sea-run` on a dumped corpus of loop programs with their inputs;
+  `bench/arith` holds 21 programs on wide multiplication and
   division with a baseline; `bench/passive` times the passive elaborator
   and the certificates.
 - **The manual** (`docs/verso`): a Verso manual of the design, built by
