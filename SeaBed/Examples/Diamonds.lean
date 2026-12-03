@@ -491,7 +491,8 @@ assert at `^join_2` on the same oracle. -/
 
 /-- Left arm at odd sites, `b = 1000` at even sites. -/
 def oracleAlt : Oracle :=
-  ⟨fun s w => if s % 2 = 1 then BitVec.ofNat w 3 else BitVec.ofNat w 1000, fun _ _ _ => 0⟩
+  .ofFlat (fun s w => if s % 2 = 1 then BitVec.ofNat w 3 else BitVec.ofNat w 1000)
+    (fun _ _ _ => 0)
 
 /-- info: "halted" -/
 #guard_msgs in #eval chain16.status oracleAlt

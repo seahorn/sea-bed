@@ -89,10 +89,15 @@ def Inputs.parse (text : String) : Except String Inputs := do
   return r
 
 /-- The oracle of a set of inputs; 0 where none is given. A later line
-for the same site wins, as in sea-run. -/
+for the same site wins, as in sea-run. The keys of a file have no context,
+so they are the keys at context `[]`; every other context reads 0. -/
 def Oracle.ofInputs (i : Inputs) : Oracle where
-  scalar s w := BitVec.ofInt w ((i.scalars.lookup s).getD 0)
-  cell s o x := BitVec.ofInt 8 ((i.cells.lookup (s, o, x.toNat)).getD 0)
+  scalarAt c s w := match c with
+    | [] => BitVec.ofInt w ((i.scalars.lookup s).getD 0)
+    | _ :: _ => 0#w
+  cellAt c s o x := match c with
+    | [] => BitVec.ofInt 8 ((i.cells.lookup (s, o, x.toNat)).getD 0)
+    | _ :: _ => 0
 
 /-- Run `x` on the input files listed in the environment variable
 `SEA_BED_INPUTS` (paths separated by newlines) and print one line per

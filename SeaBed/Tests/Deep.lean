@@ -192,7 +192,7 @@ def traceOf (o : Oracle) : Array String × String × String :=
   (#["3:8 = 0", "4:8 = 4", "5:8 = &stack.1[0]", "7:24 = 0", "7:6 = &stack.1[0]"], "8:3",
     "SeaBed.Outcome.blocked")
 -- With the input `0=1`, the run halts at the halt.
-#guard (traceOf ⟨fun _ w => BitVec.ofNat w 1, fun _ _ _ => 0⟩).2 == ("9:3", "halted")
+#guard (traceOf (.ofFlat (fun _ w => BitVec.ofNat w 1) (fun _ _ _ => 0))).2 == ("9:3", "halted")
 
 -- The plain evaluator has the traced run's outcome.
 #guard (argsCore.run Oracle.zero .empty) matches .error .blocked

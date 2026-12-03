@@ -91,7 +91,7 @@ def entry : Sea Unit := do
   if x < 100 then a x else b x
 
 /-- Every scalar is `n`. -/
-def oracleN (n : Nat) : Oracle := ⟨fun _ w => BitVec.ofNat w n, fun _ _ _ => 0⟩
+def oracleN (n : Nat) : Oracle := .ofFlat (fun _ w => BitVec.ofNat w n) (fun _ _ _ => 0)
 
 /-- info: "halted" -/
 #guard_msgs in #eval entry.status (oracleN 7)
