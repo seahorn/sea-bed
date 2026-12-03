@@ -29,8 +29,8 @@ namespace SeaBed.Examples
 
 open Std.WP Lean.Order
 
-def oracleA : Oracle := ⟨fun _ w => BitVec.ofNat w 0x1122334455667788, fun _ _ _ => 0xAA⟩
-def oracleB : Oracle := ⟨fun _ w => BitVec.ofNat w 0xDEADBEEF, fun _ _ _ => 0⟩
+def oracleA : Oracle := .ofFlat (fun _ w => BitVec.ofNat w 0x1122334455667788) (fun _ _ _ => 0xAA)
+def oracleB : Oracle := .ofFlat (fun _ w => BitVec.ofNat w 0xDEADBEEF) (fun _ _ _ => 0)
 
 /-! ## (a) Store an i64 and an i32 next to it; load the i64 back
 
@@ -213,8 +213,8 @@ def mixedByte : Sea (BitVec 8) := do
 heap object `heap.1#1` at offset `off` is `off + 1`, every other cell is
 `0xEE`; every scalar is `0x11223344`. -/
 def oracleC : Oracle :=
-  ⟨fun _ w => BitVec.ofNat w 0x11223344,
-   fun s o off => if s = 0 ∧ o = .mk .heap 1 1 then BitVec.ofNat 8 (off.toNat + 1) else 0xEE⟩
+  .ofFlat (fun _ w => BitVec.ofNat w 0x11223344)
+    (fun s o off => if s = 0 ∧ o = .mk .heap 1 1 then BitVec.ofNat 8 (off.toNat + 1) else 0xEE)
 
 /-- Store the i32 `x` at the start of an 8-byte object, load an i64: the low
 half is `x`, the high half is the four unwritten nondet cells at offsets

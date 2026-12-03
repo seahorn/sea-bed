@@ -169,6 +169,11 @@ def effOpE : EffOp → Expr
   | .memset tracked => mkApp (mkConst ``EffOp.memset) (boolE tracked)
   | .memmove tracked => mkApp (mkConst ``EffOp.memmove) (boolE tracked)
   | .memhavoc site tracked => mkApp2 (mkConst ``EffOp.memhavoc) (nat site) (boolE tracked)
+  | .nondetAt c w site => mkApp3 (mkConst ``EffOp.nondetAt) (listNatE c) (nat w) (nat site)
+  | .nondetBoolAt c site => mkApp2 (mkConst ``EffOp.nondetBoolAt) (listNatE c) (nat site)
+  | .memNondetAt c site => mkApp2 (mkConst ``EffOp.memNondetAt) (listNatE c) (nat site)
+  | .memhavocAt c site tracked =>
+    mkApp3 (mkConst ``EffOp.memhavocAt) (listNatE c) (nat site) (boolE tracked)
 
 def optNatE : Option Nat → Expr
   | some d => mkApp2 (mkConst ``Option.some [u0]) natT (nat d)
@@ -182,12 +187,15 @@ def instrE' : Instr → Except String Expr
     return mkApp5 (mkConst ``Instr.eff) (optNatE d) (effOpE op) (listNatE args) (boolE tr)
       (mkStrLit loc)
 
-def termE' : SeaBed.Deep.Term → Expr
-  | .br d as => mkApp2 (mkConst ``Term.br) (nat d) (listNatE as)
+/-- The term of a terminator; a loop terminator has none (certificates
+cover loop-free programs). -/
+def termE' : SeaBed.Deep.Term → Except String Expr
+  | .br d as => return mkApp2 (mkConst ``Term.br) (nat d) (listNatE as)
   | .condBr c t ta f fa =>
-    mkApp5 (mkConst ``Term.condBr) (nat c) (nat t) (listNatE ta) (nat f) (listNatE fa)
-  | .halt loc => mkApp (mkConst ``Term.halt) (mkStrLit loc)
-  | .unreachable loc => mkApp (mkConst ``Term.unreachable) (mkStrLit loc)
+    return mkApp5 (mkConst ``Term.condBr) (nat c) (nat t) (listNatE ta) (nat f) (listNatE fa)
+  | .halt loc => return mkApp (mkConst ``Term.halt) (mkStrLit loc)
+  | .unreachable loc => return mkApp (mkConst ``Term.unreachable) (mkStrLit loc)
+  | .loop .. | .next .. | .exit .. => throw "a sea.loop"
 
 def blockE (b : CBlock) : Except String Expr := do
   let pairT := mkApp2 (mkConst ``Prod [u0, u0]) natT (mkConst ``String)
@@ -195,7 +203,7 @@ def blockE (b : CBlock) : Except String Expr := do
     mkApp4 (mkConst ``Prod.mk [u0, u0]) natT (mkConst ``String) (nat x) (mkStrLit l)
   let body ← b.body.toArray.mapM instrE'
   return mkApp4 (mkConst ``CBlock.mk) (listNatE b.params) (listE pairT obs)
-    (listE (mkConst ``Instr) body) (termE' b.term)
+    (listE (mkConst ``Instr) body) (← termE' b.term)
 
 /-- The term of a program, written apart from the builder. -/
 def progExpr (p : Prog) : Except String Expr := do

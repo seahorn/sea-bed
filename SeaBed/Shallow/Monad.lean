@@ -31,9 +31,9 @@ at that commit, abbreviated:
   `Outcome`, so a postcondition can treat them differently: safety allows
   `blocked` and forbids the rest.
 * **`ReaderT Oracle`.** sea-run is deterministic once its inputs are fixed
-  (`--input`, keyed by site; I:32-165). The oracle is those inputs. A
-  nondet op reads it and never changes it, so a reader is enough. A
-  property of the program quantifies over all oracles.
+  (`--input`, keyed by site and loop context; I:32-165). The oracle is
+  those inputs. A nondet op reads it and never changes it, so a reader is
+  enough. A property of the program quantifies over all oracles.
 * **`StateT ObjTable`.** Each execution of `sea.alloca` or `sea.malloc`
   creates a new object whose name depends on how many objects that op has
   made before (I:1762-1773), and loads and stores check bounds against the
@@ -170,10 +170,13 @@ side of `Except`.
   kept distinct, and it counts as a violation, so that a proof cannot
   pass through it unnoticed.
 
-sea-run's `step-limit` and its `layout` errors have no constructor yet:
-this slice has no loops and no word layouts. The `limit` errors that come
-from the input source (a missing or oversized input) cannot occur, as the
-oracle is total. -/
+sea-run's `step-limit` is an interpreter cut-off, not an outcome: a run
+cut off is a prefix of a longer or non-terminating run. A loop of the
+shallow embedding (`SeaBed.Shallow.Loop`) that runs out of fuel is cut as
+`blocked`, which safety allows (partial correctness). sea-run's `layout`
+errors have no constructor yet: this slice has no word layouts. The
+`limit` errors that come from the input source (a missing or oversized
+input) cannot occur, as the oracle is total. -/
 inductive Outcome where
   | blocked
   | failed (site : Nat)
@@ -198,30 +201,81 @@ def Outcome.Benign : Outcome → Prop
 
 /-! ## Oracle -/
 
-/-- The values of a run's nondeterministic choices: sea-run's inputs
-(the `input` option, R:64-68; key forms in F:47-83).
+/-- One entry of a context: the stack of loop positions that names a copy of
+a site, outermost first (Unroll.md and PureLoops.md in sea-mlir).
 
-* `scalar site w` is the value of `sea.nondet [site] : iw`, sea-run's key
-  `<site>=<v>`. One value per site: sea-run gives a site the same input
-  every time it executes (I:109-130). The width is an argument so that the
-  value has the right type without truncation; a site has one width in a
-  well-typed program.
-* `cell site obj off` is the byte at offset `off` of object `obj` in the
-  memory made by `sea.mem.nondet [site]`, sea-run's key
-  `<site>@<obj>+<off>` (I:1393-1421). This slice has exact `i8` memories
-  only, so a cell is a byte.
+* `iter n` is iteration `n` (from 0) of the loop the entry belongs to.
+* `summary` is the one iteration that stands for every iteration in the
+  summary of a loop (`SeaBed.Shallow.Loop`). No run of the original
+  program produces it, so the keys under it are disjoint from every key a
+  real iteration reads, by construction. -/
+inductive CtxEntry where
+  | iter (n : Nat)
+  | summary
+  deriving DecidableEq, Repr
+
+/-- A context: a site copy's loop positions, outermost first. A loop-free
+program runs at the empty context. -/
+abbrev Ctx := List CtxEntry
+
+/-- The values of a run's nondeterministic choices: sea-run's inputs
+(the `input` option, R:64-68; key forms in F:47-83). An input is keyed by
+a site and a context (`Ctx`); a loop-free program reads at the context
+`[]` only.
+
+* `scalarAt c site w` is the value of `sea.nondet [site] : iw` at context
+  `c`, sea-run's key `<site>=<v>` for `c = []`. One value per site and
+  context: sea-run gives a site the same input every time it executes in
+  one context (I:109-130). The width is an argument so that the value has
+  the right type without truncation; a site has one width in a well-typed
+  program.
+* `cellAt c site obj off` is the byte at offset `off` of object `obj` in
+  the memory made by `sea.mem.nondet [site]` at context `c`, sea-run's key
+  `<site>@<obj>+<off>` for `c = []` (I:1393-1421). This slice has exact
+  `i8` memories only, so a cell is a byte.
+
+The ops read through `Oracle.scalar` and `Oracle.cell`, the view at `[]`.
+A loop body runs on the oracle shifted by its iteration's context
+(`Oracle.shift`, `Sea.atCtx`), so the same ops read at that context
+without naming it.
 
 sea-run reads a memory cell lazily, at the first load that needs it, and
 a missing input is a `limit` error. The oracle here is total, so reading
 eagerly and reading lazily give the same values, and the missing-input
 error does not arise. -/
 structure Oracle where
-  scalar : Nat → (w : Nat) → BitVec w
-  cell : Nat → ObjId → BitVec 64 → BitVec 8
+  /-- The value of `sea.nondet [site] : iw` at a context. -/
+  scalarAt : Ctx → Nat → (w : Nat) → BitVec w
+  /-- The byte of a `sea.mem.nondet [site]` memory at a context, object and
+  offset. -/
+  cellAt : Ctx → Nat → ObjId → BitVec 64 → BitVec 8
 
-/-- The all-zero oracle: every nondet value and every memory cell is 0, as
-sea-run's `missing=zero` option gives them. -/
-def Oracle.zero : Oracle := ⟨fun _ w => 0#w, fun _ _ _ => 0⟩
+/-- The value of scalar site `site` at the current context (`[]` of this
+oracle's view). -/
+def Oracle.scalar (o : Oracle) (site : Nat) (w : Nat) : BitVec w := o.scalarAt [] site w
+
+/-- The cells of memory site `site` at the current context. -/
+def Oracle.cell (o : Oracle) (site : Nat) : ObjId → BitVec 64 → BitVec 8 := o.cellAt [] site
+
+/-- An oracle from its view at context `[]`: every context reads the same
+values. Used by examples, where only `[]` is read. -/
+def Oracle.ofFlat (scalar : Nat → (w : Nat) → BitVec w)
+    (cell : Nat → ObjId → BitVec 64 → BitVec 8) : Oracle :=
+  ⟨fun _ => scalar, fun _ => cell⟩
+
+/-- The oracle seen under context `d`: key `(c, site)` of the result is key
+`(d ++ c, site)` of `o`. -/
+def Oracle.shift (d : Ctx) (o : Oracle) : Oracle :=
+  ⟨fun c => o.scalarAt (d ++ c), fun c => o.cellAt (d ++ c)⟩
+
+@[simp] theorem Oracle.shift_nil (o : Oracle) : o.shift [] = o := rfl
+
+theorem Oracle.shift_shift (d e : Ctx) (o : Oracle) : (o.shift d).shift e = o.shift (d ++ e) := by
+  simp [Oracle.shift, List.append_assoc]
+
+/-- The all-zero oracle: every nondet value and every memory cell is 0, at
+every context, as sea-run's `missing=zero` option gives them. -/
+def Oracle.zero : Oracle := ⟨fun _ _ w => 0#w, fun _ _ _ _ => 0⟩
 
 /-! ## The monad -/
 

@@ -28,7 +28,27 @@ A run where sea-run warns interp.load-earlier-version,
 interp.memmove-earlier-version or interp.is-modified-earlier-version is
 flagged: sea-run reads the current contents of a memory chain there, the
 Lean semantics reads the version it is given, and the two may differ by
-design. A flagged run is counted apart, whether or not it matches.
+design. A flagged run is counted apart, whether or not it matches. So is
+a run that sea-run stops with interp.loop-input-version (a memory input
+of a sea.loop that is not the current version of its chain: sea-run
+executes memory in place and refuses it, the Lean semantics reads the
+version it is given).
+
+A program with sea.loop runs in Lean with every loop cut after a loop
+fuel of iterations per entry (sea-bed-gen and sea-bed-run --loop-fuel),
+where running out of fuel is `assume-blocked`; sea-run stops a run after
+--max-steps steps with `status: step-limit`, a cut-off, not a verdict.
+--max-steps N passes N to both (sea-run --max-steps, Lean --loop-fuel;
+default: neither is passed, and both defaults are 1000000). Each
+iteration takes sea-run at least one step, so a run that sea-run
+completes is not cut in Lean. A run that sea-run cuts is `cut` when
+Lean's run ends by its loop fuel (`assume-blocked`), or, with --values,
+when Lean's trace is longer than sea-run's; with --values sea-run's
+trace must be a prefix of Lean's (a value divergence or a shorter Lean
+trace is a mismatch). A cut run that Lean ends otherwise (assert-failed,
+an error, stuck) with no more values than sea-run's is `unknown`: sea-run
+might or might not end so after more steps. Cut and unknown runs are
+counted apart, unknown ones are listed, and neither fails the exit code.
 
 With --values, the comparison is by values, not only by end status: the
 program is generated with `sea-bed-gen --trace`, so that its runs print
@@ -97,6 +117,7 @@ Environment:
 
 Usage: bench/conform/run.py <family-dir> [--out DIR] [--jobs 4] [--fuzz N]
                             [--values] [--tier smoke,quick] [--only a,b]
+                            [--max-steps N]
                             [--timeout 2400] [--split 250] [--no-tail-closure]
                             [--engine gen|deep|passive]
                             [--reach] [--reach-rlimit N] [--reach-timeout 300]
@@ -149,6 +170,7 @@ FLAG_WARNINGS = [
     "interp.load-earlier-version",
     "interp.memmove-earlier-version",
     "interp.is-modified-earlier-version",
+    "interp.loop-input-version",
 ]
 
 
@@ -274,6 +296,16 @@ def lean_traces(text):
     return runs
 
 
+def step_verdict(sea_st, lean_st):
+    """The verdict of a run by its end statuses: `match` or `mismatch`;
+    a run that sea-run cuts at --max-steps is `cut` when Lean's ends by
+    its loop fuel (`assume-blocked`), else `unknown` (sea-run might have
+    ended so after more steps, or not)."""
+    if sea_st == "step-limit":
+        return "cut" if lean_st == "assume-blocked" else "unknown"
+    return "match" if sea_st == lean_st else "mismatch"
+
+
 def compare_values(sea_vals, sea_at, sea_st, lean):
     """Compare one run. Returns (verdict, kind, where, sea-run side,
     Lean side, compared): kind is the first divergence: `value` (a pair
@@ -286,6 +318,18 @@ def compare_values(sea_vals, sea_at, sea_st, lean):
                     f"{a[0]} = {a[1]}", f"{b[0]} = {b[1]}", i)
     n = min(len(sea_vals), len(lv))
     lst = lean_status(lean["status"], lean["detail"])
+    if sea_st == "step-limit":
+        # sea-run's run is cut: its trace must be a prefix of Lean's
+        if len(lv) < len(sea_vals):
+            i = n
+            return ("mismatch", "length", f"#{i}", f"{sea_vals[i][0]} = {sea_vals[i][1]}",
+                    "(end)", n)
+        if len(lv) > len(sea_vals) or lst == "assume-blocked":
+            return ("cut", "", "", "", "", n)
+        # the same trace, and Lean ends otherwise than by its fuel cut:
+        # sea-run may or may not have ended so after more steps
+        return ("unknown", "step-limit", "end", f"step-limit at {sea_at}",
+                f"{lst} at {lean['at']}", n)
     if sea_st != lst:
         return ("mismatch", "status", f"#{min(len(sea_vals), len(lv))}",
                 f"{sea_st} at {sea_at}", f"{lst} at {lean['at']}", n)
@@ -321,7 +365,8 @@ def one(name, src, cfg):
     if rc != 0:
         row.update(stage="sea-opt", verdict="error", detail=se.strip().splitlines()[-1:])
         return row
-    rc, so, se, _ = run([cfg["sea_run"], "--missing=zero", "--reach-targets"] + trace
+    steps = cfg["sea_steps"]
+    rc, so, se, _ = run([cfg["sea_run"], "--missing=zero", "--reach-targets"] + trace + steps
                         + [str(generic)], 300)
     row["sea_run"] = status_of(so) or f"rc={rc}"
     checks = reach.targets_of(so)  # the program's checks (sea-run --reach-targets)
@@ -349,7 +394,8 @@ def one(name, src, cfg):
         return True
 
     if not deep:
-        rc, so, se, _ = run([cfg["gen"]] + trace + ["--split", str(cfg["split"])]
+        rc, so, se, _ = run([cfg["gen"]] + trace + cfg["lean_fuel"]
+                            + ["--split", str(cfg["split"])]
                             + (["--tail-closure"] if cfg["tail_closure"] else [])
                             + [str(generic), str(lean_file), name], 120)
         if not front_end(rc, so, se):
@@ -367,7 +413,7 @@ def one(name, src, cfg):
         shutil.rmtree(rdir, ignore_errors=True)
         extra = (reach.fuzz_args(rdir) + ["--keep-going"]) if cfg["reach"] else []
         rc, so, se, _ = run([cfg["sea_run"], f"--fuzz={cfg['fuzz']}", f"--fuzz-out={fdir}",
-                             "--seed=1"] + extra + [str(generic)], 600)
+                             "--seed=1"] + extra + steps + [str(generic)], 600)
         inputs = [(f, "corpus") for f in sorted(fdir.glob("*.txt"))]
         if cfg["reach"]:
             inputs += [(f, "fuzz-reach") for f in sorted(rdir.glob("*.txt"))]
@@ -375,7 +421,7 @@ def one(name, src, cfg):
         known = set()  # not the zero oracle's checks: its all-zero values are a degenerate run
         for f, _ in inputs:
             rc, so, se, _ = run([cfg["sea_run"], "--missing=zero", f"--input-file={f}",
-                                 "--reach-targets", str(generic)], 300)
+                                 "--reach-targets"] + steps + [str(generic)], 300)
             known |= reach.reached(so)
         paths, row["reach"], err = reach.solver_inputs(cfg, name, generic, out, known, checks)
         if err:
@@ -388,7 +434,7 @@ def one(name, src, cfg):
             continue  # the same input as an earlier file
         seen.add(body)
         rc, so, se, _ = run([cfg["sea_run"], "--missing=zero", f"--input-file={f}",
-                             "--reach-targets"] + trace + [str(generic)], 300)
+                             "--reach-targets"] + trace + steps + [str(generic)], 300)
         fuzz[str(f)] = (status_of(so) or f"rc={rc}",
                         ",".join(w for w in FLAG_WARNINGS if w in so + se), source)
         sea_runs[str(f)] = (sea_trace(so), fuzz[str(f)][0])
@@ -399,7 +445,8 @@ def one(name, src, cfg):
         env["SEA_BED_INPUTS"] = "\n".join(fuzz)
     if deep:
         # one call: parse, check and run (exit 1: parse error, 2: unsupported)
-        rc, so, se, dt = run([cfg["run"]] + trace + passive + [str(generic)], cfg["timeout"],
+        rc, so, se, dt = run([cfg["run"]] + trace + passive + cfg["lean_fuel"] + [str(generic)],
+                             cfg["timeout"],
                              env=env)
         if rc is not None and not front_end(rc, so, se):
             return row
@@ -451,7 +498,11 @@ def one(name, src, cfg):
         row["lean"] = lean_status(st, row["detail"])
         lean_in = {m.group(1): (m.group(2), m.group(3) or "")
                    for m in re.finditer(r"^input (\S+) status: (\S+)(?: \((.*)\))?$", so, re.M)}
-    row["verdict"] = "match" if row["lean"] == row["sea_run"] else "mismatch"
+    row["verdict"] = step_verdict(row["sea_run"], row["lean"])
+    if values:
+        z = next((v for v in row["values"] if v["run"] == "zero"), None)
+        if z is not None and z["verdict"] in ("cut", "unknown"):
+            row["verdict"] = z["verdict"]  # by the trace, not only the statuses
     if values and any(v["verdict"] == "mismatch" and not v["flags"] for v in row["values"]):
         row["verdict"] = "mismatch"  # a value mismatch on the zero oracle or a fuzz input
     if row["passive_mismatch"]:
@@ -459,9 +510,14 @@ def one(name, src, cfg):
     for path, (sr, flags, source) in fuzz.items():
         ls, detail = lean_in.get(path, ("missing", ""))
         ls = lean_status(ls, detail)
+        verdict = step_verdict(sr, ls)
+        if values:
+            fv = next((v for v in row["values"] if v["run"] == Path(path).name), None)
+            if fv is not None and fv["verdict"] in ("cut", "unknown"):
+                verdict = fv["verdict"]  # by the trace, as for the zero run
         row["fuzz"].append({"name": name, "input": Path(path).name, "sea_run": sr, "lean": ls,
                             "flags": flags, "detail": detail, "source": source,
-                            "verdict": "match" if sr == ls else "mismatch"})
+                            "verdict": verdict})
     return row
 
 
@@ -484,6 +540,9 @@ def main():
                     help="gen: generate and elaborate shallow Lean; deep: run the "
                          "denotation with the compiled sea-bed-run; passive: also run the "
                          "passive form and compare it with the evaluator (sea-bed-run --passive)")
+    ap.add_argument("--max-steps", type=int, default=None,
+                    help="sea-run --max-steps and Lean's --loop-fuel (default: neither passed; "
+                         "both default to 1000000)")
     ap.add_argument("--reach", action="store_true",
                     help="add inputs that reach the program's checks: the fuzzer's witness per "
                          "check, then sea-vc --reach models for the checks it misses "
@@ -514,7 +573,11 @@ def main():
         "reach": args.reach,
         "reach_rlimit": args.reach_rlimit,
         "reach_timeout": args.reach_timeout,
+        "sea_steps": [] if args.max_steps is None else [f"--max-steps={args.max_steps}"],
+        "lean_fuel": [] if args.max_steps is None else [f"--loop-fuel={args.max_steps}"],
     }
+    if args.engine == "passive" and args.max_steps is not None:
+        die("--max-steps is not supported with --engine passive (it refuses loops)")
     if args.engine == "gen" and not Path(cfg["gen"]).exists():
         die(f"{cfg['gen']} not found: run `lake build sea-bed-gen` or set SEA_BED_GEN")
     if args.engine != "gen" and not Path(cfg["run"]).exists():
@@ -578,7 +641,12 @@ def main():
     print(f"programs {n}  parsed {parsed}  {words['checked']} {generated}  "
           f"{words['ran']} {elaborated}  "
           f"matching {match}  mismatching {len(mism)}  flagged {len(flagged)} "
-          f"(matching {sum(r['verdict'] == 'match' for r in flagged)})")
+          f"(matching {sum(r['verdict'] == 'match' for r in flagged)})  "
+          f"cut {sum(r['verdict'] == 'cut' for r in clean)}  "
+          f"unknown {sum(r['verdict'] == 'unknown' for r in clean)}")
+    for r in clean:
+        if r["verdict"] == "unknown":
+            print(f"  unknown {r['name']}: sea-run step-limit, lean {r['lean']} ({r['detail']})")
     if times:
         print(f"{words['seconds']}: median {statistics.median(times):.2f}  max {max(times):.2f}")
     for r in mism:
@@ -597,7 +665,9 @@ def main():
         print(f"fuzz inputs {len(fz)} in {sum(1 for r in rows if r['fuzz'])} programs: "
               f"matching {sum(x['verdict'] == 'match' for x in fclean)}  "
               f"mismatching {sum(x['verdict'] == 'mismatch' for x in fclean)}  "
-              f"flagged {len(fflag)} (matching {sum(x['verdict'] == 'match' for x in fflag)})")
+              f"flagged {len(fflag)} (matching {sum(x['verdict'] == 'match' for x in fflag)})  "
+              f"cut {sum(x['verdict'] == 'cut' for x in fclean)}  "
+              f"unknown {sum(x['verdict'] == 'unknown' for x in fclean)}")
         print("  sea-run statuses: " + ", ".join(f"{k} {v}" for k, v in
                                                Counter(x["sea_run"] for x in fz).most_common()))
         if args.reach:
@@ -606,6 +676,9 @@ def main():
                 print(f"  {src} inputs {len(sel)}: " + ", ".join(
                     f"{k} {v}" for k, v in Counter(x["sea_run"] for x in sel).most_common()))
         for x in fclean:
+            if x["verdict"] == "unknown":
+                print(f"  fuzz unknown {x['name']} {x['input']}: sea-run step-limit, "
+                      f"lean {x['lean']} ({x['detail']})")
             if x["verdict"] == "mismatch":
                 print(f"  fuzz mismatch {x['name']} {x['input']}: sea-run {x['sea_run']}, "
                       f"lean {x['lean']} ({x['detail']})")
@@ -626,6 +699,8 @@ def main():
                   f"{sum(v['verdict'] == 'match' for v in clean)}  mismatching "
                   f"{sum(v['verdict'] == 'mismatch' for v in clean)}  flagged {len(flg)} "
                   f"(matching {sum(v['verdict'] == 'match' for v in flg)})  "
+                  f"cut {sum(v['verdict'] == 'cut' for v in clean)}  "
+                  f"unknown {sum(v['verdict'] == 'unknown' for v in clean)}  "
                   f"values compared {sum(v['compared'] for v in clean)}")
         kinds = Counter((v["kind"], "flagged" if v["flags"] else "clean")
                         for v in vs if v["verdict"] == "mismatch")
@@ -633,6 +708,9 @@ def main():
             print("  divergences by kind: " + ", ".join(f"{k} ({c}) {n}"
                                                         for (k, c), n in kinds.most_common()))
         for v in vs:
+            if v["verdict"] == "unknown" and not v["flags"]:
+                print(f"  value unknown {v['name']} {v['run']}: sea-run {v['sea_run']!r}, "
+                      f"lean {v['lean']!r}")
             if v["verdict"] == "mismatch" and not v["flags"]:
                 print(f"  value mismatch {v['name']} {v['run']}: {v['kind']} {v['where']}: "
                       f"sea-run {v['sea_run']!r}, lean {v['lean']!r}")

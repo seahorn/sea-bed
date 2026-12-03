@@ -17,8 +17,11 @@ memory-safety violations are outcomes, not assumptions.
   `Sea := ReaderT Oracle (StateT ObjTable (Except Outcome))`.
   Outcomes are `blocked`, `failed site` (an assert), `memError kind` (`null`,
   `oob` so far) and `stuck`. The oracle gives the value of each nondet site
-  and each cell of a `sea.mem.nondet` memory, keyed as sea-run's `--input`.
-  The ops `nondet`, `assume` and `check` (`sea.assert`) come with `@[spec]`
+  and each cell of a `sea.mem.nondet` memory, keyed as sea-run's `--input`
+  and by a loop context (`Ctx`, a list of `CtxEntry`: `iter n` or
+  `summary`); the ops read at context `[]` (`Oracle.scalar`,
+  `Oracle.cell`), and an input file gives the keys at `[]`. The ops
+  `nondet`, `assume` and `check` (`sea.assert`) come with `@[spec]`
   triples for `vcgen`. `Sea.Safe p` is the safety triple, and
   `Sea.benign_of_safe` shows that a safe program never ends in anything but
   a halt or `blocked`.
@@ -38,6 +41,45 @@ memory-safety violations are outcomes, not assumptions.
   leading asserts and assumes, so a generator can emit contracts without
   invariants; a stronger precondition can replace it. The module docstring
   gives the exact pattern a generator emits.
+- `SeaBed/Shallow/Loop.lean`: the `sea.loop` op (sea-mlir's
+  PureLoops.md): a structured loop whose body maps a state and read-only
+  inputs to the next state or an exit (`LoopStep`). Iteration `n` runs
+  under `Sea.atCtx [.iter n]`, on the oracle shifted by that context, so a
+  body reads only keys under its own context, by construction; nested
+  loops extend the context. `Sea.loop fuel` runs at most `fuel` iterations
+  and is cut as `blocked`; the loop is safe when it is safe at every fuel
+  (partial correctness). `Sea.loopSafe_of_inductive` proves a loop safe
+  from an inductive invariant, without a havoc. `Sea.summary` replaces the
+  loop by an invariant: assert it, havoc the state under `[.summary]`,
+  assume it, run one iteration there, assert it after `next` and block.
+  `Sea.Refines D p q` (every exit or violation of `p` is covered by `q` on
+  an oracle that differs only on the keys `D`) transfers safety and is
+  preserved by bind, `atCtx` and the loop; `Sea.summary_refines` makes the
+  summary an instance, with the keys the havoc and the body read under
+  `[.summary]`. Hypotheses: the body creates no objects
+  (`Sea.KeepsTable`), and the havoc reaches every state with the
+  invariant without changing what the body reads (`Sea.HavocsFrom`, from
+  footprints by `Sea.havocsFrom_of_footprints`). Loops in sequence and
+  nested loops compose when their summaries use sites of their own. A
+  carried memory is havocked whole by `sea.mem.nondet`, so the invariant
+  must say it has no pointer pieces and no tracked marks (`Clean` in the
+  memset example). This is the decided limit of the first slice
+  (PureLoops.md, decision D8), which sea-mlir enforces by a check. The
+  planned extension is a havoc limited to the body's write footprint that
+  keeps the other cells, pieces and marks from the initial state. The
+  deep embedding reads, checks, denotes and generates `sea.loop` with
+  this meaning (below, "Loops").
+- `SeaBed/Examples/CountLoop.lean`: a counting loop whose body reads a
+  nondet bit per iteration, proved safe at every fuel through its summary
+  with the invariant `i ≤ n`; two such loops in sequence; and the loop
+  nested in an outer loop, summarized inside the outer body.
+- `SeaBed/Examples/MemsetLoop.lean`: a loop with a memory in its state,
+  zeroing 16 bytes of a fresh object, proved safe through its summary; the
+  invariant keeps the memory of plain bytes, which `sea.mem.nondet` can
+  havoc.
+- `SeaBed/Tests/Loop.lean`: the contexts each iteration reads, the fuel
+  cut, a buggy loop that fails in the original and in its summary, and the
+  axioms of the main theorems.
 - `SeaBed/Examples/StoreLoad.lean`: two programs (an i64 and i32 store with an
   i64 load back; an i32 store with an i8 load from inside it), each run with
   `#eval` and proved safe with `vcgen`, plus buggy variants proved unsafe.
@@ -123,9 +165,15 @@ memory-safety violations are outcomes, not assumptions.
   checker decodes; for each, the denotation is proved equal to the
   generated program, and the evaluator's value traces are checked
   against `sea-run --trace`.
+- `SeaBed/Tests/DeepLoops.lean`: the same for seven programs with
+  `sea.loop` (one loop, a nest, several exits, memory in the state and in
+  the inputs, an assert failing in iteration 2, a loop that does not
+  exit), on inputs keyed by context; the checker's refusals in a loop
+  body; and the context rules of input files.
 
-Not yet: `sea.free`, loops, word layouts, placement, structs, and proofs
-of generated programs beyond the examples.
+Not yet: `sea.free`, CFG loops (a cycle of blocks) in the deep
+embedding, word layouts, placement, structs, and proofs of generated
+programs beyond the examples.
 
 ## The deep embedding
 
@@ -140,9 +188,11 @@ A program goes from text to meaning in three steps:
    widths, sites and predicate. It reports the problems the generator
    reports, and checks the types of operands, results and branch
    arguments, which the Lean elaborator checks on the generated file.
-3. `Prog.denote : Prog → Sea Unit` (`Denote.lean`) is the meaning:
-   every op is the shallow op the generator writes for it, applied the
-   same way, and `Program.denote` composes the three steps.
+3. `Prog.denoteAt : Prog → Nat → Sea Unit` (`Denote.lean`) is the
+   meaning, every loop cut after the given number of iterations (below,
+   "Loops"): every op is the shallow op the generator writes for it,
+   applied the same way, and `Program.denote` composes the three steps.
+   `Prog.denote` is its form for loop-free programs.
 
 The choices, and why:
 
@@ -161,8 +211,9 @@ The choices, and why:
   tests disappear, but its typed contexts would have to be built and
   indexed at run time, for programs with hundreds of thousands of
   values.
-- **Blocks recurse on fuel.** The checker rejects loops, so a run visits
-  at most as many blocks as the program has; the block function
+- **Blocks recurse on fuel.** The checker rejects a cycle of blocks, so
+  one run of a region (the program, or one iteration of a loop body)
+  visits at most as many blocks as the program has; the block function
   recurses structurally on that number, and running out is `stuck`. The
   values a block uses from blocks that dominate it are in the
   environment, where the generator passes them as parameters.
@@ -221,6 +272,85 @@ says nothing about the op that computes it (the programs of
 below gives that equation for large programs; how to prove the safety of
 the resulting term for the large benchmark programs is open.
 
+### Loops
+
+sea-mlir's `sea.loop` (PureLoops.md) is a terminator with a region, the
+loop body; its successors are the exits. The deep embedding reads it
+with the meaning of `SeaBed/Shallow/Loop.lean`:
+
+- **Regions are blocks of the program.** `flatten`
+  (`SeaBed/Deep/Regions.lean`) lists the regions: the program's, then
+  the body of each loop, breadth first. The blocks of loop `k`'s body
+  are renamed `loop<k>_<label>` (the generic form restarts the labels in
+  every region) and become blocks of the core after the program's own.
+  The checker checks each region as the program's (acyclic; a nested
+  `sea.loop` is a terminator, not a cycle), that a body reads nothing
+  from outside (its head has no free values), the loop ops' arities and
+  types, and that a body makes no object (`alloca`, `malloc`,
+  `ptr.nondet`, `global`, `segment`) and does not end the run (`halt`,
+  `unreachable`), as sea-mlir's verifier.
+- **Typed state, so the kernel still unfolds.** A loop's state and
+  inputs are tuples of the shallow types (`Kinds.T`: `BitVec w`, `Bool`,
+  `Ptr`, `Mem`, nested pairs), its exits a nested sum of such tuples
+  (`Exits.T`), the types the generator writes. The block functions are
+  indexed by a `Frame`, whose result type is `Unit` for the program and
+  `LoopStep (Kinds.T state) (Exits.T exits)` for a body, so that
+  `core.denoteAt = bb0` holds by `kernel_rfl` for loop programs too.
+- **Two fuels.** The block fuel above is structural and never exhausted
+  by a checked program. The loop fuel `lf` of `Prog.denoteAt p lf` bounds
+  the iterations of each loop entry (`Sea.loop lf`); a loop that needs
+  more ends the run `blocked`, the cut of an unrolled program. The
+  program is safe when it is safe at every `lf`. `Prog.denote` is
+  `denoteAt 0`, the denotation of a loop-free program, where the loop
+  fuel does not matter (`Prog.denoteAt_loopFree`); the passive form and
+  the certificates use it and refuse loops. `Prog.runAt_eq_denoteAt` and
+  `Prog.runTrAt_fst` hold at every loop fuel; the evaluator runs a loop
+  by the tail-recursive `Sea.loopFromTR`.
+- **Contexts.** Iteration `n` of a loop runs its body at the context
+  `[.iter n]` relative to the loop's, so a site in a nest reads at
+  `[i, j]`, outermost first, as sea-run's `runCtx`. Input files key a
+  value by context (`7@[3,0]=5`, `2@[1]@stack.1+0=5`); a key without a
+  context holds in every context, and one with the context read wins
+  (`SeaBed/Deep/Inputs.lean`). A summarized iteration's context
+  (`.summary`) has no sea-run key: only keys without a context hold
+  there. A site op with a `ctx` attribute (sea-unroll's copies:
+  `sea.nondet`, `sea.mem.nondet`, `sea.memhavoc`) reads at that context,
+  as sea-run does, under `Sea.atCtx` (`EffOp.nondetAt` and its kin);
+  the checker refuses one in a loop body, as sea-mlir's verifier does,
+  and an `alloca`, `malloc` or `ptr.nondet` with a `ctx`, whose object
+  sea-run names by site and context (`stack.1.3`). The passive form
+  (`passivize`, `sea-bed-run --passive`) covers these sites;
+  `sea-bed-gen --passive` and the certificates refuse them.
+- **Step limit against loop fuel.** sea-run stops a run after
+  `--max-steps` steps (default 1,000,000; every op is a step, terminators
+  included) with `status: step-limit`, a cut-off and not a verdict.
+  sea-bed's runs have no step count; `sea-bed-run --loop-fuel` and
+  `sea-bed-gen --loop-fuel` default to 1,000,000, and since an iteration
+  takes sea-run at least one step, a run that sea-run completes is not
+  cut by the loop fuel. A nest multiplies the fuels: a nest of two loops
+  that never exit runs up to 10^12 iterations before it is cut, so a
+  comparison with such programs passes a small `--max-steps` to
+  `bench/conform/run.py`, which gives it to both sides. run.py counts a
+  run that sea-run cuts as `cut` when Lean's run ends blocked by its loop
+  fuel or, with `--values`, when Lean's trace is longer; with `--values`
+  sea-run's trace must be a prefix of Lean's. A cut run that Lean ends
+  otherwise with no more values is `unknown`, listed apart.
+- **Version-indexed memory.** sea-run executes memory in place and stops
+  with `interp.loop-input-version` when a memory input of a loop is not
+  the current version of its chain; the Lean semantics reads the version
+  it is given. run.py flags such runs.
+
+Costs. The evaluator runs 400,000 iterations of a three-op loop with its
+trace in 0.55 s. The generated trace program, run by `#eval` in the
+interpreter, grows faster than its trace (2,000 iterations in 0.75 s,
+20,000 in 23 s), so long loops are compared with `--engine deep` or a
+small `--max-steps`; without `--trace` a generated program runs 1,000,000
+iterations in 2.7 s. `kernel_rfl` checks each loop program of
+`SeaBed/Tests/DeepLoops.lean` in about a second, but grows unevenly: a
+body with a load from a memory input and a havoc of its state memory
+took 29 s, and dropping the input's load brought it to 2 s; why is not
+known.
+
 ### The passive form
 
 `SeaBed/Deep/Passive.lean` gives a second form of a core program, meant
@@ -258,9 +388,11 @@ it ends (the first that fails, in program order), then the terminator.
 `passivize : Prog → PassiveProg` is total. `passivize_sound`
 (`SeaBed/Deep/PassiveSound.lean`) proves
 `∀ p o t, (passivize p).outcome o t = (p.denote o t).map (·.1)` for every
-program, with no typing or SSA hypothesis, using only the standard
-axioms. It is also tested: `sea-bed-run --passive` runs both on every
-oracle and reports each run where they differ, and
+loop-free program (`p.LoopFree`), with no typing or SSA hypothesis,
+using only the standard axioms. A program with `sea.loop` has no passive
+form: `sea-bed-run --passive` and `sea-bed-gen --passive` refuse it. It
+is also tested: `sea-bed-run --passive` runs both on every oracle and
+reports each run where they differ, and
 
 ```sh
 SEA_BIN=<dir with sea-opt and sea-run> bench/conform/run.py <family-dir> --fuzz 3000 --engine passive
@@ -466,8 +598,8 @@ kernel deep-recursion error at 102,400).
 
 `SeaBed.Deep.CertMultiElab` does the same for programs with several
 blocks and any terminators (`br`, `condBr`, `halt`, `unreachable`), as
-long as the blocks form a DAG from the entry (the semantics has no loops
-yet):
+long as the blocks form a DAG from the entry (the deep embedding has no
+loops yet):
 
 ```lean
 sea_cert_multi_prog <ns> <p>

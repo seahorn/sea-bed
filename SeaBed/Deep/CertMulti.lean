@@ -50,10 +50,12 @@ open SeaBed.Deep.PassiveSound (getElem!_set! size_set!)
 
 /-! ## A block's run -/
 
-/-- From block `b` on `σ`, every fuel of at least `H` gives outcome `r`. -/
+/-- From block `b` on `σ`, every fuel of at least `H` gives outcome `r`.
+Certificates are for loop-free programs, run with loop fuel 0
+(`Prog.denote`). -/
 def RunsFrom (p : Prog) (H b : Nat) (σ : Env) (o : Oracle) (t : ObjTable)
     (r : Except Outcome Unit) : Prop :=
-  ∀ n, H ≤ n → (p.runBlocks n b σ o t).map (·.1) = r
+  ∀ n, H ≤ n → (p.runBlocks 0 n .top b σ o t).map (·.1) = r
 
 /-- The terminator's part of `Prog.runBlocks`. -/
 def termRun (p : Prog) (n : Nat) (tm : Term) (ρ : Env) (o : Oracle) (t : ObjTable) :
@@ -61,13 +63,27 @@ def termRun (p : Prog) (n : Nat) (tm : Term) (ρ : Env) (o : Oracle) (t : ObjTab
   match tm with
   | .halt _ => .ok ((), t)
   | .unreachable _ => Sea.unreachable o t
-  | .br d args => p.runBlocks n d (p.enter d args ρ) o t
+  | .br d args => p.runBlocks 0 n .top d (p.enter d args ρ) o t
   | .condBr c tb ta fb fa =>
     match ρ[c]! with
     | .bool b =>
-      if b then p.runBlocks n tb (p.enter tb ta ρ) o t
-      else p.runBlocks n fb (p.enter fb fa ρ) o t
+      if b then p.runBlocks 0 n .top tb (p.enter tb ta ρ) o t
+      else p.runBlocks 0 n .top fb (p.enter fb fa ρ) o t
     | _ => .error .stuck
+  | .loop it ins ss xs es head exits _ =>
+    match Kinds.ofVals xs (ρ.gets ins), Kinds.ofVals ss (ρ.gets it) with
+    | .ok x, .ok s0 =>
+      afterLoop (Sea.loopFromTR (fun x s o t => p.runBlocks 0 n (.loop ss es) head
+          (p.enterVals head (Kinds.toVals ss s ++ Kinds.toVals xs x) p.env0) o t)
+          x 0 0 s0 o t) fun e t' =>
+        Exits.elim es (fun j vs =>
+          match exits[j]? with
+          | some d => p.runBlocks 0 n .top d (p.enterVals d vs ρ) o t'
+          | none => .error .stuck) e
+    | .error e, _ => .error e
+    | .ok _, .error e => .error e
+  | .next args _ _ => Frame.next .top (ρ.gets args) o t
+  | .exit j args _ => Frame.exit .top j (ρ.gets args) o t
 
 /-- What follows a block's body whose table and checks are `X`. -/
 def afterBody (p : Prog) (n : Nat) (tm : Term) (o : Oracle) (ρ : Env) :

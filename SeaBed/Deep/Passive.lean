@@ -32,7 +32,7 @@ fails, the terminator goes on, with the block's last table, to the next
 block, on fuel as `Prog.denoteBlocks`.
 
 `passivize : Prog → PassiveProg` builds the passive form of a core
-program. It satisfies, for every program, oracle and table,
+program. It satisfies, for every loop-free program, oracle and table,
 
     (passivize p).outcome o t = (p.denote o t).map (·.1)
 
@@ -151,6 +151,12 @@ def EffOp.value (op : EffOp) (o : Oracle) (t : ObjTable) (args : List Val) : Val
   | .memhavoc site tracked, [m, p, n] => do
     return (.mem (Total.memhavoc (o.cell site) (← m.getMem) (← p.getPtr) (← n.getU64) tracked),
       t)
+  | .nondetAt c w site, [] => pure (.bv w ((o.shift (c.map .iter)).scalar site w), t)
+  | .nondetBoolAt c site, [] => pure (.bool ((o.shift (c.map .iter)).scalar site 1 == 1#1), t)
+  | .memNondetAt c site, [] => pure (.mem { byte := (o.shift (c.map .iter)).cell site }, t)
+  | .memhavocAt c site tracked, [m, p, n] => do
+    return (.mem (Total.memhavoc ((o.shift (c.map .iter)).cell site) (← m.getMem) (← p.getPtr)
+      (← n.getU64) tracked), t)
   | _, _ => throw .stuck
 
 /-- The check of an op with an effect, on the table at the op: the
@@ -159,7 +165,8 @@ the op's guard (`SeaBed.Shallow.Guards`). -/
 def EffOp.guard (op : EffOp) (t : ObjTable) (args : List Val) : Except Outcome Unit :=
   match op, args with
   | .nondet _ _, [] | .nondetBool _, [] | .ptrNondet _, [] | .global _ _, []
-  | .funcAddr _, [] | .memNondet _, [] => pure ()
+  | .funcAddr _, [] | .memNondet _, [] | .nondetAt _ _ _, [] | .nondetBoolAt _ _, []
+  | .memNondetAt _ _, [] => pure ()
   | .assume, [c] => do Guard.assume (← c.getBool)
   | .check k, [c] => do Guard.check k (← c.getBool)
   | .ptrCmp _, [a, b] => do Guard.ptrCmp (← a.getPtr) (← b.getPtr)
@@ -193,7 +200,7 @@ def EffOp.guard (op : EffOp) (t : ObjTable) (args : List Val) : Except Outcome U
     let _ ← src.getMem
     let q ← q.getPtr
     Guard.memmove t p q (← n.getU64)
-  | .memhavoc _ _, [m, p, n] => do
+  | .memhavoc _ _, [m, p, n] | .memhavocAt _ _ _, [m, p, n] => do
     let _ ← m.getMem
     let p ← p.getPtr
     Guard.memhavoc t p (← n.getU64)
@@ -225,7 +232,7 @@ theorem EffOp.eval_eq_guard (op : EffOp) (args : List Val) (o : Oracle) (t : Obj
       Sea.ptrNondet_eq, Sea.global_eq, Sea.funcAddr_eq, Sea.assume_eq_guard, Sea.check_eq_guard,
       Sea.ptrCmp_eq_guard, Sea.ptrDeref_eq_guard, Sea.ptrToInt_eq_guard, Sea.ptrFromInt_eq_guard,
       Sea.load_eq_guard, Sea.loadPtr_eq_guard,
-      Sea.memset_eq_guard, Sea.memmove_eq_guard, Sea.memhavoc_eq_guard]
+      Sea.memset_eq_guard, Sea.memmove_eq_guard, Sea.memhavoc_eq_guard, Sea.atCtx]
   all_goals (try rfl)
   case assume.cons.nil => cases a.getBool <;> passive_fin
   case check.cons.nil => cases a.getBool <;> passive_fin
@@ -250,6 +257,8 @@ theorem EffOp.eval_eq_guard (op : EffOp) (args : List Val) (o : Oracle) (t : Obj
       passive_fin
   case memhavoc.cons.cons.cons.nil =>
     cases a.getMem <;> cases b.getPtr <;> cases c.getU64 <;> passive_fin
+  case memhavocAt.cons.cons.cons.nil =>
+    cases a.getMem <;> cases b.getPtr <;> cases c.getU64 <;> passive_fin
 
 /-- Whether the op extends the object table. -/
 def EffOp.allocates : EffOp → Bool
@@ -261,8 +270,8 @@ can fail with operands of the wrong kind, except the ops without
 operands that never fail. -/
 def EffOp.canFail (op : EffOp) (nargs : Nat) : Bool :=
   match op with
-  | .nondet _ _ | .nondetBool _ | .ptrNondet _ | .global _ _ | .funcAddr _ | .memNondet _ =>
-    nargs != 0
+  | .nondet _ _ | .nondetBool _ | .ptrNondet _ | .global _ _ | .funcAddr _ | .memNondet _
+  | .nondetAt _ _ _ | .nondetBoolAt _ _ | .memNondetAt _ _ => nargs != 0
   | _ => true
 
 /-- Whether a pure op's check can fail with these many operands: only
@@ -404,6 +413,8 @@ def PassiveProg.runBlocks (p : PassiveProg) (mode : Mode) (o : Oracle) :
             if b then p.runBlocks mode o fuel tb (p.enter tb ta env) t
             else p.runBlocks mode o fuel fb (p.enter fb fa env) t
           | _ => .error .stuck
+        -- the passive form covers loop-free programs (`passivize_sound`)
+        | .loop .. | .next .. | .exit .. => .error .stuck
 
 /-- The outcome of a run from the entry block with table `t`, in a mode. -/
 def PassiveProg.outcomeIn (p : PassiveProg) (mode : Mode) (o : Oracle) (t : ObjTable) :

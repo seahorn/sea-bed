@@ -9,7 +9,7 @@ import SeaBed.Deep.PassivePrint
 /-!
 # `sea-bed-gen`: sea MLIR (generic form) to shallow Lean
 
-    sea-bed-gen [--trace] [--split N] [--tail-closure] <input.mlir> <output.lean> [<module-name>]
+    sea-bed-gen [--trace] [--split N] [--tail-closure] [--loop-fuel=<n>] <input.mlir> <output.lean> [<module-name>]
     sea-bed-gen --passive <input.mlir> <output.lean> [<module-name>]
 
 Reads a module in MLIR's generic form (`sea-opt --mlir-print-op-generic`)
@@ -32,12 +32,18 @@ as a closure of the values it passes on (`SeaBed.Deep.genProgram`,
 `tailClosure`): the same program, which Lean compiles much faster when
 a block passes many values on to its successors. The default is off.
 
+A program with `sea.loop` gives defs that take the loop fuel first
+(`Sea.loop fuel`); the file's last `#eval`s run them with the fuel of
+`--loop-fuel` (default 1000000, sea-run's default `--max-steps`; see
+`sea-bed-run`).
+
 With `--passive`, it resolves and checks the program
 (`SeaBed.Deep.Check`), builds its passive form (`passivize`) and writes
 it as one `sea_passive SeaBed.Gen.<module-name>` command
 (`SeaBed.Deep.PassivePrint`), which `SeaBed.Deep.PassiveElab`
 elaborates; it prints `gen: ok passive blocks=<n>` or `gen: unsupported`
-and the reason. `--passive` with `--trace`, `--split` or `--tail-closure`
+and the reason; a program with a `sea.loop` is unsupported there.
+`--passive` with `--trace`, `--split`, `--tail-closure` or `--loop-fuel`
 is a usage error.
 
 It prints one line, `gen: ok blocks=<n> joins=<n>`, or
@@ -64,6 +70,10 @@ def splitArg : List String → Except String (Option Nat × List String)
   | ["--split"] => .error "--split expects a number"
   | a :: rest => do let (k, r) ← splitArg rest; return (k, a :: r)
 
+/-- The command line. -/
+def usage : String :=
+  "usage: sea-bed-gen [--trace] [--split N] [--tail-closure] [--loop-fuel=<n>] [--passive] <input.mlir> <output.lean> [<module-name>]"
+
 /-- `sea-bed-gen --passive`: the passive form of the program as text. -/
 def mainPassive (p : SeaBed.Deep.Program) (out name : String) : IO UInt32 := do
   let r := checkProgram p
@@ -71,6 +81,12 @@ def mainPassive (p : SeaBed.Deep.Program) (out name : String) : IO UInt32 := do
     | IO.println "gen: unsupported"
       for m in r.problems.toList.eraseDups do IO.println s!"  {m}"
       return 2
+  if core.blocks.any (!·.loopFree) then
+    IO.println "gen: unsupported\n  passive: a sea.loop (the passive form covers loop-free programs)"
+    return 2
+  if core.blocks.any (·.body.any fun | .eff _ op _ _ _ => op.ownCtx | _ => false) then
+    IO.println "gen: unsupported\n  passive: a site with a ctx attribute (the passive printer covers sites read at the run's context)"
+    return 2
   let pp := passivize core
   match SeaBed.Deep.PassivePrint.passiveFile pp s!"SeaBed.Gen.{modIdent name}" with
   | .ok src =>
@@ -92,8 +108,15 @@ def main (args : List String) : IO UInt32 := do
     | .ok (k, r) => pure (k, r)
     | .error e => do IO.eprintln s!"sea-bed-gen: {e}"; return 1
   let split := split?.getD defaultSplit
-  if passive && (trace || tailClosure || split?.isSome) then
-    IO.eprintln "sea-bed-gen: --passive does not take --trace, --split or --tail-closure"
+  if args.contains "--loop-fuel" then
+    IO.eprintln usage
+    return 1
+  let fuelArg := args.find? (·.startsWith "--loop-fuel=")
+  let args := args.filter (!·.startsWith "--loop-fuel=")
+  let some loopFuel := (fuelArg.map fun a => (a.drop 12).toString.toNat?).getD (some 1000000)
+    | IO.eprintln "sea-bed-gen: --loop-fuel expects a number"; return 1
+  if passive && (trace || tailClosure || split?.isSome || fuelArg.isSome) then
+    IO.eprintln "sea-bed-gen: --passive does not take --trace, --split, --tail-closure or --loop-fuel"
     return 1
   match args with
   | inp :: out :: rest =>
@@ -111,7 +134,7 @@ def main (args : List String) : IO UInt32 := do
         IO.println s!"gen: unsupported\n  {ps.size} programs in one module"
         return 2
       if passive then return ← mainPassive p out name
-      let r := genProgram p (modIdent name) trace split tailClosure
+      let r := genProgram p (modIdent name) trace split tailClosure loopFuel
       match r.source with
       | some src =>
         IO.FS.writeFile out src
@@ -126,5 +149,5 @@ def main (args : List String) : IO UInt32 := do
           IO.println (s!"  {m}" ++ (if k > 1 then s!" (x{k})" else ""))
         return 2
   | _ =>
-    IO.eprintln "usage: sea-bed-gen [--trace] [--split N] [--tail-closure] [--passive] <input.mlir> <output.lean> [<module-name>]"
+    IO.eprintln usage
     return 1

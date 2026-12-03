@@ -49,8 +49,9 @@ change between 0.x releases. The manual is at
   `docs/verso/build.py` and published at
   <https://seahorn.github.io/sea-bed/>.
 
-Not yet covered: `sea.free`, loops, word layouts, placement, structs,
-and safety proofs of the large generated programs. The certificates
+Not yet covered: `sea.free`, CFG loops (cycles of blocks; `sea.loop` is
+covered), word layouts, placement, structs, and safety proofs of the
+large generated programs. The certificates
 cover loop-free programs; docs/Details.md lists what they refuse.
 
 ## Which sea-mlir it follows

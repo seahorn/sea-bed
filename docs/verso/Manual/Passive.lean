@@ -156,8 +156,9 @@ chapter says that it computes the outcome of the denotation.
 
 {docstring SeaBed.Deep.passivize_sound}
 
-The theorem has no hypothesis. It holds for every `Prog`, including programs
-the checker would reject, because the `stuck` cases are checks too and the
+The theorem's only hypothesis is that the program has no `sea.loop`
+(`p.LoopFree`). It holds for every such `Prog`, including programs the checker
+would reject, because the `stuck` cases are checks too and the
 renaming handles slots written twice or read before they are written. The
 right-hand side drops the final object table with `.map (·.1)`, since the
 outcome of a run is all that a property speaks about.

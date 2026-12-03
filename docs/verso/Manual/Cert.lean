@@ -253,10 +253,11 @@ kernel one instantiation per parameter of the structure.
 # Programs with several blocks
 
 The commands `sea_cert_multi_prog` and `sea_cert_multi_file` handle loop-free
-programs, within the limits listed at the end of this section. The shallow
-side has one definition per block, and a branch is a call of the target's
-definition, as in the generated code of the earlier chapters. Here it is
-applied to the join example of
+programs (they refuse a `sea.loop`, and a site with a `ctx` attribute),
+within the limits listed at the end of this section. The shallow side has one
+definition per block, and a branch is a call of the target's definition, as
+in the generated code of the earlier chapters. Here it is applied to the join
+example of
 [`SeaBed/Examples/Deep.lean`](source/SeaBed/Examples/Deep.lean.html), a
 program of six blocks in which block 3 has two predecessors.
 

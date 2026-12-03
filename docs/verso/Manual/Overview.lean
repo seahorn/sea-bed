@@ -143,5 +143,8 @@ describes; the links open a copy of the file bundled with the manual.
   * `SeaBed/Deep/Cert`, `CertOps`, `CertElab`, `CertMulti`, `CertMultiElab`, `CertCheck`
 :::
 
-sea-bed is experimental. It has no loops, no `sea.free`, no word layouts and
-no placement of objects at addresses; the last chapter lists the limits.
+sea-bed is experimental. Its deep embedding and the programs it generates
+have sea-mlir's structured `sea.loop` but no CFG loops; the shallow
+embedding also has loop summaries (`SeaBed/Shallow/Loop.lean`). It has no `sea.free`, no word
+layouts and no placement of objects at addresses; the last chapter lists
+the limits.

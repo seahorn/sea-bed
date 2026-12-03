@@ -6,12 +6,12 @@ import SeaBed.Deep.Passive
 /-!
 # The passive form has the meaning of the program
 
-`passivize_sound`: for every resolved program `p`, oracle `o` and table
-`t` on entry,
+`passivize_sound`: for every loop-free resolved program `p`
+(`p.LoopFree`), oracle `o` and table `t` on entry,
 
     (passivize p).outcome o t = (p.denote o t).map (·.1)
 
-with no hypothesis on `p` (no typing, no SSA form). The proof runs
+with no typing or SSA hypothesis on `p`. The proof runs
 against the evaluator (`Prog.run_eq_denote`).
 
 ## The parts
@@ -737,9 +737,10 @@ theorem enter_rel (p : Prog) (d : Nat) (args : List Nat) {σ env : Env}
   · rw [Array.getElem?_eq_none (by omega), Array.getElem?_eq_none (by omega)]
     exact h
 
-theorem runBlocks_sim (p : Prog) (o : Oracle) (fuel : Nat) :
+theorem runBlocks_sim (p : Prog) (hlf : p.LoopFree) (o : Oracle) (lf fuel : Nat) :
     ∀ (b : Nat) {σ env : Env} (t : ObjTable), PRel p.slots (passivize p).slots σ env →
-      (passivize p).runBlocks .check o fuel b env t = (p.runBlocks fuel b σ o t).map (·.1) := by
+      (passivize p).runBlocks .check o fuel b env t =
+        (p.runBlocks lf fuel .top b σ o t).map (·.1) := by
   obtain ⟨hN, hsz, hb⟩ := passivize_blocks p
   induction fuel with
   | zero => intro b σ env t h; rfl
@@ -754,7 +755,7 @@ theorem runBlocks_sim (p : Prog) (o : Oracle) (fuel : Nat) :
         (Array.replicate (passivizeBlock p.slots n p.blocks[b]).1.tables t) = r
       obtain ⟨E, TS⟩ := r
       cases runBody p.blocks[b].body σ o t with
-      | error e => intro hblk; simp only [BlockOK] at hblk; simp [hblk, Except.map]
+      | error e => intro hblk; simp only [BlockOK] at hblk; simp [hblk, Except.map]; rfl
       | ok r =>
         obtain ⟨σ', t'⟩ := r
         intro hblk
@@ -765,6 +766,11 @@ theorem runBlocks_sim (p : Prog) (o : Oracle) (fuel : Nat) :
         | halt => rfl
         | unreachable => rfl
         | br d args => exact ih d t' (enter_rel p d args hr)
+        | loop =>
+          have := hlf _ (Array.getElem_mem hd)
+          simp [CBlock.loopFree, hterm] at this
+        | next => rfl
+        | exit => rfl
         | condBr c tb ta fb fa =>
           simp only [hr.read c]
           cases σ'[c]! with
@@ -781,15 +787,15 @@ theorem runBlocks_sim (p : Prog) (o : Oracle) (fuel : Nat) :
 end PassiveSound
 
 open PassiveSound in
-/-- The passive form of every program has the outcome of the program,
-for every oracle and every table on entry. -/
-theorem passivize_sound (p : Prog) (o : Oracle) (t : ObjTable) :
+/-- The passive form of every loop-free program has the outcome of the
+program, for every oracle and every table on entry. -/
+theorem passivize_sound (p : Prog) (hlf : p.LoopFree) (o : Oracle) (t : ObjTable) :
     (passivize p).outcome o t = (p.denote o t).map (·.1) := by
   obtain ⟨hN, hsz, -⟩ := passivize_blocks p
   rw [← p.run_eq_denote]
   unfold PassiveProg.outcome PassiveProg.outcomeIn Prog.run
   rw [hsz]
-  apply runBlocks_sim
+  apply runBlocks_sim p hlf
   refine ⟨by simp [Prog.env0], by simp, fun x hx => ?_, ?_⟩
   · simp [Prog.env0, getElem!_def, hx, show x < (passivize p).slots by omega]
   · simp [getElem!_def, show p.slots < (passivize p).slots by omega]; rfl

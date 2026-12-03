@@ -7,8 +7,10 @@ import SeaBed.Shallow.Blocks
 import SeaBed.Shallow.Ops
 import SeaBed.Shallow.MemOps
 import SeaBed.Shallow.Guards
+import SeaBed.Shallow.Loop
 import SeaBed.Deep.Syntax
 import SeaBed.Deep.Parse
+import SeaBed.Deep.Regions
 import SeaBed.Deep.Gen
 import SeaBed.Deep.Inputs
 import SeaBed.Deep.Trace
@@ -28,22 +30,27 @@ import SeaBed.Tests.Ops
 import SeaBed.Tests.Trace
 import SeaBed.Tests.Deep
 import SeaBed.Tests.DeepOps
+import SeaBed.Tests.DeepLoops
 import SeaBed.Tests.Passive
 import SeaBed.Tests.PassiveElab
 import SeaBed.Tests.Cert
 import SeaBed.Tests.CertMulti
 import SeaBed.Tests.CertOps
+import SeaBed.Tests.Loop
 import SeaBed.Examples.StoreLoad
 import SeaBed.Examples.Join
 import SeaBed.Examples.Diamonds
 import SeaBed.Examples.Deep
+import SeaBed.Examples.CountLoop
+import SeaBed.Examples.MemsetLoop
 import SeaBed.Bench.Arith
 
 /-! # SeaBed
 
 Lean semantics for the `sea` MLIR dialect. The shallow embedding is under
-`SeaBed/Shallow`, worked examples under `SeaBed/Examples`, benchmark programs under
-`SeaBed/Bench` (see `bench/arith/README.md`). `SeaBed/Deep` holds the
+`SeaBed/Shallow`, with structured loops and their summaries in
+`SeaBed/Shallow/Loop.lean`, worked examples under `SeaBed/Examples`,
+benchmark programs under `SeaBed/Bench` (see `bench/arith/README.md`). `SeaBed/Deep` holds the
 AST and parser of imported sea programs, the generator of shallow
 programs from them (the executable `sea-bed-gen`), and the denotation of
 a resolved program with its compiled evaluator (`sea-bed-run`). The passive

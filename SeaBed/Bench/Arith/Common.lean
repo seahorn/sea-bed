@@ -41,7 +41,7 @@ list (the first match), and `0` otherwise; every memory cell is `0`. `v`
 is an integer read modulo `2^w`, so `-1` is all ones; sea-run's
 `--input=s=v` gives the same value for `0 ≤ v < 2^w`. -/
 def oracleOf (xs : List (Nat × Int)) : Oracle :=
-  ⟨fun s w => BitVec.ofInt w ((xs.lookup s).getD 0), fun _ _ _ => 0⟩
+  .ofFlat (fun s w => BitVec.ofInt w ((xs.lookup s).getD 0)) (fun _ _ _ => 0)
 
 /-- After `vcgen` on one of these programs: close the goals whose outcome
 is `blocked` (an assume that fails), and turn the lifted hypotheses

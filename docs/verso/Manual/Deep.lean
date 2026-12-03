@@ -73,9 +73,11 @@ The checker, `checkProgram`, resolves the tree into the _core_. It gives
 every SSA value a slot number and every block an index, and decodes each op
 once into a constructor that carries the op's widths, sites and predicate.
 It rejects what the semantics does not cover: an unsupported op or type, a
-loop, a branch to a missing block. It also checks types: the kind and width
-of every operand and result, the arguments of every branch, and that every
-use of a value is dominated by its definition.
+cycle of blocks (a CFG loop), a branch to a missing block. A `sea.loop` is
+not a cycle: the blocks of its body become blocks of the core, after the
+program's own, and the loop ends the block it is in. It also checks types:
+the kind and width of every operand and result, the arguments of every
+branch, and that every use of a value is dominated by its definition.
 
 For the text above the two steps produce the following core program. The
 `#guard` line runs the compiled parser and checker and compares their result
@@ -150,15 +152,21 @@ values, so sea-bed checks types once and tests kinds dynamically.
 
 # The denotation
 
-`Prog.denote` is the specification of the deep embedding. Everything else in
-this manual is defined or proved against it.
+`Prog.denoteAt` is the specification of the deep embedding, and
+`Prog.denote`, its form for loop-free programs, the one that most of this
+manual uses. Everything else in this manual is defined or proved against
+them.
+
+{docstring SeaBed.Deep.Prog.denoteAt}
 
 {docstring SeaBed.Deep.Prog.denote}
 
-It runs the program from block 0 in an environment of `poison` slots:
+It runs the program from block 0 in an environment of `poison` slots, in the
+frame of the program (`.top`; a loop body runs in the frame of its loop):
 
 ```lean
-example (p : Prog) : p.denote = p.denoteBlocks p.blocks.size 0 p.env0 := rfl
+example (p : Prog) (lf : Nat) :
+    p.denoteAt lf = p.denoteBlocks lf p.blocks.size .top 0 p.env0 := rfl
 ```
 
 Three small functions do the work. `PureOp.eval` computes a pure op on a
@@ -187,8 +195,9 @@ block.
 
 Two design choices shape these definitions.
 
-*Blocks recurse on fuel.* The checker rejects loops, so a run visits at most
-as many blocks as the program has. `denoteBlocks` takes that number as fuel
+*Blocks recurse on fuel.* The checker rejects cycles of blocks, so a run of
+the program, or of one iteration of a loop body, visits at most as many
+blocks as the program has. `denoteBlocks` takes that number as fuel
 and recurses on it; each branch uses one unit, and a run that exhausts the
 fuel is `stuck`. The recursion is structural, so Lean's kernel can unfold a
 denotation. A value that a block uses from a dominating block needs no
@@ -283,6 +292,12 @@ and prints the status of each run in `sea-run`'s words. With `--trace` it
 uses `Prog.runTr`, which also logs every integer and pointer value as it is
 computed, with the op's location. `Prog.runTr_fst` proves that tracing does
 not change the outcome.
+
+With a `sea.loop`, the evaluator is `Prog.runAt lf` and the traced one
+`Prog.runTrAt lf`, with every loop cut after `lf` iterations per entry;
+`sea-bed-run --loop-fuel` sets `lf` (default 1,000,000).
+
+{docstring SeaBed.Deep.Prog.runAt_eq_denoteAt}
 
 The evaluator runs the shallow `Mem` unchanged: a memory is a chain of
 closures, and a load walks the stores before it. This is fast enough. On the
