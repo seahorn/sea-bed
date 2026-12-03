@@ -219,6 +219,46 @@ def siteOf (op : Op) : GenM Nat := do
   | some s => return s.toNat
   | none => problem s!"{op.name} without a site"; return 0
 
+/-- The `ctx` attribute of a site op (sea-unroll's copies, `ctx = [3 : i64,
+0 : i64]`): the iteration indices it reads at, outermost first. None
+without the attribute or for `ctx = []`, which is the run's context
+outside a loop; a malformed one is a problem. -/
+def ctxOf (op : Op) : GenM (Option (List Nat)) := do
+  match op.attr? "ctx" with
+  | none => return none
+  | some (.other t) =>
+    let t := t.trimAscii.toString
+    if !(t.startsWith "[" && t.endsWith "]") then
+      problem s!"{op.name}: ctx is not a list of indices"; return none
+    let body := ((t.drop 1).dropEnd 1).toString.trimAscii.toString
+    if body.isEmpty then return none
+    let mut c : List Nat := []
+    for e in body.splitOn "," do
+      let n := ((e.splitOn ":")[0]!).trimAscii.toString
+      match n.toNat? with
+      | some k => c := c ++ [k]
+      | none => problem s!"{op.name}: ctx is not a list of indices"; return none
+    return some c
+  | some _ => problem s!"{op.name}: ctx is not a list of indices"; return none
+
+/-- A context as a Lean literal, `[.iter 3, .iter 0]`. -/
+def ctxLit (c : List Nat) : String :=
+  "[" ++ ", ".intercalate (c.map fun k => s!".iter {k}") ++ "]"
+
+/-- The computation `e` of a site op, read at the op's own context if it
+has one (`Sea.atCtx`). -/
+def atOwnCtx (op : Op) (e : String) : GenM String := do
+  match ← ctxOf op with
+  | some c => return s!"Sea.atCtx {ctxLit c} ({e})"
+  | none => return e
+
+/-- An object-making op with a `ctx` attribute: sea-run names its object
+by the site and the context (`stack.1.3`), and sea-bed's objects
+(`ObjId.mk`) have no context. -/
+def noObjCtx (op : Op) : GenM Unit := do
+  if op.hasAttr "ctx" then
+    problem s!"{op.name} with a ctx (sea-run names its object by site and context; sea-bed's objects have no context)"
+
 /-- The statement of one non-terminator op. -/
 def opStmt (op : Op) : GenM Stmt := do
   let a (i : Nat) : String := valName (op.operands[i]?.getD "?")
@@ -277,8 +317,8 @@ def opStmt (op : Op) : GenM Stmt := do
     return .pure x lty s!"{a 0}.extractLsb' {low} {w}"
   | "sea.nondet" =>
     let s ← siteOf op
-    if isBool then return .bind x lty s!"Sea.nondetBool {s}"
-    return .bind x lty s!"Sea.nondet {← intWidth rty name} {s}"
+    if isBool then return .bind x lty (← atOwnCtx op s!"Sea.nondetBool {s}")
+    return .bind x lty (← atOwnCtx op s!"Sea.nondet {← intWidth rty name} {s}")
   | "sea.assume" => return .assume (a 0)
   | "sea.assert" =>
     let k := (← get).asserts
@@ -316,7 +356,7 @@ def opStmt (op : Op) : GenM Stmt := do
     return .bind x lty s!"Sea.ptrCmp .{p} {a 0} {a 1}"
   | "sea.ptr.dereferenceable" =>
     return .bind x lty s!"Sea.ptrDeref {a 0} {← asU64 (o 1)}"
-  | "sea.ptr.nondet" => return .bind x lty s!"Sea.ptrNondet {← siteOf op}"
+  | "sea.ptr.nondet" => noObjCtx op; return .bind x lty s!"Sea.ptrNondet {← siteOf op}"
   | "sea.ptr.to_int" =>
     if rty != .int 64 then problem s!"sea.ptr.to_int to {rty}"
     return .bind x lty s!"Sea.ptrToInt {a 0}"
@@ -333,9 +373,11 @@ def opStmt (op : Op) : GenM Stmt := do
     let some (.sym n) := op.attr? "name"
       | problem "sea.func_addr without a symbol name"; return .eff ""
     return .bind x lty s!"Sea.funcAddr {repr n}"
-  | "sea.alloca" => return .bind x lty s!"Sea.alloca {← asU64 (o 0)} {← siteOf op}"
-  | "sea.malloc" => return .bind x lty s!"Sea.malloc {← asU64 (o 0)} {← siteOf op}"
-  | "sea.mem.nondet" => return .bind x lty s!"Sea.memNondet {← siteOf op}"
+  | "sea.alloca" =>
+    noObjCtx op; return .bind x lty s!"Sea.alloca {← asU64 (o 0)} {← siteOf op}"
+  | "sea.malloc" =>
+    noObjCtx op; return .bind x lty s!"Sea.malloc {← asU64 (o 0)} {← siteOf op}"
+  | "sea.mem.nondet" => return .bind x lty (← atOwnCtx op s!"Sea.memNondet {← siteOf op}")
   | "sea.load" =>
     match rty with
     | .ptr 64 => return .bind x lty s!"Sea.loadPtr {a 0} {a 1}"
@@ -363,7 +405,8 @@ def opStmt (op : Op) : GenM Stmt := do
     return .bind x lty s!"Sea.memmove {a 0} {a 1} {a 2} {a 3} {← asU64 (o 4)}{trackedArg op}"
   | "sea.memhavoc" =>
     needInplace op
-    return .bind x lty s!"Sea.memhavoc {← siteOf op} {a 0} {a 1} {← asU64 (o 2)}{trackedArg op}"
+    return .bind x lty
+      (← atOwnCtx op s!"Sea.memhavoc {← siteOf op} {a 0} {a 1} {← asU64 (o 2)}{trackedArg op}")
   | "sea.mem.is_modified" => return .pure x lty s!"{a 0}.isModified {a 1}"
   | "sea.mem.reset_modified" =>
     needInplace op
@@ -693,6 +736,8 @@ def genProgram (p : Program) (modName : String) (trace : Bool := false) (split :
     (tailClosure : Bool := false) (loopFuel : Nat := 1000000) : GenResult := Id.run do
   let flat := flatten p
   let hasLoops := !flat.loops.isEmpty
+  -- a site with a context of its own reads under `Sea.atCtx`
+  let hasCtx := flat.regions.any fun r => r.blocks.any fun b => b.ops.any (·.hasAttr "ctx")
   let fuelArgs : Array String := if hasLoops then #["fuel"] else #[]
   let act : GenM (Option String × Nat × Nat) := do
     for m in flat.problems do problem m
@@ -795,6 +840,8 @@ def genProgram (p : Program) (modName : String) (trace : Bool := false) (split :
         for op in b.ops do
           if inBody && forbiddenInLoop.contains op.name then
             problem s!"{op.name} in a sea.loop body (sea-mlir refuses it: a loop body creates no object and does not end the run)"
+          if inBody && op.hasAttr "ctx" then
+            problem s!"{op.name} with a ctx in a sea.loop body (sea-mlir's verifier refuses it: the context of a body site is computed when it runs)"
         for op in b.ops.pop do
           let st ← opStmt op
           ss := ss.push (if trace then st.traced (locText op.loc) else st)
@@ -993,7 +1040,7 @@ def genProgram (p : Program) (modName : String) (trace : Bool := false) (split :
       "import SeaBed.Shallow.Blocks",
       "import SeaBed.Shallow.Ops",
       "import SeaBed.Shallow.MemOps"] ++
-      (if hasLoops then #["import SeaBed.Shallow.Loop"] else #[]) ++ #[
+      (if hasLoops || hasCtx then #["import SeaBed.Shallow.Loop"] else #[]) ++ #[
       "import SeaBed.Deep.Inputs"] ++
       (if trace then #["import SeaBed.Deep.Trace"] else #[]) ++ #[
       "",

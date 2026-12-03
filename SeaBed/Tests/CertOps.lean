@@ -155,7 +155,9 @@ example : Eff.A = effProg := rfl
 #print axioms Eff.cert
 
 -- Every constructor of `PureOp` and `EffOp` occurs in a certified test
--- program (here or in `SeaBed.Tests.Cert`), and every step and conversion
+-- program (here or in `SeaBed.Tests.Cert`), except the sites with a
+-- context of their own, which the certificate commands refuse
+-- (`SeaBed.Tests.DeepLoops`), and every step and conversion
 -- lemma (`Cert.S.*`, `Cert.U64.*`, `Cert.I64.*`) in the proof of a test
 -- certificate.
 open Lean Meta in
@@ -174,6 +176,8 @@ run_meta do
   for ind in [``PureOp, ``EffOp] do
     let .inductInfo iv ← getConstInfo ind | throwError "{ind} is not an inductive"
     for c in iv.ctors do
+      if [``EffOp.nondetAt, ``EffOp.nondetBoolAt, ``EffOp.memNondetAt,
+          ``EffOp.memhavocAt].contains c then continue
       unless ops.contains c do throwError "the test programs do not use {c}"
   -- the step lemmas in the proofs: the chunk theorems `s<c>`
   let mut lems : NameSet := {}

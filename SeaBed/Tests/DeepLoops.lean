@@ -6,6 +6,8 @@ import SeaBed.Deep.Check
 import SeaBed.Deep.Inputs
 import SeaBed.Deep.KernelRfl
 import SeaBed.Deep.GenGuard
+import SeaBed.Deep.CertElab
+import SeaBed.Deep.CertMultiElab
 
 /-!
 # `sea.loop` in the deep embedding, against the generator and sea-run
@@ -1165,6 +1167,122 @@ theorem forever_denote_gen : foreverCore.denoteAt = GenForever.bb0 := by kernel_
 -- as sea-run logs it there
 #guard (traceAtFuel 6 foreverCore Oracle.zero).1.size == 1 + 6 * 3 + 1
 
+/-! ## Sites with a context of their own
+
+A site op may carry a context (`ctx`, which sea-unroll gives the copies
+it makes): sea-run reads it at that context instead of the run's
+(`siteCtxOf`). Outside a loop body the run's context is `[]`, so the op
+reads under `Sea.atCtx` of its context: `sea.nondet` (integer and
+`i1`), `sea.mem.nondet` (its cells) and `sea.memhavoc` (the cells it
+havocs). The input gives site 7 a value in every context, another in
+`[]` and another in `[3]`, and the memories' cells at their contexts. -/
+
+def ctxsText : String := "\"builtin.module\"() ({
+  \"sea.program\"() <{sym_name = \"ctxs\"}> ({
+    %0 = \"sea.nondet\"() <{callee = \"v\", ctx = [3], site = 7 : i64}> : () -> i8
+    %1 = \"sea.nondet\"() <{callee = \"v\", site = 7 : i64}> : () -> i8
+    %2 = \"sea.nondet\"() <{callee = \"b\", ctx = [1, 2], site = 8 : i64}> : () -> i1
+    %3 = \"sea.const\"() <{value = 4 : i64}> : () -> i64
+    %4 = \"sea.alloca\"(%3) <{align = 1 : i64, site = 1 : i64}> : (i64) -> !sea.ptr<64>
+    %5 = \"sea.mem.nondet\"() <{ctx = [2], name = \"m\", site = 2 : i64}> : () -> !sea.mem<!sea.ptr<64>, i8>
+    %6 = \"sea.load\"(%5, %4) : (!sea.mem<!sea.ptr<64>, i8>, !sea.ptr<64>) -> i8
+    %7 = \"sea.const\"() <{value = 2 : i64}> : () -> i64
+    %8 = \"sea.memhavoc\"(%5, %4, %7) <{ctx = [0, 1], inplace, site = 5 : i64}> : (!sea.mem<!sea.ptr<64>, i8>, !sea.ptr<64>, i64) -> !sea.mem<!sea.ptr<64>, i8>
+    %9 = \"sea.const\"() <{value = 1 : i64}> : () -> i64
+    %10 = \"sea.ptr.add\"(%4, %9) : (!sea.ptr<64>, i64) -> !sea.ptr<64>
+    %11 = \"sea.load\"(%8, %10) : (!sea.mem<!sea.ptr<64>, i8>, !sea.ptr<64>) -> i8
+    %12 = \"sea.add\"(%0, %1) : (i8, i8) -> i8
+    %13 = \"sea.add\"(%12, %6) : (i8, i8) -> i8
+    %14 = \"sea.add\"(%13, %11) : (i8, i8) -> i8
+    %15 = \"sea.const\"() <{value = 16 : i8}> : () -> i8
+    %16 = \"sea.icmp\"(%14, %15) <{predicate = 1 : i64}> : (i8, i8) -> i1
+    %17 = \"sea.or\"(%16, %2) : (i1, i1) -> i1
+    \"sea.assert\"(%17) : (i1) -> ()
+    \"sea.halt\"() : () -> ()
+  }) : () -> ()
+}) : () -> ()"
+
+def ctxsCore : Prog :=
+  { slots := 18,
+    blocks := #[{ params := [],
+                  observe := [],
+                  body := [Instr.eff (some 0) (EffOp.nondetAt [3] 8 7) [] true "3:10",
+                           Instr.eff (some 1) (EffOp.nondet 8 7) [] true "4:10",
+                           Instr.eff (some 2) (EffOp.nondetBoolAt [1, 2] 8) [] true "5:10",
+                           Instr.pure 3 (PureOp.const (Val.bv 64 4#64)) [] true "6:10",
+                           Instr.eff (some 4) (EffOp.alloca 1) [3] true "7:10",
+                           Instr.eff (some 5) (EffOp.memNondetAt [2] 2) [] false "8:10",
+                           Instr.eff (some 6) (EffOp.load 1) [5, 4] true "9:10",
+                           Instr.pure 7 (PureOp.const (Val.bv 64 2#64)) [] true "10:10",
+                           Instr.eff (some 8) (EffOp.memhavocAt [0, 1] 5 false) [5, 4, 7] false "11:10",
+                           Instr.pure 9 (PureOp.const (Val.bv 64 1#64)) [] true "12:10",
+                           Instr.pure 10 (PureOp.ptrAdd) [4, 9] true "13:11",
+                           Instr.eff (some 11) (EffOp.load 1) [8, 10] true "14:11",
+                           Instr.pure 12 (PureOp.bin (BinK.add) 8) [0, 1] true "15:11",
+                           Instr.pure 13 (PureOp.bin (BinK.add) 8) [12, 6] true "16:11",
+                           Instr.pure 14 (PureOp.bin (BinK.add) 8) [13, 11] true "17:11",
+                           Instr.pure 15 (PureOp.const (Val.bv 8 16#8)) [] true "18:11",
+                           Instr.pure 16 (PureOp.icmp (Sea.Pred.ne) 8) [14, 15] true "19:11",
+                           Instr.pure 17 (PureOp.boolBin (BoolK.or)) [16, 2] true "20:11",
+                           Instr.eff none (EffOp.check 0) [17] false "21:5"],
+                  term := Term.halt "22:5" }] }
+
+#guard checked ctxsText == some ctxsCore
+
+namespace GenCtxs
+
+/-- `^bb0`. -/
+def bb0 : Sea Unit := do
+  let v0 : BitVec 8 ← Sea.atCtx [.iter 3] (Sea.nondet 8 7)
+  let v1 : BitVec 8 ← Sea.nondet 8 7
+  let v2 : Bool ← Sea.atCtx [.iter 1, .iter 2] (Sea.nondetBool 8)
+  let v3 : BitVec 64 := 4#64
+  let v4 : Ptr ← Sea.alloca v3 1
+  let v5 : Mem ← Sea.atCtx [.iter 2] (Sea.memNondet 2)
+  let v6 : BitVec 8 ← Sea.load 1 v5 v4
+  let v7 : BitVec 64 := 2#64
+  let v8 : Mem ← Sea.atCtx [.iter 0, .iter 1] (Sea.memhavoc 5 v5 v4 v7)
+  let v9 : BitVec 64 := 1#64
+  let v10 : Ptr := v4.add v9
+  let v11 : BitVec 8 ← Sea.load 1 v8 v10
+  let v12 : BitVec 8 := v0 + v1
+  let v13 : BitVec 8 := v12 + v6
+  let v14 : BitVec 8 := v13 + v11
+  let v15 : BitVec 8 := 16#8
+  let v16 : Bool := v14 != v15
+  let v17 : Bool := v16 || v2
+  Sea.check 0 v17
+  pure ()
+
+end GenCtxs
+
+#guard_generated ctxsText in GenCtxs
+
+theorem ctxs_denote_gen : ctxsCore.denote = GenCtxs.bb0 := by kernel_rfl
+
+-- sea-run --missing=zero --trace
+#guard traceAt ctxsCore Oracle.zero ==
+  (#["3:10 = 0", "4:10 = 0", "5:10 = 0", "6:10 = 4", "7:10 = &stack.1[0]", "9:10 = 0",
+    "10:10 = 2", "12:10 = 1", "13:11 = &stack.1[1]", "14:11 = 0", "15:11 = 0", "16:11 = 0",
+    "17:11 = 0", "18:11 = 16", "19:11 = 1", "20:11 = 1"],
+   "22:5", "halted")
+
+-- sea-run --missing=zero --trace --input-file (the text below)
+#guard traceAt ctxsCore (oracleOf "7@[3]=5
+7=9
+7@[]=1
+8=1
+8@[1,2]=0
+2@[2]@stack.1+0=4
+2@stack.1+0=100
+5@[0,1]@stack.1+1=6
+5@stack.1+1=50
+") ==
+  (#["3:10 = 5", "4:10 = 1", "5:10 = 0", "6:10 = 4", "7:10 = &stack.1[0]", "9:10 = 4",
+    "10:10 = 2", "12:10 = 1", "13:11 = &stack.1[1]", "14:11 = 6", "15:11 = 6", "16:11 = 10",
+    "17:11 = 16", "18:11 = 16", "19:11 = 0", "20:11 = 0"],
+   "21:5", "assert-failed")
+
 /-! ## The checker's refusals
 
 A loop body makes no object (`sea.alloca`, `sea.malloc`,
@@ -1202,9 +1320,47 @@ def withBody (body : String) : String := "\"builtin.module\"() ({
     ^bb1:
       \"sea.br\"()[^bb0] : () -> ()")).any (·.startsWith "a loop through block")
 
+-- a site with a context in a body: sea-mlir's verifier refuses it
+#guard (problems (withBody "    ^bb0:
+      %0 = \"sea.nondet\"() <{callee = \"v\", ctx = [3], site = 7 : i64}> : () -> i8
+      \"sea.loop.next\"() : () -> ()")).any (·.startsWith "sea.nondet with a ctx in a sea.loop body")
+
+-- an object-making op with a context: sea-run names its object `stack.1.3`,
+-- and sea-bed's objects have no context
+#guard (problems "\"builtin.module\"() ({
+  \"sea.program\"() <{sym_name = \"a\"}> ({
+    %0 = \"sea.const\"() <{value = 4 : i64}> : () -> i64
+    %1 = \"sea.alloca\"(%0) <{align = 1 : i64, ctx = [3], site = 1 : i64}> : (i64) -> !sea.ptr<64>
+    \"sea.halt\"() : () -> ()
+  }) : () -> ()
+}) : () -> ()").any (·.startsWith "sea.alloca with a ctx")
+
 #guard !(problems (withBody "    ^bb0:
       %0 = \"sea.const\"() <{value = 1 : i64}> : () -> i64
       \"sea.loop.next\"(%0) : (i64) -> ()")).isEmpty
+
+/-! ## The certificates refuse loops and sites with a context
+
+The certificate commands cover loop-free programs whose sites read at the
+run's context; they say so instead of failing in the proof. -/
+
+/-- error: sea_cert: the program has a sea.loop; certificates cover loop-free programs -/
+#guard_msgs in
+sea_cert_multi_prog SeaBed.Tests.DeepLoops.CertSingle singleCore
+
+-- a loop program has more than one block (its body's), which `sea_cert_prog`
+-- refuses first
+/-- error: sea_cert: one block only (multi-block is not covered) -/
+#guard_msgs in
+sea_cert_prog SeaBed.Tests.DeepLoops.CertSingleOne singleCore
+
+/-- error: sea_cert: the program has a site with a ctx attribute; certificates cover sites read at the run's context -/
+#guard_msgs in
+sea_cert_prog SeaBed.Tests.DeepLoops.CertCtxs ctxsCore
+
+/-- error: sea_cert: the program has a site with a ctx attribute; certificates cover sites read at the run's context -/
+#guard_msgs in
+sea_cert_multi_prog SeaBed.Tests.DeepLoops.CertCtxsMulti ctxsCore
 
 /-! ## Inputs with contexts
 

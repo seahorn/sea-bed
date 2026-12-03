@@ -461,6 +461,8 @@ else about `<ns>.A`. -/
 def certifyProg (ns : Name) (p : Prog) (userTerm : Option Expr := none) : CommandElabM Unit := do
   if p.blocks.any (!·.loopFree) then
     throwError "sea_cert: the program has a sea.loop; certificates cover loop-free programs"
+  if p.blocks.any (·.body.any fun | .eff _ op _ _ _ => op.ownCtx | _ => false) then
+    throwError "sea_cert: the program has a site with a ctx attribute; certificates cover sites read at the run's context"
   let K := max 1 (sea_cert.chunk.get (← getOptions))
   let stats ← liftTermElabM <| withTheReader Core.Context (fun ctx => { ctx with maxHeartbeats := 0 }) do
     let tStart ← IO.monoMsNow

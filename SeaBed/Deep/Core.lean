@@ -349,7 +349,21 @@ inductive EffOp where
   | memset (tracked : Bool)
   | memmove (tracked : Bool)
   | memhavoc (site : Nat) (tracked : Bool)
+  /-- A site with a context of its own (an op's `ctx` attribute, which
+  sea-unroll gives its copies): `sea.nondet`, `sea.mem.nondet` or
+  `sea.memhavoc` read at the iteration indices `c`, outermost first,
+  instead of at the run's context. The checker takes it only outside a
+  `sea.loop` body, where the run's context is `[]`. -/
+  | nondetAt (c : List Nat) (w site : Nat)
+  | nondetBoolAt (c : List Nat) (site : Nat)
+  | memNondetAt (c : List Nat) (site : Nat)
+  | memhavocAt (c : List Nat) (site : Nat) (tracked : Bool)
   deriving Repr, BEq
+
+/-- Whether the op is a site with a context of its own (`nondetAt`, ...). -/
+def EffOp.ownCtx : EffOp → Bool
+  | .nondetAt .. | .nondetBoolAt .. | .memNondetAt .. | .memhavocAt .. => true
+  | _ => false
 
 /-- Lift a result of an operand test into `Sea`. -/
 @[inline] def liftE (x : Except Outcome α) : Sea α := fun _ t =>
@@ -412,6 +426,15 @@ def EffOp.denote (op : EffOp) (args : List Val) (k : Val → Sea β) : Sea β :=
     k (.mem x)
   | .memhavoc site tracked, [m, p, n] => do
     let x ← Sea.memhavoc site (← liftE m.getMem) (← liftE p.getPtr) (← liftE n.getU64) tracked
+    k (.mem x)
+  | .nondetAt c w site, [] => do let x ← Sea.atCtx (c.map .iter) (Sea.nondet w site); k (.bv w x)
+  | .nondetBoolAt c site, [] => do
+    let x ← Sea.atCtx (c.map .iter) (Sea.nondetBool site); k (.bool x)
+  | .memNondetAt c site, [] => do
+    let x ← Sea.atCtx (c.map .iter) (Sea.memNondet site); k (.mem x)
+  | .memhavocAt c site tracked, [m, p, n] => do
+    let x ← Sea.atCtx (c.map .iter)
+      (Sea.memhavoc site (← liftE m.getMem) (← liftE p.getPtr) (← liftE n.getU64) tracked)
     k (.mem x)
   | _, _ => throw .stuck
 

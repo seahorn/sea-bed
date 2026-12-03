@@ -45,6 +45,20 @@ outside a body. A body makes no object and does not end the run: an
 `sea.segment`, `sea.halt` or `sea.unreachable` in a body is reported, as
 sea-mlir's verifier refuses it.
 
+A site op with a `ctx` attribute (sea-unroll's copies) reads at that
+context, as sea-run does (`EffOp.nondetAt`, `nondetBoolAt`,
+`memNondetAt`, `memhavocAt`); in a loop body sea-mlir's verifier refuses
+it, and so does the checker. An `alloca`, `malloc` or `ptr.nondet` with a
+`ctx` is refused: sea-run names its object by site and context
+(`stack.1.3`), and sea-bed's objects have no context.
+
+The checker accepts some programs that sea-mlir's verifier rejects: it
+does not check the memory-version rules of `sea.loop.next` and
+`sea.loop.exit` (they pass the last version of each chain) or that a
+loop input is not consumed in the body. With functional memory these
+programs still have a meaning; that is over-acceptance, not a difference
+from sea-run on the programs both accept.
+
 A program it accepts does not reach the `stuck` cases of the denotation
 for a wrong kind of operand, an unwritten slot, or a block out of
 range; the denotation keeps them, so that a checker bug shows up as
@@ -177,8 +191,10 @@ def decodeOp (op : Op) : GenM Decoded := do
     return .pure (.extract s low.toNat w)
   | "sea.nondet" =>
     let s ← siteOf op
-    if isBool then return .eff (.nondetBool s)
-    return .eff (.nondet (← intWidth rty name) s)
+    let c ← ctxOf op
+    if isBool then return .eff (match c with | some c => .nondetBoolAt c s | none => .nondetBool s)
+    let w ← intWidth rty name
+    return .eff (match c with | some c => .nondetAt c w s | none => .nondet w s)
   | "sea.assume" => return .eff .assume
   | "sea.assert" =>
     let k := (← get).asserts
@@ -207,7 +223,7 @@ def decodeOp (op : Op) : GenM Decoded := do
     if p == "ne" then return .pure .ptrNe
     return .eff (.ptrCmp (predOf p))
   | "sea.ptr.dereferenceable" => checkU64 (o 1); return .eff .ptrDeref
-  | "sea.ptr.nondet" => return .eff (.ptrNondet (← siteOf op))
+  | "sea.ptr.nondet" => noObjCtx op; return .eff (.ptrNondet (← siteOf op))
   | "sea.ptr.to_int" =>
     if rty != .int 64 then problem s!"sea.ptr.to_int to {rty}"
     return .eff .ptrToInt
@@ -226,9 +242,11 @@ def decodeOp (op : Op) : GenM Decoded := do
     let some (.sym n) := op.attr? "name"
       | problem "sea.func_addr without a symbol name"; return .none
     return .eff (.funcAddr n)
-  | "sea.alloca" => checkU64 (o 0); return .eff (.alloca (← siteOf op))
-  | "sea.malloc" => checkU64 (o 0); return .eff (.malloc (← siteOf op))
-  | "sea.mem.nondet" => return .eff (.memNondet (← siteOf op))
+  | "sea.alloca" => checkU64 (o 0); noObjCtx op; return .eff (.alloca (← siteOf op))
+  | "sea.malloc" => checkU64 (o 0); noObjCtx op; return .eff (.malloc (← siteOf op))
+  | "sea.mem.nondet" =>
+    let s ← siteOf op
+    return .eff (match ← ctxOf op with | some c => .memNondetAt c s | none => .memNondet s)
   | "sea.load" =>
     match rty with
     | .ptr 64 => return .eff .loadPtr
@@ -257,7 +275,9 @@ def decodeOp (op : Op) : GenM Decoded := do
   | "sea.memhavoc" =>
     needInplace op
     checkU64 (o 2)
-    return .eff (.memhavoc (← siteOf op) (op.hasAttr "tracked"))
+    let s ← siteOf op
+    let tr := op.hasAttr "tracked"
+    return .eff (match ← ctxOf op with | some c => .memhavocAt c s tr | none => .memhavoc s tr)
   | "sea.mem.is_modified" => return .pure .isModified
   | "sea.mem.reset_modified" =>
     needInplace op
@@ -348,6 +368,10 @@ def EffOp.sig : EffOp → List TyP × List Ty
   | .memset _ => ([.is memTy, .is ptrTy, .is (.int 8), .upTo64], [memTy])
   | .memmove _ => ([.is memTy, .is ptrTy, .is memTy, .is ptrTy, .upTo64], [memTy])
   | .memhavoc _ _ => ([.is memTy, .is ptrTy, .upTo64], [memTy])
+  | .nondetAt _ w _ => ([], [.int w])
+  | .nondetBoolAt _ _ => ([], [boolTy])
+  | .memNondetAt _ _ => ([], [memTy])
+  | .memhavocAt _ _ _ => ([.is memTy, .is ptrTy, .upTo64], [memTy])
 
 /-- Check that the operands and results of `op` have the types `ps` and
 `rs`. -/
@@ -518,6 +542,8 @@ def checkProgram (p : Program) : CheckResult := Id.run do
           for op in b.ops do
             if forbiddenInLoop.contains op.name then
               problem s!"{op.name} in a sea.loop body (sea-mlir refuses it: a loop body creates no object and does not end the run)"
+            if op.hasAttr "ctx" then
+              problem s!"{op.name} with a ctx in a sea.loop body (sea-mlir's verifier refuses it: the context of a body site is computed when it runs)"
         let mut body : Array Instr := #[]
         for op in b.ops.pop do
           let d ← decodeOp op

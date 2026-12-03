@@ -169,6 +169,11 @@ def effOpE : EffOp → Expr
   | .memset tracked => mkApp (mkConst ``EffOp.memset) (boolE tracked)
   | .memmove tracked => mkApp (mkConst ``EffOp.memmove) (boolE tracked)
   | .memhavoc site tracked => mkApp2 (mkConst ``EffOp.memhavoc) (nat site) (boolE tracked)
+  | .nondetAt c w site => mkApp3 (mkConst ``EffOp.nondetAt) (listNatE c) (nat w) (nat site)
+  | .nondetBoolAt c site => mkApp2 (mkConst ``EffOp.nondetBoolAt) (listNatE c) (nat site)
+  | .memNondetAt c site => mkApp2 (mkConst ``EffOp.memNondetAt) (listNatE c) (nat site)
+  | .memhavocAt c site tracked =>
+    mkApp3 (mkConst ``EffOp.memhavocAt) (listNatE c) (nat site) (boolE tracked)
 
 def optNatE : Option Nat → Expr
   | some d => mkApp2 (mkConst ``Option.some [u0]) natT (nat d)

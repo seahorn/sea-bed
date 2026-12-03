@@ -6,12 +6,12 @@ import SeaBed.Deep.Passive
 /-!
 # The passive form has the meaning of the program
 
-`passivize_sound`: for every resolved program `p`, oracle `o` and table
-`t` on entry,
+`passivize_sound`: for every loop-free resolved program `p`
+(`p.LoopFree`), oracle `o` and table `t` on entry,
 
     (passivize p).outcome o t = (p.denote o t).map (·.1)
 
-with no hypothesis on `p` (no typing, no SSA form). The proof runs
+with no typing or SSA hypothesis on `p`. The proof runs
 against the evaluator (`Prog.run_eq_denote`).
 
 ## The parts
