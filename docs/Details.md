@@ -49,17 +49,27 @@ memory-safety violations are outcomes, not assumptions.
   loops extend the context. `Sea.loop fuel` runs at most `fuel` iterations
   and is cut as `blocked`; the loop is safe when it is safe at every fuel
   (partial correctness). `Sea.loopSafe_of_inductive` proves a loop safe
-  from an inductive invariant, without a havoc. `Sea.summary` replaces the
-  loop by an invariant: assert it, havoc the state under `[.summary]`,
-  assume it, run one iteration there, assert it after `next` and block.
+  from an inductive invariant, without a havoc. `Sea.summaryPost` replaces
+  the loop by an invariant and optional exit postconditions (sea-mlir's
+  `Post_j`): assert the invariant, havoc the state under `[.summary]`,
+  assume it, run one iteration there, assert it after `next` and block;
+  at an exit with a postcondition, assert it of the exit (over the inputs,
+  the initial state and the exit values), havoc a fresh exit at the same
+  exit, assume the postcondition of it and continue with it. An exit
+  without one continues with the exit the iteration computes;
+  `Sea.summary` is the summary without postconditions.
   `Sea.Refines D p q` (every exit or violation of `p` is covered by `q` on
   an oracle that differs only on the keys `D`) transfers safety and is
-  preserved by bind, `atCtx` and the loop; `Sea.summary_refines` makes the
-  summary an instance, with the keys the havoc and the body read under
-  `[.summary]`. Hypotheses: the body creates no objects
-  (`Sea.KeepsTable`), and the havoc reaches every state with the
-  invariant without changing what the body reads (`Sea.HavocsFrom`, from
-  footprints by `Sea.havocsFrom_of_footprints`). Loops in sequence and
+  preserved by bind, `atCtx` and the loop; `Sea.summaryPost_refines` (and
+  `Sea.summary_refines` without postconditions) makes the summary an
+  instance, with the keys the havocs and the body read under
+  `[.summary]`. The Step and Exit obligations are not hypotheses: where
+  one fails, an assert of the summary fails. Hypotheses: the body creates
+  no objects (`Sea.KeepsTable`), the havoc reaches every state with the
+  invariant and the exit havoc every exit with the postcondition, without
+  changing what the body reads (`Sea.HavocsFromPost`, from footprints by
+  `Sea.havocsFromPost_of_footprints`; `Sea.HavocsFrom` without
+  postconditions). Loops in sequence and
   nested loops compose when their summaries use sites of their own. A
   carried memory is havocked whole by `sea.mem.nondet`, so the invariant
   must say it has no pointer pieces and no tracked marks (`Clean` in the
@@ -71,14 +81,17 @@ memory-safety violations are outcomes, not assumptions.
   this meaning (below, "Loops").
 - `SeaBed/Examples/CountLoop.lean`: a counting loop whose body reads a
   nondet bit per iteration, proved safe at every fuel through its summary
-  with the invariant `i ≤ n`; two such loops in sequence; and the loop
-  nested in an outer loop, summarized inside the outer body.
+  with the invariant `i ≤ n`, and again through a summary whose exit
+  postcondition `s0 ≤ i ∧ i = n` gives the assert after the loop; two such loops
+  in sequence; and the loop nested in an outer loop, summarized inside
+  the outer body.
 - `SeaBed/Examples/MemsetLoop.lean`: a loop with a memory in its state,
   zeroing 16 bytes of a fresh object, proved safe through its summary; the
   invariant keeps the memory of plain bytes, which `sea.mem.nondet` can
   havoc.
 - `SeaBed/Tests/Loop.lean`: the contexts each iteration reads, the fuel
-  cut, a buggy loop that fails in the original and in its summary, and the
+  cut, a buggy loop that fails in the original and in its summary, a
+  wrong exit postcondition that fails the summary's assert, and the
   axioms of the main theorems.
 - `SeaBed/Examples/StoreLoad.lean`: two programs (an i64 and i32 store with an
   i64 load back; an i32 store with an i8 load from inside it), each run with
