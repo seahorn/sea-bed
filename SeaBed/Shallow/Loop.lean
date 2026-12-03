@@ -8,9 +8,10 @@ import SeaBed.Shallow.Monad
 
 This module gives the meaning of sea-mlir's planned `sea.loop` op in the
 shallow embedding, and proves that a loop summary with an invariant is
-sound. The op is described in sea-mlir's design note PureLoops.md
-(section 1, "Semantics", and "Formal semantics and summaries"); sea-mlir
-has not implemented it yet, and the deep embedding does not parse it.
+sound and composes. The op is described in sea-mlir's design note
+PureLoops.md (section 1, "Semantics", and "Formal semantics and
+summaries"); sea-mlir has not implemented it yet, and the deep embedding
+does not parse it.
 
 ## The loop
 
@@ -20,27 +21,26 @@ is a function `body : X → S → Sea (LoopStep S E)`: one iteration ends with
 `next s'` (`sea.loop.next`) or leaves with `exit e` (`sea.loop.exit j v`;
 `E` holds the exit index `j` and its values `v`, for example as a sum
 type). The body may assert, assume and read nondet values; it creates no
-objects (see "The object table" below).
+objects (`Sea.KeepsTable`).
 
 Iteration `n` runs under `Sea.atCtx [.iter n]`: the body sees the oracle
 shifted by the context entry `iter n`, so every site it reads is read at
 the loop's context followed by `iter n`, and a loop nested in the body
 extends the context once more. This is sea-run's `runCtx` and sea-unroll's
-copy naming (PureLoops.md, section 4). A context is relative: a loop at
-the top of a program has context `[]`, and the body of a loop at context
-`c` runs at `c ++ [.iter n]` because it runs on an oracle already shifted
-by `c`.
+copy naming (PureLoops.md, sections 1 and 3). A context is relative: a
+loop at the top of a program has context `[]`, and the body of a loop at
+context `c` runs at `c ++ [.iter n]` because it runs on an oracle already
+shifted by `c`.
 
 `Sea.loopFrom body x fuel n s` is the loop L_fuel of the design note: at
 most `fuel` iterations, from iteration `n` in state `s`. A run that needs
 more iterations is cut and ends as `blocked`, the cut of an unrolled
 program. `blocked` is benign, and partial correctness is what safety
 means, so the loop is safe when `Sea.loop fuel` is safe for every fuel
-(`Sea.LoopSafe`). Its other outcomes do not depend on the fuel once it is
-large enough (`Sea.loopFrom_fuel_mono`), and they are the outcomes of the
-least fixpoint of section 1 of the design note (`Sea.LoopReaches`).
-`stuck` keeps its meaning (a run that sea-run cannot reach); running out
-of fuel is not `stuck`.
+(`Sea.LoopSafe`). Its other outcomes do not change once the fuel is
+large enough (`Sea.loopFrom_fuel_mono`): they are the outcomes of the
+least fixpoint of the design note. `stuck` keeps its meaning (a run that
+sea-run cannot reach); running out of fuel is not `stuck`.
 
 ## The context-relative oracle
 
@@ -51,14 +51,22 @@ therefore reads only keys under its iteration's context, by construction
 and without a hypothesis. This is what lets one iteration at the context
 `[.summary]` stand for every iteration `[.iter n]`.
 
+## Safety from an invariant
+
+`Sea.loopSafe_of_inductive` is the relational form: if `inv x s0` holds
+and every iteration from a state with the invariant, on every oracle view,
+has no violation and keeps the invariant (`Sea.Inductive`), the loop is
+safe. It needs no havoc. It says nothing about the exits, so the code
+after the loop gets nothing from it; the summary below does.
+
 ## The summary
 
 Given an invariant `inv : X → S → Prop` (pure: it cannot fail) and a
-havoc `havoc : Sea S` of the state, `Sea.summary` is the summarized
+havoc `havoc : X → Sea S` of the state, `Sea.summary` is the summarized
 program of the design note:
 
     assert inv x s0
-    under [.summary]:  s := havoc;  assume inv x s
+    under [.summary]:  s := havoc x;  assume inv x s
                        one iteration of the body:
                          next s'  -> assert inv x s'; block
                          exit e   -> continue with e
@@ -66,68 +74,139 @@ program of the design note:
 The asserts carry the label `site`. `Post_j` contracts are not modelled:
 an exit continues with the value the summarized iteration computes.
 
-Two hypotheses tie the havoc and the body to the theorem:
+The havoc hypothesis, `Sea.HavocsFrom inv havoc body K`, asks the havoc to
+reach every state *with the invariant*, by changing only the keys `K` of
+an oracle view, while the body sees what it would see on any given view.
+`Sea.havocsFrom_of_footprints` gives it when the body reads only keys
+`Kb`, the havoc only keys `Kh`, the two are disjoint, and the havoc can
+produce every state with the invariant. Restricting to the invariant's
+states is what makes memory states possible: `sea.mem.nondet` makes only
+memories of plain bytes that no tracked update wrote, and the invariant
+can say that the loop's memories are of that kind
+(`SeaBed.Examples.MemsetLoop`). A pointer state should go the same way,
+with the invariant fixing its object and the havoc taking the object from
+the inputs; no example shows it yet.
 
-* `Sea.KeepsTable` for the body: an iteration that does not fail returns
-  the object table it started with. This is the design note's first-slice
-  rule (no `sea.alloca`, `sea.malloc` or `sea.ptr.nondet` in the body),
-  the frame the theorem needs.
-* `Sea.Havocs havoc body`: for every oracle view and state `s` there is a
-  view on which `havoc` returns `s`, and on which the body runs exactly as
-  on the first. In sea-mlir the havoc reads at sites of its own (D6), which
-  the body does not read; here that is what the hypothesis asks.
+## Refinement
 
-## The theorem
+`Sea.Refines D p q` says that `q` covers `p`: every run of `p` that ends
+in an exit or a violation (any outcome but `blocked`) has a run of `q`
+from the same object table that reaches the same outcome or a violation,
+on an oracle that differs from `p`'s only on the keys of `D`. It transfers
+safety from `q` to `p` (`Sea.Refines.safe`) and is preserved by
 
-`Sea.summary_simulates`: every run of `Sea.loop fuel body x s0` on oracle
-`o` that ends in an exit or a violation (any outcome but `blocked`) has a
-counterpart run of the summary on an oracle `o.graft .summary v`, which
-agrees with `o` on every key outside the `[.summary]` subtree. The view
-`v` under `[.summary]` runs the body as `o` shifted by `[.iter n]` for
-some iteration `n`. The counterpart reaches the same outcome (object
-table included), or fails one of the summary's own invariant asserts.
-With the invariant's initiation and consecution as hypotheses, it reaches
-the same outcome (`Sea.summary_simulates_of_inductive`).
+* bind (`Sea.Refines.bind`), when the witness keys of each side are keys
+  the refining program of the other side does not read (`Sea.Ignores`);
+* a context (`Sea.Refines.atCtx`): the keys move under it;
+* the loop (`Sea.Refines.loop`): a refinement of every iteration's body
+  is one of the loop, with the keys under every `[.iter n]`.
 
-Safety follows: `Sea.loopSafe_of_summary` for the loop alone and
-`Sea.safe_of_summary_in` for a program `pre; loop; post` whose other parts
-do not read under `[.summary]`. The proofs use only the standard axioms.
+`Sea.summary_refines` is the soundness theorem: the summary refines the
+loop with the keys `K` of `HavocsFrom` under `[.summary]`, and the
+summary reads only those keys (`Sea.summary_dependsOn`). So two loops in
+sequence, each summarized with havoc and body sites of its own, compose
+by `Refines.bind`; a summarized loop nested in another loop's body
+composes by `Refines.bind` in the body and `Refines.loop` around it, its
+keys being `[.iter j, .summary]` in outer iteration `j`
+(`SeaBed.Examples.CountLoop`). Two summaries that read the same key under
+the same context do not compose: their sites must differ, as they do in a
+sea program, where every op has its own site. The proofs use only the
+standard axioms.
 -/
 
 namespace SeaBed
 
-/-! ## The oracle under a context -/
+/-! ## Sets of oracle keys -/
 
-/-- The oracle that reads `v` under the context entry `e` and `o`
-everywhere else: key `(e :: c, site)` is key `(c, site)` of `v`. -/
-def Oracle.graft (o : Oracle) (e : CtxEntry) (v : Oracle) : Oracle where
-  scalarAt c := match c with
-    | e' :: c' => if e' = e then v.scalarAt c' else o.scalarAt (e' :: c')
-    | [] => o.scalarAt []
-  cellAt c := match c with
-    | e' :: c' => if e' = e then v.cellAt c' else o.cellAt (e' :: c')
-    | [] => o.cellAt []
+/-- A set of oracle keys, by context and site. A key `(c, site)` stands for
+every value the oracle gives there: the scalars of every width and the
+memory cells. -/
+abbrev Keys := Ctx → Nat → Prop
 
-@[simp] theorem Oracle.graft_shift_self (e : CtxEntry) (v o : Oracle) :
-    (o.graft e v).shift [e] = v := by
-  simp [Oracle.graft, Oracle.shift]
+namespace Keys
 
-theorem Oracle.graft_shift_ne {e e' : CtxEntry} (h : e' ≠ e) (v o : Oracle) :
-    (o.graft e v).shift [e'] = o.shift [e'] := by
-  simp [Oracle.graft, Oracle.shift, h]
+/-- No key. -/
+def none : Keys := fun _ _ => False
 
-/-- `o'` agrees with `o` on every key whose context does not start with
-`e`. -/
-def Oracle.AgreeOff (e : CtxEntry) (o' o : Oracle) : Prop :=
-  ∀ c, c.head? ≠ some e → o'.scalarAt c = o.scalarAt c ∧ o'.cellAt c = o.cellAt c
+/-- The keys of either set. -/
+def union (K L : Keys) : Keys := fun c s => K c s ∨ L c s
 
-theorem Oracle.agreeOff_graft (e : CtxEntry) (v o : Oracle) : (o.graft e v).AgreeOff e o := by
-  intro c hc
-  cases c with
-  | nil => exact ⟨rfl, rfl⟩
-  | cons e' c =>
-    have : e' ≠ e := fun h => hc (by simp [h])
-    simp [Oracle.graft, this]
+/-- The key of `site` at the context `[]`. -/
+def site (n : Nat) : Keys := fun c s => c = [] ∧ s = n
+
+/-- The keys of `K` under the context `d`: `(d ++ c, site)` for every
+`(c, site)` in `K`. -/
+def under (d : Ctx) (K : Keys) : Keys := fun c s => ∃ c', c = d ++ c' ∧ K c' s
+
+/-- The keys of `K` under `[.iter m]`, for every `m ≥ n`: what the
+iterations of a loop from iteration `n` on read when each reads `K`. -/
+def iters (n : Nat) (K : Keys) : Keys :=
+  fun c s => ∃ m, n ≤ m ∧ ∃ c', c = .iter m :: c' ∧ K c' s
+
+end Keys
+
+/-! ## Oracles that agree off a set of keys -/
+
+theorem Oracle.ext' {o o' : Oracle} (h1 : o.scalarAt = o'.scalarAt) (h2 : o.cellAt = o'.cellAt) :
+    o = o' := by
+  cases o; cases o'; simp_all
+
+/-- `o'` agrees with `o` on every key outside `D`. -/
+def Oracle.AgreeOff (D : Keys) (o' o : Oracle) : Prop :=
+  ∀ c s, ¬ D c s → o'.scalarAt c s = o.scalarAt c s ∧ o'.cellAt c s = o.cellAt c s
+
+theorem Oracle.AgreeOff.refl (D : Keys) (o : Oracle) : o.AgreeOff D o :=
+  fun _ _ _ => ⟨rfl, rfl⟩
+
+theorem Oracle.AgreeOff.mono {D D' : Keys} {o' o : Oracle} (h : o'.AgreeOff D o)
+    (hD : ∀ c s, D c s → D' c s) : o'.AgreeOff D' o :=
+  fun c s hc => h c s fun hd => hc (hD c s hd)
+
+theorem Oracle.AgreeOff.eq_of_none {o' o : Oracle} (h : o'.AgreeOff Keys.none o) : o' = o :=
+  Oracle.ext' (funext fun c => funext fun s => (h c s id).1)
+    (funext fun c => funext fun s => (h c s id).2)
+
+theorem Oracle.AgreeOff.shift {D E : Keys} {o' o : Oracle} (h : o'.AgreeOff D o) (d : Ctx)
+    (hD : ∀ c s, D (d ++ c) s → E c s) : (o'.shift d).AgreeOff E (o.shift d) :=
+  fun c s hc => h (d ++ c) s fun hd => hc (hD c s hd)
+
+/-- `v` on the keys of `D`, `o` elsewhere. -/
+noncomputable def Oracle.override (D : Keys) (v o : Oracle) : Oracle :=
+  open Classical in
+  ⟨fun c s => if D c s then v.scalarAt c s else o.scalarAt c s,
+   fun c s => if D c s then v.cellAt c s else o.cellAt c s⟩
+
+theorem Oracle.override_of_mem {D : Keys} {c : Ctx} {s : Nat} (h : D c s) (v o : Oracle) :
+    (Oracle.override D v o).scalarAt c s = v.scalarAt c s ∧
+      (Oracle.override D v o).cellAt c s = v.cellAt c s := by
+  simp [Oracle.override, h]
+
+theorem Oracle.override_of_not_mem {D : Keys} {c : Ctx} {s : Nat} (h : ¬ D c s) (v o : Oracle) :
+    (Oracle.override D v o).scalarAt c s = o.scalarAt c s ∧
+      (Oracle.override D v o).cellAt c s = o.cellAt c s := by
+  simp [Oracle.override, h]
+
+/-- `v` under the context `d`, `o` elsewhere: key `(d ++ c, site)` is key
+`(c, site)` of `v`. -/
+def Oracle.graftAt (o : Oracle) (d : Ctx) (v : Oracle) : Oracle :=
+  ⟨fun c => if d.isPrefixOf c then v.scalarAt (c.drop d.length) else o.scalarAt c,
+   fun c => if d.isPrefixOf c then v.cellAt (c.drop d.length) else o.cellAt c⟩
+
+@[simp] theorem Oracle.shift_graftAt (d : Ctx) (v o : Oracle) : (o.graftAt d v).shift d = v := by
+  apply Oracle.ext' <;> funext c <;>
+    simp [Oracle.graftAt, Oracle.shift, List.isPrefixOf_iff_prefix]
+
+/-- Grafting a view that agrees with `o` under `d` off `D` changes only
+the keys of `D` under `d`. -/
+theorem Oracle.agreeOff_graftAt {D : Keys} {d : Ctx} {v o : Oracle} (h : v.AgreeOff D (o.shift d)) :
+    (o.graftAt d v).AgreeOff (D.under d) o := by
+  intro c s hc
+  by_cases hp : d.isPrefixOf c
+  · obtain ⟨c', rfl⟩ := (List.isPrefixOf_iff_prefix.mp hp)
+    have := h c' s fun hd => hc ⟨c', rfl, hd⟩
+    simpa [Oracle.graftAt, Oracle.shift, List.isPrefixOf_iff_prefix] using this
+  · have hp' : ¬ d <+: c := by rwa [List.isPrefixOf_iff_prefix] at hp
+    simp [Oracle.graftAt, hp']
 
 /-- `o` with the scalar of site `site` and width `w` at context `[]` set to
 `val`. A havoc by `Sea.nondet w site` can be steered with it. -/
@@ -162,6 +241,9 @@ theorem run'_bind (x : Sea α) (f : α → Sea β) (o : Oracle) (t : ObjTable) :
 @[simp] theorem run'_assume (c : Bool) (o : Oracle) (t : ObjTable) :
     (Sea.assume c).run' o t = if c then .ok ((), t) else .error .blocked := rfl
 
+@[simp] theorem run'_nondet (w site : Nat) (o : Oracle) (t : ObjTable) :
+    (Sea.nondet w site).run' o t = .ok (o.scalar site w, t) := rfl
+
 /-- The safety triple, read on runs: no oracle and no object table lead to
 an outcome other than a halt or `blocked`. The converse of
 `Sea.benign_of_safe`. -/
@@ -180,10 +262,8 @@ theorem safe_iff_run {p : Sea α} :
     | error e => intro he; cases he e rfl; trivial
 
 /-- An end of a run that is not `blocked`: an exit or a violation. These
-are the outcomes the summary theorem carries over. -/
+are the outcomes a refinement carries over. -/
 def NotBlocked (r : Except Outcome (α × ObjTable)) : Prop := r ≠ .error .blocked
-
-/-! ## The loop -/
 
 /-- Run `x` with the oracle shifted by the context `d`: every site `x`
 reads is read at `d ++ c`, where `c` is the context `x` itself would
@@ -193,7 +273,153 @@ def atCtx (d : Ctx) (x : Sea α) : Sea α := fun o => x (o.shift d)
 @[simp] theorem run'_atCtx (d : Ctx) (x : Sea α) (o : Oracle) (t : ObjTable) :
     (atCtx d x).run' o t = x.run' (o.shift d) t := rfl
 
+/-! ## Footprints -/
+
+/-- `p` does not read the keys of `D`: oracles that agree off `D` give the
+same run. -/
+def Ignores (D : Keys) (p : Sea α) : Prop :=
+  ∀ o' o t, o'.AgreeOff D o → p.run' o' t = p.run' o t
+
+/-- `p` reads only the keys of `K`. -/
+def DependsOn (K : Keys) (p : Sea α) : Prop := Ignores (fun c s => ¬ K c s) p
+
+theorem Ignores.mono {D D' : Keys} {p : Sea α} (h : Ignores D p) (hD : ∀ c s, D' c s → D c s) :
+    Ignores D' p :=
+  fun o' o t ha => h o' o t (ha.mono hD)
+
+theorem Ignores.none (p : Sea α) : Ignores Keys.none p := by
+  intro o' o t ha; rw [ha.eq_of_none]
+
+/-- A program that does not read the oracle ignores every key. -/
+theorem Ignores.of_run {p : Sea α} (h : ∀ o' o t, p.run' o' t = p.run' o t) (D : Keys) :
+    Ignores D p :=
+  fun o' o t _ => h o' o t
+
+theorem Ignores.pure (a : α) (D : Keys) : Ignores D (Pure.pure a : Sea α) :=
+  Ignores.of_run (fun _ _ _ => rfl) D
+
+theorem Ignores.check (site : Nat) (c : Bool) (D : Keys) : Ignores D (Sea.check site c) :=
+  Ignores.of_run (fun _ _ _ => rfl) D
+
+theorem Ignores.assume (c : Bool) (D : Keys) : Ignores D (Sea.assume c) :=
+  Ignores.of_run (fun _ _ _ => rfl) D
+
+theorem Ignores.nondet {D : Keys} (w site : Nat) (h : ¬ D [] site) :
+    Ignores D (Sea.nondet w site) := by
+  intro o' o t ha
+  simp only [run'_nondet, Oracle.scalar, (ha [] site h).1]
+
+theorem Ignores.bind {D : Keys} {x : Sea α} {f : α → Sea β} (hx : Ignores D x)
+    (hf : ∀ a, Ignores D (f a)) : Ignores D (x >>= f) := by
+  intro o' o t ha
+  rw [run'_bind, run'_bind, hx o' o t ha]
+  cases x.run' o t with
+  | error e => rfl
+  | ok p => exact hf p.1 o' o p.2 ha
+
+theorem Ignores.ite {D : Keys} {c : Prop} [Decidable c] {x y : Sea α} (hx : Ignores D x)
+    (hy : Ignores D y) : Ignores D (if c then x else y) := by
+  split <;> assumption
+
+theorem Ignores.atCtx {D E : Keys} {p : Sea α} (d : Ctx) (h : Ignores E p)
+    (hD : ∀ c s, D (d ++ c) s → E c s) : Ignores D (atCtx d p) :=
+  fun _ _ t ha => h _ _ t (ha.shift d hD)
+
+/-! ## Refinement -/
+
+/-- `r'` covers `r`: it is `r`, or a violation. A safe program has
+neither, so covering transfers safety. -/
+def Covers (r r' : Except Outcome (α × ObjTable)) : Prop :=
+  r' = r ∨ ∃ e, r' = .error e ∧ e ≠ .blocked
+
+/-- `q` refines `p` with witnesses in `D`: every run of `p` that is not
+`blocked` is covered by a run of `q` from the same table, on an oracle
+that differs from `p`'s only on the keys of `D`. -/
+def Refines (D : Keys) (p q : Sea α) : Prop :=
+  ∀ o t r, p.run' o t = r → NotBlocked r → ∃ o', o'.AgreeOff D o ∧ Covers r (q.run' o' t)
+
+theorem Refines.refl (p : Sea α) : Refines Keys.none p p :=
+  fun o _ _ h _ => ⟨o, .refl _ _, Or.inl h⟩
+
+theorem Refines.mono {D D' : Keys} {p q : Sea α} (h : Refines D p q)
+    (hD : ∀ c s, D c s → D' c s) : Refines D' p q := by
+  intro o t r hp hr
+  obtain ⟨o', ha, hc⟩ := h o t r hp hr
+  exact ⟨o', ha.mono hD, hc⟩
+
+/-- **Refinement transfers safety.** -/
+theorem Refines.safe {D : Keys} {p q : Sea α} (h : Refines D p q) (hq : Sea.Safe q) :
+    Sea.Safe p := by
+  rw [safe_iff_run] at hq ⊢
+  intro o t e he
+  refine Classical.byContradiction fun hne => ?_
+  obtain ⟨o', _, hc⟩ := h o t _ he (by intro h; cases h; exact hne rfl)
+  rcases hc with hc | ⟨e', hc, hne'⟩
+  · exact hne (hq _ _ _ hc)
+  · exact hne' (hq _ _ _ hc)
+
+/-- **Refinement is preserved by bind**, when each side's witness keys are
+invisible to the other side's refining program. -/
+theorem Refines.bind {D₁ D₂ : Keys} {p q : Sea α} {f g : α → Sea β}
+    (hpq : Refines D₁ p q) (hfg : ∀ a, Refines D₂ (f a) (g a)) (hq : Ignores D₂ q)
+    (hg : ∀ a, Ignores D₁ (g a)) : Refines (D₁.union D₂) (p >>= f) (q >>= g) := by
+  intro o t r h hr
+  rw [run'_bind] at h
+  cases hp : p.run' o t with
+  | error e =>
+    rw [hp] at h
+    subst h
+    have hne : e ≠ .blocked := fun h' => hr (by subst h'; rfl)
+    obtain ⟨o₁, ha, hc⟩ := hpq o t _ hp (fun h' => hne (by cases h'; rfl))
+    refine ⟨o₁, ha.mono fun _ _ h => Or.inl h, ?_⟩
+    rw [run'_bind]
+    rcases hc with hc | ⟨e', hc, hne⟩ <;> rw [hc]
+    · exact Or.inl rfl
+    · exact Or.inr ⟨e', rfl, hne⟩
+  | ok p' =>
+    obtain ⟨a, t₁⟩ := p'
+    rw [hp] at h
+    obtain ⟨o₁, ha₁, hc₁⟩ := hpq o t _ hp (by intro h; cases h)
+    rcases hc₁ with hc₁ | ⟨e', hc₁, hne⟩
+    · obtain ⟨o₂, ha₂, hc₂⟩ := hfg a o t₁ r h hr
+      refine ⟨Oracle.override D₁ o₁ o₂, ?_, ?_⟩
+      · intro c s hc
+        have h1 : ¬ D₁ c s := fun h => hc (Or.inl h)
+        have h2 : ¬ D₂ c s := fun h => hc (Or.inr h)
+        rw [(Oracle.override_of_not_mem h1 _ _).1, (Oracle.override_of_not_mem h1 _ _).2]
+        exact ha₂ c s h2
+      · have e₁ : q.run' (Oracle.override D₁ o₁ o₂) t = q.run' o₁ t := by
+          apply hq
+          intro c s hc
+          by_cases h1 : D₁ c s
+          · exact Oracle.override_of_mem h1 _ _
+          · rw [(Oracle.override_of_not_mem h1 _ _).1, (Oracle.override_of_not_mem h1 _ _).2,
+              (ha₂ c s hc).1, (ha₂ c s hc).2, (ha₁ c s h1).1, (ha₁ c s h1).2]
+            exact ⟨rfl, rfl⟩
+        have e₂ : (g a).run' (Oracle.override D₁ o₁ o₂) t₁ = (g a).run' o₂ t₁ := by
+          apply hg a
+          intro c s hc
+          exact Oracle.override_of_not_mem hc _ _
+        rw [run'_bind, e₁, hc₁]
+        simp only
+        rw [e₂]
+        exact hc₂
+    · refine ⟨o₁, ha₁.mono fun _ _ h => Or.inl h, ?_⟩
+      rw [run'_bind, hc₁]
+      exact Or.inr ⟨e', rfl, hne⟩
+
+/-- **Refinement is preserved under a context**: the witness keys move
+under it. -/
+theorem Refines.atCtx {D : Keys} {p q : Sea α} (d : Ctx) (h : Refines D p q) :
+    Refines (D.under d) (atCtx d p) (atCtx d q) := by
+  intro o t r hp hr
+  obtain ⟨v, hv, hc⟩ := h (o.shift d) t r hp hr
+  refine ⟨o.graftAt d v, Oracle.agreeOff_graftAt hv, ?_⟩
+  simpa only [run'_atCtx, Oracle.shift_graftAt] using hc
+
 end Sea
+
+/-! ## The loop -/
 
 /-- How one iteration of a loop body ends: with the next state
 (`sea.loop.next`) or by leaving the loop (`sea.loop.exit j v`, with the
@@ -226,13 +452,11 @@ violation (partial correctness). -/
 def LoopSafe (body : X → S → Sea (LoopStep S E)) (x : X) (s0 : S) : Prop :=
   ∀ fuel, Sea.Safe (loop fuel body x s0)
 
-/-- The loop, unbounded, reaches `r` on oracle `o` from table `t`: some
-fuel does. For an `r` that is not `blocked` this is the least fixpoint of
-the design note: a fuel that reaches `r` is enough, and every larger fuel
-reaches the same `r` (`loopFrom_fuel_mono`). -/
-def LoopReaches (body : X → S → Sea (LoopStep S E)) (x : X) (s0 : S) (o : Oracle)
-    (t : ObjTable) (r : Except Outcome (E × ObjTable)) : Prop :=
-  ∃ fuel, (loop fuel body x s0).run' o t = r
+theorem loopFrom_succ (body : X → S → Sea (LoopStep S E)) (x : X) (fuel n : Nat) (s : S) :
+    loopFrom body x (fuel + 1) n s =
+      (atCtx [.iter n] (body x s) >>= fun st => match st with
+        | .next s' => loopFrom body x fuel (n + 1) s'
+        | .exit e => pure e) := rfl
 
 theorem run'_loopFrom_succ (body : X → S → Sea (LoopStep S E)) (x : X) (fuel n : Nat) (s : S)
     (o : Oracle) (t : ObjTable) :
@@ -246,7 +470,9 @@ theorem run'_loopFrom_succ (body : X → S → Sea (LoopStep S E)) (x : X) (fuel
   | error e => rfl
   | ok p => obtain ⟨a, t'⟩ := p; cases a <;> rfl
 
-/-- More fuel does not change an outcome other than `blocked`. -/
+/-- More fuel does not change an outcome other than `blocked`: the
+outcomes of `loop` over all fuels, `blocked` aside, are those of the least
+fixpoint of the design note, and a fuel that reaches one is enough. -/
 theorem loopFrom_fuel_mono (body : X → S → Sea (LoopStep S E)) (x : X) (o : Oracle) :
     ∀ (fuel k n : Nat) (s : S) (t : ObjTable) (r : Except Outcome (E × ObjTable)),
       (loopFrom body x fuel n s).run' o t = r → NotBlocked r →
@@ -267,6 +493,103 @@ theorem loopFrom_fuel_mono (body : X → S → Sea (LoopStep S E)) (x : X) (o : 
       | next s' => exact ih k _ _ _ r h hr
       | exit e => exact h
 
+/-- A loop ignores a key set whose keys under `[.iter m]`, for every
+iteration `m` it can run, are keys its body ignores. -/
+theorem loopFrom_ignores {D K : Keys} {body : X → S → Sea (LoopStep S E)} {x : X}
+    (hb : ∀ s, Ignores K (body x s)) :
+    ∀ (fuel n : Nat) (s : S), (∀ m c st, n ≤ m → D (.iter m :: c) st → K c st) →
+      Ignores D (loopFrom body x fuel n s) := by
+  intro fuel
+  induction fuel with
+  | zero => intro n s _; exact Ignores.of_run (fun _ _ _ => rfl) D
+  | succ fuel ih =>
+    intro n s hD o' o t ha
+    rw [run'_loopFrom_succ, run'_loopFrom_succ,
+      hb s _ _ t (ha.shift [.iter n] fun c st h => hD n c st (Nat.le_refl n) h)]
+    cases (body x s).run' (o.shift [.iter n]) t with
+    | error e => rfl
+    | ok p =>
+      obtain ⟨a, t'⟩ := p
+      cases a with
+      | next s' => exact ih (n + 1) s' (fun m c st hm h => hD m c st (by omega) h) o' o t' ha
+      | exit e => rfl
+
+/-- **Refinement is preserved by the loop**: if every iteration's body is
+refined with witnesses in `D`, the loop is, with witnesses in `D` under
+every iteration's context. -/
+theorem Refines.loopFrom {D : Keys} {body body' : X → S → Sea (LoopStep S E)} {x : X}
+    (hb : ∀ s, Refines D (body x s) (body' x s)) :
+    ∀ (fuel n : Nat) (s : S),
+      Refines (Keys.iters n D) (loopFrom body x fuel n s) (loopFrom body' x fuel n s) := by
+  intro fuel
+  induction fuel with
+  | zero => intro n s o t r h hr; exact absurd h.symm hr
+  | succ fuel ih =>
+    intro n s
+    rw [loopFrom_succ, loopFrom_succ]
+    refine (Refines.bind (D₂ := Keys.iters (n + 1) D) ((hb s).atCtx [.iter n]) ?_ ?_ ?_).mono ?_
+    · intro st
+      cases st with
+      | next s' => exact ih (n + 1) s'
+      | exit e => exact (Refines.refl _).mono fun _ _ h => h.elim
+    · refine Ignores.atCtx [.iter n] (Ignores.none _) ?_
+      rintro c st ⟨m, hm, c', hc, -⟩
+      simp only [List.cons_append, List.nil_append, List.cons.injEq, CtxEntry.iter.injEq] at hc
+      omega
+    · intro st
+      cases st with
+      | next s' =>
+        refine loopFrom_ignores (K := Keys.none) (fun _ => Ignores.none _) fuel (n + 1) s' ?_
+        rintro m c st hm ⟨c', hc, -⟩
+        simp only [List.cons_append, List.nil_append, List.cons.injEq, CtxEntry.iter.injEq] at hc
+        omega
+      | exit e => exact Ignores.pure e _
+    · rintro c st (⟨c', rfl, h⟩ | ⟨m, hm, c', rfl, h⟩)
+      · exact ⟨n, Nat.le_refl n, c', rfl, h⟩
+      · exact ⟨m, by omega, c', rfl, h⟩
+
+theorem Refines.loop {D : Keys} {body body' : X → S → Sea (LoopStep S E)} {x : X}
+    (hb : ∀ s, Refines D (body x s) (body' x s)) (fuel : Nat) (s0 : S) :
+    Refines (Keys.iters 0 D) (loop fuel body x s0) (loop fuel body' x s0) :=
+  Refines.loopFrom hb fuel 0 s0
+
+/-! ## Safety from an inductive invariant -/
+
+/-- `inv` is an inductive invariant of the body with inputs `x`: from a
+state with the invariant, on every oracle view and table, an iteration
+ends in no violation, and a next state has the invariant. -/
+def Inductive (inv : X → S → Prop) (body : X → S → Sea (LoopStep S E)) (x : X) : Prop :=
+  ∀ v t s, inv x s →
+    (∀ e, (body x s).run' v t = .error e → e = .blocked) ∧
+    ∀ s' t', (body x s).run' v t = .ok (.next s', t') → inv x s'
+
+/-- **The loop is safe if it has an inductive invariant** that holds
+initially. No havoc and no summary program are needed; this is the
+relational form of the summary obligations. -/
+theorem loopSafe_of_inductive {inv : X → S → Prop} {body : X → S → Sea (LoopStep S E)} {x : X}
+    {s0 : S} (hinit : inv x s0) (hind : Inductive inv body x) : LoopSafe body x s0 := by
+  have key : ∀ fuel n s o t e, inv x s → (loopFrom body x fuel n s).run' o t = .error e →
+      e = .blocked := by
+    intro fuel
+    induction fuel with
+    | zero => intro n s o t e _ h; cases h; rfl
+    | succ fuel ih =>
+      intro n s o t e hs h
+      rw [run'_loopFrom_succ] at h
+      obtain ⟨hviol, hnext⟩ := hind (o.shift [.iter n]) t s hs
+      cases hb : (body x s).run' (o.shift [.iter n]) t with
+      | error e' => rw [hb] at h; cases h; exact hviol _ hb
+      | ok p =>
+        obtain ⟨a, t'⟩ := p
+        rw [hb] at h
+        cases a with
+        | next s' => exact ih (n + 1) s' o t' e (hnext s' t' hb) h
+        | exit e' => cases h
+  intro fuel
+  rw [safe_iff_run]
+  intro o t e h
+  exact key fuel 0 s0 o t e hinit h
+
 /-! ## The summary -/
 
 /-- The body's iteration does not change the object table: it creates no
@@ -274,22 +597,14 @@ objects. -/
 def KeepsTable (x : Sea α) : Prop :=
   ∀ o t a t', x.run' o t = .ok (a, t') → t' = t
 
-/-- `havoc` can produce any state without changing what the body sees: for
-every oracle view `v` and state `s` there is a view `v'` on which `havoc`
-returns `s` (and keeps the table), and on which every run of the body is
-the run on `v`. -/
-def Havocs (havoc : Sea S) (body : X → S → Sea (LoopStep S E)) : Prop :=
-  ∀ (v : Oracle) (t : ObjTable) (s : S), ∃ v', havoc.run' v' t = .ok (s, t) ∧
-    ∀ x s₁ t₁, (body x s₁).run' v' t₁ = (body x s₁).run' v t₁
-
-variable (inv : X → S → Prop) [∀ x s, Decidable (inv x s)] (site : Nat) (havoc : Sea S)
+variable (inv : X → S → Prop) [∀ x s, Decidable (inv x s)] (site : Nat) (havoc : X → Sea S)
   (body : X → S → Sea (LoopStep S E))
 
 /-- The summarized iteration, read at the context `[.summary]`: havoc the
 state, assume the invariant, run the body once; on `next` assert the
 invariant and block, on `exit` continue. -/
 def summaryIter (x : X) : Sea E := do
-  let s ← havoc
+  let s ← havoc x
   Sea.assume (decide (inv x s))
   match ← body x s with
   | .next s' =>
@@ -303,8 +618,18 @@ def summary (x : X) (s0 : S) : Sea E := do
   Sea.check site (decide (inv x s0))
   atCtx [.summary] (summaryIter inv site havoc body x)
 
+/-- The havoc reaches every state with the invariant, changing only the
+keys `K` of a view and keeping what the body sees of another view `w`: for
+all views `w` and `base` and every state `s` with the invariant there is a
+view `v` that agrees with `base` off `K`, on which `havoc` returns `s`
+(and keeps the table), and on which the body runs as on `w`.
+`havocsFrom_of_footprints` gives it from footprints. -/
+def HavocsFrom (K : Keys) : Prop :=
+  ∀ x (w base : Oracle) t s, inv x s → ∃ v, v.AgreeOff K base ∧
+    (havoc x).run' v t = .ok (s, t) ∧ ∀ s₁ t₁, (body x s₁).run' v t₁ = (body x s₁).run' w t₁
+
 theorem run'_summaryIter_of_havoc {x : X} {v : Oracle} {t : ObjTable} {s : S}
-    (hh : havoc.run' v t = .ok (s, t)) (hs : inv x s) :
+    (hh : (havoc x).run' v t = .ok (s, t)) (hs : inv x s) :
     (summaryIter inv site havoc body x).run' v t =
       match (body x s).run' v t with
       | .ok (.next s', _) => if inv x s' then .error .blocked else .error (.failed site)
@@ -321,165 +646,113 @@ theorem run'_summaryIter_of_havoc {x : X} {v : Oracle} {t : ObjTable} {s : S}
       simp only [run'_bind, run'_check]
       by_cases h' : inv x s' <;> simp [h'] <;> rfl
 
-/-- A step of the body that breaks the invariant: from a state with the
-invariant, on some oracle view and table, the body goes to a state
-without it. -/
-def StepBreaks (x : X) : Prop :=
-  ∃ v t s s', inv x s ∧ (body x s).run' v t = .ok (.next s', t) ∧ ¬ inv x s'
-
 variable {inv site havoc body}
 
+omit [∀ x s, Decidable (inv x s)] in
+/-- The havoc hypothesis from footprints: the body reads only `Kb`, the
+havoc only `Kh`, the two are disjoint, and the havoc reaches every state
+with the invariant on some view. -/
+theorem havocsFrom_of_footprints {Kb Kh : Keys} (hb : ∀ x s, DependsOn Kb (body x s))
+    (hh : ∀ x, DependsOn Kh (havoc x)) (hdisj : ∀ c s, Kb c s → Kh c s → False)
+    (hsurj : ∀ x s t, inv x s → ∃ v, (havoc x).run' v t = .ok (s, t)) :
+    HavocsFrom inv havoc body (Kb.union Kh) := by
+  intro x w base t s hs
+  obtain ⟨vh, hvh⟩ := hsurj x s t hs
+  refine ⟨Oracle.override Kh vh (Oracle.override Kb w base), ?_, ?_, ?_⟩
+  · intro c st hc
+    have h1 : ¬ Kb c st := fun h => hc (Or.inl h)
+    have h2 : ¬ Kh c st := fun h => hc (Or.inr h)
+    rw [(Oracle.override_of_not_mem h2 _ _).1, (Oracle.override_of_not_mem h2 _ _).2]
+    exact Oracle.override_of_not_mem h1 _ _
+  · rw [← hvh]
+    apply hh x
+    intro c st hc
+    exact Oracle.override_of_mem (Classical.not_not.mp hc) _ _
+  · intro s₁ t₁
+    apply hb x s₁
+    intro c st hc
+    have hk := Classical.not_not.mp hc
+    have h2 : ¬ Kh c st := fun h => hdisj c st hk h
+    rw [(Oracle.override_of_not_mem h2 _ _).1, (Oracle.override_of_not_mem h2 _ _).2]
+    exact Oracle.override_of_mem hk _ _
+
 /-- The core simulation, for the loop from iteration `n` in a state with
-the invariant: one summarized iteration on a suitable view reaches the
-loop's outcome, or the invariant is broken by a step and the summarized
-iteration fails its assert. -/
-theorem summaryIter_simulates (hkeep : ∀ x s, KeepsTable (body x s))
-    (hhav : Havocs havoc body) (x : X) (o : Oracle) :
+the invariant: one summarized iteration on a view that agrees with
+`o.shift [.summary]` off `K` covers the loop's outcome. -/
+theorem summaryIter_covers {K : Keys} (hkeep : ∀ x s, KeepsTable (body x s))
+    (hhav : HavocsFrom inv havoc body K) (x : X) (o : Oracle) :
     ∀ (fuel n : Nat) (s : S) (t : ObjTable) (r : Except Outcome (E × ObjTable)),
       inv x s → (loopFrom body x fuel n s).run' o t = r → NotBlocked r →
-      ∃ m v, (∀ x' s₁ t₁, (body x' s₁).run' v t₁ = (body x' s₁).run' (o.shift [.iter m]) t₁) ∧
-        ((summaryIter inv site havoc body x).run' v t = r ∨
-          ((summaryIter inv site havoc body x).run' v t = .error (.failed site) ∧
-            StepBreaks inv body x)) := by
+      ∃ v, v.AgreeOff K (o.shift [.summary]) ∧
+        Covers r ((summaryIter inv site havoc body x).run' v t) := by
   intro fuel
   induction fuel with
   | zero => intro n s t r _ h hr; exact absurd h.symm hr
   | succ fuel ih =>
     intro n s t r hs h hr
-    obtain ⟨v, hv, hb⟩ := hhav (o.shift [.iter n]) t s
+    obtain ⟨v, hag, hv, hb⟩ := hhav x (o.shift [.iter n]) (o.shift [.summary]) t s hs
     rw [run'_loopFrom_succ] at h
     have hit := run'_summaryIter_of_havoc inv site havoc body hv hs
     rw [hb] at hit
-    split at h <;> rename_i heq <;> rw [heq] at hit
-    · rename_i s' t'
-      have ht : t' = t := hkeep x s _ t _ t' heq
-      subst ht
-      by_cases hs' : inv x s'
-      · exact ih (n + 1) s' t' r hs' h hr
-      · refine ⟨n, v, hb, Or.inr ⟨?_, ?_⟩⟩
-        · simp only [hs', ↓reduceIte] at hit; exact hit
-        · exact ⟨o.shift [.iter n], t', s, s', hs, heq, hs'⟩
-    · rename_i e t'
-      exact ⟨n, v, hb, Or.inl (hit.trans h)⟩
-    · exact ⟨n, v, hb, Or.inl (hit.trans h)⟩
+    cases heq : (body x s).run' (o.shift [.iter n]) t with
+    | error e =>
+      rw [heq] at h hit
+      exact ⟨v, hag, Or.inl (hit.trans h)⟩
+    | ok p =>
+      obtain ⟨a, t'⟩ := p
+      rw [heq] at h hit
+      cases a with
+      | exit e => exact ⟨v, hag, Or.inl (hit.trans h)⟩
+      | next s' =>
+        have ht : t' = t := hkeep x s _ t _ t' heq
+        subst ht
+        by_cases hs' : inv x s'
+        · exact ih (n + 1) s' t' r hs' h hr
+        · refine ⟨v, hag, Or.inr ⟨.failed site, ?_, by simp⟩⟩
+          simp only [hs', ↓reduceIte] at hit
+          exact hit
 
-/-- **Soundness of the summary, as a simulation.** Every run of the loop
-on oracle `o` that ends in an exit or a violation has a run of the summary
-on `o.graft .summary v`: the oracle that agrees with `o` outside the
-`[.summary]` subtree and reads under it a view `v` on which the body runs
-as on iteration `n`'s view `o.shift [.iter n]`. That run reaches the same
-outcome, or fails one of the summary's invariant asserts (`.failed
-site`). -/
-theorem summary_simulates (hkeep : ∀ x s, KeepsTable (body x s))
-    (hhav : Havocs havoc body) (x : X) (s0 : S) (fuel : Nat) (o : Oracle) (t : ObjTable)
-    (r : Except Outcome (E × ObjTable)) (h : (loop fuel body x s0).run' o t = r)
-    (hr : NotBlocked r) :
-    ∃ n v, (∀ x' s₁ t₁, (body x' s₁).run' v t₁ = (body x' s₁).run' (o.shift [.iter n]) t₁) ∧
-      ((summary inv site havoc body x s0).run' (o.graft .summary v) t = r ∨
-        ((summary inv site havoc body x s0).run' (o.graft .summary v) t =
-            .error (.failed site) ∧
-          (¬ inv x s0 ∨ StepBreaks inv body x))) := by
+/-- **Soundness of the summary, as a refinement.** Every run of the loop
+on oracle `o` that ends in an exit or a violation is covered by a run of
+the summary on an oracle that differs from `o` only on the keys `K` under
+`[.summary]`: it reaches the same outcome (object table included), or a
+violation, possibly one of its own invariant asserts. `K` holds the keys
+the havoc and the body read (`havocsFrom_of_footprints`). -/
+theorem summary_refines {K : Keys} (hkeep : ∀ x s, KeepsTable (body x s))
+    (hhav : HavocsFrom inv havoc body K) (fuel : Nat) (x : X) (s0 : S) :
+    Refines (K.under [.summary]) (loop fuel body x s0) (summary inv site havoc body x s0) := by
+  intro o t r h hr
   by_cases h0 : inv x s0
-  · obtain ⟨n, v, hb, hsim⟩ := summaryIter_simulates hkeep hhav x o fuel 0 s0 t r h0 h hr
-    refine ⟨n, v, hb, ?_⟩
+  · obtain ⟨v, hag, hc⟩ := summaryIter_covers (site := site) hkeep hhav x o fuel 0 s0 t r h0 h hr
+    refine ⟨o.graftAt [.summary] v, Oracle.agreeOff_graftAt hag, ?_⟩
     simp only [summary, run'_bind, run'_check, h0, decide_true, ↓reduceIte, run'_atCtx,
-      Oracle.graft_shift_self]
-    rcases hsim with hsim | ⟨hsim, hbr⟩
-    · exact Or.inl hsim
-    · exact Or.inr ⟨hsim, Or.inr hbr⟩
-  · obtain ⟨v, -, hb⟩ := hhav (o.shift [.iter 0]) t s0
-    refine ⟨0, v, hb, Or.inr ⟨?_, Or.inl h0⟩⟩
+      Oracle.shift_graftAt]
+    exact hc
+  · refine ⟨o, .refl _ _, Or.inr ⟨.failed site, ?_, by simp⟩⟩
     simp only [summary, run'_bind, run'_check, h0, decide_false]
     rfl
 
-/-- With the invariant's initiation and consecution (over every oracle
-view and table), the summary reaches exactly the loop's outcome. -/
-theorem summary_simulates_of_inductive (hkeep : ∀ x s, KeepsTable (body x s))
-    (hhav : Havocs havoc body) (x : X) (s0 : S) (hinit : inv x s0)
-    (hstep : ¬ StepBreaks inv body x) (fuel : Nat) (o : Oracle) (t : ObjTable)
-    (r : Except Outcome (E × ObjTable)) (h : (loop fuel body x s0).run' o t = r)
-    (hr : NotBlocked r) :
-    ∃ v, (o.graft .summary v).AgreeOff .summary o ∧
-      (summary inv site havoc body x s0).run' (o.graft .summary v) t = r := by
-  obtain ⟨_, v, _, hsim⟩ := summary_simulates (inv := inv) (site := site) hkeep hhav x s0 fuel o t r h hr
-  refine ⟨v, Oracle.agreeOff_graft _ _ _, ?_⟩
-  rcases hsim with hsim | ⟨_, hbad | hbad⟩
-  · exact hsim
-  · exact absurd hinit hbad
-  · exact absurd hbad hstep
+/-- The summary reads only the keys `K` under `[.summary]` when the body
+and the havoc read only keys of `K`. -/
+theorem summary_dependsOn {K : Keys} (hb : ∀ x s, DependsOn K (body x s))
+    (hh : ∀ x, DependsOn K (havoc x)) (x : X) (s0 : S) :
+    DependsOn (K.under [.summary]) (summary inv site havoc body x s0) := by
+  refine Ignores.bind (Ignores.check _ _ _) fun _ =>
+    Ignores.atCtx (E := fun c s => ¬ K c s) [.summary] ?_ ?_
+  · refine Ignores.bind (hh x) fun s => Ignores.bind (Ignores.assume _ _) fun _ =>
+      Ignores.bind (hb x s) fun st => ?_
+    cases st with
+    | next s' =>
+      exact Ignores.bind (Ignores.check _ _ _) fun _ => Ignores.of_run (fun _ _ _ => rfl) _
+    | exit e => exact Ignores.pure e _
+  · intro c st h hk
+    exact h ⟨c, rfl, hk⟩
 
 /-- **The loop is safe if its summary is.** -/
-theorem loopSafe_of_summary (hkeep : ∀ x s, KeepsTable (body x s))
-    (hhav : Havocs havoc body) (x : X) (s0 : S)
-    (hsafe : Sea.Safe (summary inv site havoc body x s0)) : LoopSafe body x s0 := by
-  intro fuel
-  rw [safe_iff_run]
-  intro o t e he
-  rw [safe_iff_run] at hsafe
-  refine Classical.byContradiction fun hne => ?_
-  have hr : NotBlocked (.error e : Except Outcome (E × ObjTable)) := by
-    intro h; cases h; exact hne rfl
-  obtain ⟨_, v, _, hsim⟩ := summary_simulates (inv := inv) (site := site) hkeep hhav x s0 fuel o t _ he hr
-  rcases hsim with hsim | ⟨hsim, _⟩
-  · exact hne (hsafe _ _ _ hsim)
-  · cases hsafe _ _ _ hsim
-
-/-- `p` does not read under `[.summary]`: oracles that agree outside it
-give the same run. -/
-def IgnoresSummary (p : Sea α) : Prop :=
-  ∀ o' o t, o'.AgreeOff .summary o → p.run' o' t = p.run' o t
-
-/-- **A program is safe if it is safe with its loop summarized**, when the
-parts before and after the loop do not read under `[.summary]`. The inputs
-and the initial state of the loop, and the code after it, may depend on
-what the code before it computed. -/
-theorem safe_of_summary_in {A B : Type} (pre : Sea A) (post : A → E → Sea B)
-    (xs : A → X) (s0 : A → S) (hkeep : ∀ x s, KeepsTable (body x s))
-    (hhav : Havocs havoc body) (hpre : IgnoresSummary pre)
-    (hpost : ∀ a e, IgnoresSummary (post a e))
-    (hsafe : Sea.Safe (do let a ← pre; let e ← summary inv site havoc body (xs a) (s0 a); post a e))
-    (fuel : Nat) :
-    Sea.Safe (do let a ← pre; let e ← loop fuel body (xs a) (s0 a); post a e) := by
-  rw [safe_iff_run] at hsafe ⊢
-  intro o t e he
-  refine Classical.byContradiction fun hne => ?_
-  simp only [run'_bind] at he hsafe
-  split at he
-  · rename_i a t1 hpre1
-    split at he
-    · rename_i ex t2 hloop
-      have hr : NotBlocked (.ok (ex, t2) : Except Outcome (E × ObjTable)) := by
-        intro h; cases h
-      obtain ⟨_, v, _, hsim⟩ := summary_simulates (inv := inv) (site := site) hkeep hhav
-        (xs a) (s0 a) fuel o t1 _ hloop hr
-      have hag := Oracle.agreeOff_graft .summary v o
-      have hs := hsafe (o.graft .summary v) t
-      rw [hpre _ _ _ hag, hpre1] at hs
-      rcases hsim with hsim | ⟨hsim, _⟩
-      · simp only [hsim] at hs
-        rw [hpost _ _ _ _ _ hag] at hs
-        exact hne (hs e he)
-      · simp only [hsim] at hs
-        cases hs _ rfl
-    · rename_i e' hloop
-      cases he
-      have hr : NotBlocked (.error e : Except Outcome (E × ObjTable)) := by
-        intro h; cases h; exact hne rfl
-      obtain ⟨_, v, _, hsim⟩ := summary_simulates (inv := inv) (site := site) hkeep hhav
-        (xs a) (s0 a) fuel o t1 _ hloop hr
-      have hag := Oracle.agreeOff_graft .summary v o
-      have hs := hsafe (o.graft .summary v) t
-      rw [hpre _ _ _ hag, hpre1] at hs
-      rcases hsim with hsim | ⟨hsim, _⟩
-      · simp only [hsim] at hs
-        exact hne (hs e rfl)
-      · simp only [hsim] at hs
-        cases hs _ rfl
-  · rename_i e' hpre1
-    cases he
-    have hs := hsafe o t
-    rw [hpre1] at hs
-    exact hne (hs e rfl)
+theorem loopSafe_of_summary {K : Keys} (hkeep : ∀ x s, KeepsTable (body x s))
+    (hhav : HavocsFrom inv havoc body K) (x : X) (s0 : S)
+    (hsafe : Sea.Safe (summary inv site havoc body x s0)) : LoopSafe body x s0 :=
+  fun fuel => (summary_refines hkeep hhav fuel x s0).safe hsafe
 
 end Sea
 

@@ -40,14 +40,15 @@ import SeaBed.Examples.Join
 import SeaBed.Examples.Diamonds
 import SeaBed.Examples.Deep
 import SeaBed.Examples.CountLoop
+import SeaBed.Examples.MemsetLoop
 import SeaBed.Bench.Arith
 
 /-! # SeaBed
 
 Lean semantics for the `sea` MLIR dialect. The shallow embedding is under
 `SeaBed/Shallow`, with structured loops and their summaries in
-`SeaBed/Shallow/Loop.lean`, worked examples under `SeaBed/Examples`, benchmark programs under
-`SeaBed/Bench` (see `bench/arith/README.md`). `SeaBed/Deep` holds the
+`SeaBed/Shallow/Loop.lean`, worked examples under `SeaBed/Examples`,
+benchmark programs under `SeaBed/Bench` (see `bench/arith/README.md`). `SeaBed/Deep` holds the
 AST and parser of imported sea programs, the generator of shallow
 programs from them (the executable `sea-bed-gen`), and the denotation of
 a resolved program with its compiled evaluator (`sea-bed-run`). The passive

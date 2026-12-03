@@ -4,6 +4,7 @@
 import SeaBed.Shallow.Loop
 import SeaBed.Deep.Inputs
 import SeaBed.Examples.CountLoop
+import SeaBed.Examples.MemsetLoop
 
 /-!
 # Loops: contexts, fuel, and the summary
@@ -63,7 +64,7 @@ def readExit (_ : Unit) (s : List Nat × Nat) : Sea (LoopStep (List Nat × Nat) 
 
 -- The summarized iteration havocs and runs the body under [.summary]: the
 -- havoc (site 5) and the body's read (site 0) both read 99.
-#guard ((summary (fun _ _ => True) 7 (do let v ← Sea.nondet 16 5; pure ([v.toNat], 0))
+#guard ((summary (fun _ _ => True) 7 (fun _ => do let v ← Sea.nondet 16 5; pure ([v.toNat], 0))
     readExit () ([], 0)).run' ctxOracle).toOption.map (·.1) == some [99, 99]
 -- The original reads at [.iter 0].
 #guard ((loop 1 readExit () ([], 0)).run' ctxOracle).toOption.map (·.1) == some [1]
@@ -92,24 +93,44 @@ def five : Oracle := .ofFlat (fun _ w => BitVec.ofNat w 5) (fun _ _ _ => 0)
 
 /-- The oracle of the simulation: `five` outside `[.summary]`, and under it
 iteration 4's view with the havoc site 1 set to 4. -/
-def five' : Oracle := five.graft .summary ((five.shift [.iter 4]).setScalar 1 64 4)
+def five' : Oracle := five.graftAt [.summary] ((five.shift [.iter 4]).setScalar 1 64 4)
 
-#guard (summary Examples.CountLoop.inv 3 (Sea.nondet 64 1) bugBody 5 0).run' five'
+#guard (summary Examples.CountLoop.inv 3 (Examples.CountLoop.havoc 1) bugBody 5 0).run' five'
   matches .error (.failed 1)
 
 /-! ## Axioms -/
 
-/-- info: 'SeaBed.Sea.summary_simulates' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms summary_simulates
-/-- info: 'SeaBed.Sea.summary_simulates_of_inductive' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms summary_simulates_of_inductive
-/-- info: 'SeaBed.Sea.loopSafe_of_summary' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'SeaBed.Sea.summary_refines' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms summary_refines
+/-- info: 'SeaBed.Sea.Refines.bind' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Refines.bind
+/-- info: 'SeaBed.Sea.Refines.atCtx' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Refines.atCtx
+/-- info: 'SeaBed.Sea.Refines.loop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Refines.loop
+/--
+info: 'SeaBed.Sea.loopSafe_of_inductive' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in #print axioms loopSafe_of_inductive
+/--
+info: 'SeaBed.Sea.loopSafe_of_summary' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
 #guard_msgs in #print axioms loopSafe_of_summary
-/-- info: 'SeaBed.Sea.safe_of_summary_in' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms safe_of_summary_in
 /--
 info: 'SeaBed.Examples.CountLoop.count_safe' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs in #print axioms Examples.CountLoop.count_safe
+/--
+info: 'SeaBed.Examples.CountLoop.count2_safe' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in #print axioms Examples.CountLoop.count2_safe
+/--
+info: 'SeaBed.Examples.CountLoop.nest_safe' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in #print axioms Examples.CountLoop.nest_safe
+/--
+info: 'SeaBed.Examples.MemsetLoop.fill_safe' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in #print axioms Examples.MemsetLoop.fill_safe
 
 end SeaBed.Tests.Loop

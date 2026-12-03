@@ -4,12 +4,12 @@
 import SeaBed.Shallow.Loop
 
 /-!
-# A counting loop, proved safe through its summary
+# Counting loops, proved safe through their summaries
 
 The program, in C terms:
 
     n := nondet();  i := 0;
-    while (i < n) { assert(i < n); i := i + 1; }
+    while (i < n) { b := nondet(); assert(i < n); if (b) i := i + 1; }
     assert(i == n);
 
 and in the planned `sea.loop` form (PureLoops.md, section 1; sea-mlir does
@@ -23,125 +23,309 @@ not implement the op yet):
     %lt = sea.icmp ult, %i, %n_ : i64
     sea.cond_br %lt, ^body, ^out
   ^body:
+    %b = sea.nondet [4] : i1
     sea.assert %lt
     %c1 = sea.const 1 : i64
     %i1 = sea.add %i, %c1 : i64
-    sea.loop.next %i1 : i64
+    %i2 = sea.select %b, %i1, %i : i64
+    sea.loop.next %i2 : i64
   ^out:
     sea.loop.exit 0 (%i : i64)
   }
-^done(%i2: i64):
-  %eq = sea.icmp eq, %i2, %n : i64
+^done(%i3: i64):
+  %eq = sea.icmp eq, %i3, %n : i64
   sea.assert %eq
   sea.halt
 ```
 
 The state is `i`, the input is `n`, and the loop has one exit, so the
-exit value is the final `i`. The invariant is `i ≤ n`. The summary
-havocs `i` by a nondet read at site 1 under `[.summary]`.
+exit value is the final `i`. Each iteration reads its own bit `b`: site 4
+at the context `[.iter k]` in iteration `k`. A run where `b` stays 0 does
+not terminate, which safety allows. The invariant is `i ≤ n`. The summary
+havocs `i` by a nondet read at site 1 under `[.summary]`; its one
+iteration reads `b` at site 4 under `[.summary]`. The summary reads only
+those two keys (`keys 4 1`), which is what lets it compose.
 
-`count_safe` proves the program safe at every fuel, which is partial
-correctness of the unbounded loop: it proves the summarized program safe
-(`countSum_safe`, a few lines of bit-vector reasoning, no induction) and
-applies `Sea.safe_of_summary_in`.
+Three programs, each safe at every fuel (partial correctness):
+
+* `count`: the loop alone. `count_safe` proves the summarized program safe
+  (`countSum_safe`: case analysis, no induction) and moves safety back
+  along `count_refines`, built from `Sea.summary_refines` and
+  `Sea.Refines.bind`.
+* `count2`: two such loops in sequence, the second counting to the
+  first's result, each summarized with havoc and body sites of its own.
+* `nest`: the loop nested in an outer loop of three iterations. The inner
+  loop is summarized inside the outer body (at `[.iter j, .summary]`),
+  `Sea.Refines.loop` lifts the refinement through the outer loop, and the
+  outer loop is proved safe with the invariant `True`
+  (`Sea.loopSafe_of_inductive`).
 -/
 
 namespace SeaBed.Examples.CountLoop
 
 open SeaBed.Sea
 
-/-- One iteration: `i < n` continues with `i + 1` after the assert, and
-otherwise the loop exits with `i`. -/
-def body (n i : BitVec 64) : Sea (LoopStep (BitVec 64) (BitVec 64)) :=
-  if i < n then do
-    Sea.check 1 (decide (i < n))
-    pure (.next (i + 1))
-  else pure (.exit i)
+/-! ## The loop and its summary -/
 
-/-- The program with the loop, cut after `fuel` iterations. -/
-def count (fuel : Nat) : Sea Unit := do
-  let n ← Sea.nondet 64 0
-  let i ← Sea.loop fuel body n 0
-  Sea.check 2 (i == n)
+/-- One iteration: `i < n` reads a bit at site `bs`, asserts `i < n` and
+continues with `i + 1` if the bit is 1, `i` otherwise; else the loop
+exits with `i`. -/
+def body (bs : Nat) (n i : BitVec 64) : Sea (LoopStep (BitVec 64) (BitVec 64)) :=
+  if i < n then do
+    let b ← Sea.nondet 1 bs
+    Sea.check 1 (decide (i < n))
+    pure (.next (if b = 1 then i + 1 else i))
+  else pure (.exit i)
 
 /-- The invariant. -/
 def inv (n i : BitVec 64) : Prop := i ≤ n
 
 instance (n i : BitVec 64) : Decidable (inv n i) := inferInstanceAs (Decidable (i ≤ n))
 
-/-- The havoc of the state: a nondet read at site 1. -/
-def havoc : Sea (BitVec 64) := Sea.nondet 64 1
+/-- The havoc of the state: a nondet read at site `hs`. -/
+def havoc (hs : Nat) (_ : BitVec 64) : Sea (BitVec 64) := Sea.nondet 64 hs
+
+/-- The keys one summarized iteration reads, relative to `[.summary]`. -/
+def keys (bs hs : Nat) : Keys := (Keys.site bs).union (Keys.site hs)
+
+theorem body_run'_eq (bs : Nat) (n i : BitVec 64) (v : Oracle) (t : ObjTable) :
+    (body bs n i).run' v t =
+      if i < n then .ok (.next (if v.scalar bs 1 = 1 then i + 1 else i), t)
+      else .ok (.exit i, t) := by
+  unfold body
+  by_cases h : i < n <;> simp [h, run'_bind] <;> rfl
+
+theorem body_keepsTable (bs : Nat) (n i : BitVec 64) : KeepsTable (body bs n i) := by
+  intro o t a t' h
+  rw [body_run'_eq] at h
+  split at h <;> cases h <;> rfl
+
+theorem body_dependsOn (bs : Nat) (n i : BitVec 64) : DependsOn (Keys.site bs) (body bs n i) := by
+  intro o' o t ha
+  have := (ha [] bs fun h => h ⟨rfl, rfl⟩).1
+  rw [body_run'_eq, body_run'_eq, Oracle.scalar, Oracle.scalar, this]
+
+theorem havoc_dependsOn (hs : Nat) (n : BitVec 64) : DependsOn (Keys.site hs) (havoc hs n) := by
+  intro o' o t ha
+  have := (ha [] hs fun h => h ⟨rfl, rfl⟩).1
+  simp only [havoc, run'_nondet, Oracle.scalar, this]
+
+theorem havocs (bs hs : Nat) (h : bs ≠ hs) :
+    HavocsFrom inv (havoc hs) (body bs) (keys bs hs) :=
+  havocsFrom_of_footprints (fun n i => body_dependsOn bs n i) (fun n => havoc_dependsOn hs n)
+    (fun _ _ h1 h2 => h (h1.2.symm.trans h2.2))
+    (fun _ s _ _ => ⟨Oracle.zero.setScalar hs 64 s, by simp [havoc]⟩)
+
+theorem summary_dependsOn' (bs hs : Nat) (site : Nat) (n : BitVec 64) :
+    DependsOn ((keys bs hs).under [.summary]) (summary inv site (havoc hs) (body bs) n 0) :=
+  summary_dependsOn
+    (fun n i => (body_dependsOn bs n i).mono fun _ _ h h' => h (Or.inl h'))
+    (fun n => (havoc_dependsOn hs n).mono fun _ _ h h' => h (Or.inr h')) n 0
+
+/-- What the summary can do, on every oracle: exit with `n`, or block. -/
+theorem summary_run (bs hs site : Nat) (n : BitVec 64) (v : Oracle) (t : ObjTable) :
+    (summary inv site (havoc hs) (body bs) n 0).run' v t = .ok (n, t) ∨
+      (summary inv site (havoc hs) (body bs) n 0).run' v t = .error .blocked := by
+  have h0 : (0 : BitVec 64) ≤ n := by bv_omega
+  simp only [summary, summaryIter, havoc, run'_bind, run'_check, run'_assume, run'_atCtx,
+    run'_nondet, body_run'_eq, inv, h0, decide_true, ↓reduceIte]
+  generalize (v.shift [.summary]).scalar hs 64 = i
+  generalize (v.shift [.summary]).scalar bs 1 = b
+  by_cases hi : i ≤ n <;> simp only [hi, decide_true, decide_false, ↓reduceIte]
+  · by_cases hlt : i < n <;> simp only [hlt, ↓reduceIte]
+    · have : (if b = 1 then i + 1 else i) ≤ n := by split <;> bv_omega
+      simp only [this, decide_true]
+      exact Or.inr rfl
+    · have : i = n := by bv_omega
+      subst this
+      exact Or.inl rfl
+  · exact Or.inr rfl
+
+/-- The summary followed by the assert after the loop has no violation. -/
+theorem summary_check_run (bs hs site site' : Nat) (n : BitVec 64) (v : Oracle) (t : ObjTable)
+    (e : Outcome)
+    (h : (summary inv site (havoc hs) (body bs) n 0 >>= fun i => Sea.check site' (i == n)).run' v t
+      = .error e) : e = .blocked := by
+  rw [run'_bind] at h
+  rcases summary_run bs hs site n v t with hs' | hs' <;> rw [hs'] at h
+  · simp at h
+  · cases h; rfl
+
+/-! ## One loop -/
+
+/-- The program with the loop, cut after `fuel` iterations. -/
+def count (fuel : Nat) : Sea Unit := do
+  let n ← Sea.nondet 64 0
+  let i ← Sea.loop fuel (body 4) n 0
+  Sea.check 2 (i == n)
 
 /-- The program with the loop summarized; the summary's asserts are
 labelled 3. -/
 def countSum : Sea Unit := do
   let n ← Sea.nondet 64 0
-  let i ← Sea.summary inv 3 havoc body n 0
+  let i ← Sea.summary inv 3 (havoc 1) (body 4) n 0
   Sea.check 2 (i == n)
-
-/-! ## Runs
-
-On `n = 5` the loop halts after five iterations; with fuel 3 it is cut,
-which is `blocked`. -/
 
 /-- Every scalar is 5. -/
 def oracle5 : Oracle := .ofFlat (fun _ w => BitVec.ofNat w 5) (fun _ _ _ => 0)
 
+-- On `n = 5`, with every bit 1, the loop halts after five iterations; with
+-- fuel 3 it is cut, which is `blocked`.
 /-- info: "halted" -/
 #guard_msgs in #eval (count 10).status oracle5
 /-- info: "SeaBed.Outcome.blocked" -/
 #guard_msgs in #eval (count 3).status oracle5
 
-/-! ## The proof -/
-
-/-- The body reads no input, so every oracle runs it the same way. -/
-theorem body_run' (n i : BitVec 64) (v v' : Oracle) (t : ObjTable) :
-    (body n i).run' v' t = (body n i).run' v t := by
-  unfold body; split <;> rfl
-
-theorem body_keepsTable (n i : BitVec 64) : KeepsTable (body n i) := by
-  intro o t a t' h
-  unfold body at h
-  split at h
-  · simp only [run'_bind, run'_check, *, decide_true, ↓reduceIte, run'_pure] at h
-    cases h; rfl
-  · cases h; rfl
-
-theorem havocs : Havocs havoc body :=
-  fun v _ s => ⟨v.setScalar 1 64 s, by simp [havoc, Sea.nondet, Sea.run', ReaderT.run,
-    StateT.run, Oracle.scalar_setScalar], fun n i t => body_run' n i v _ t⟩
-
-theorem body_run'_eq (n i : BitVec 64) (v : Oracle) (t : ObjTable) :
-    (body n i).run' v t = if i < n then .ok (.next (i + 1), t) else .ok (.exit i, t) := by
-  unfold body
-  by_cases h : i < n <;> simp [h] <;> rfl
-
 theorem countSum_safe : Sea.Safe countSum := by
   rw [safe_iff_run]
   intro o t e he
-  simp only [countSum, summary, summaryIter, havoc, run'_bind, run'_check, run'_assume,
-    run'_atCtx, body_run'_eq] at he
-  simp only [Sea.nondet, Sea.run', ReaderT.run, StateT.run] at he
-  generalize o.scalar 0 64 = n at he
-  generalize (o.shift [.summary]).scalar 1 64 = i at he
-  have h0 : (0 : BitVec 64) ≤ n := by bv_omega
-  simp only [inv, h0, decide_true, ↓reduceIte] at he
-  by_cases hi : i ≤ n <;> simp only [hi, decide_true, decide_false, ↓reduceIte] at he
-  · by_cases hlt : i < n <;> simp only [hlt, ↓reduceIte] at he
-    · have : i + 1 ≤ n := by bv_omega
-      simp only [this, decide_true] at he
-      cases he; rfl
-    · have : i = n := by bv_omega
-      simp [this, pure, ReaderT.pure, StateT.pure, Except.pure] at he
-  · cases he; rfl
+  simp only [countSum, run'_bind, run'_nondet] at he
+  exact summary_check_run 4 1 3 2 _ o t e (by rw [run'_bind]; exact he)
+
+theorem count_refines (fuel : Nat) :
+    Refines (Keys.none.union (((keys 4 1).under [.summary]).union Keys.none))
+      (count fuel) countSum :=
+  (Refines.refl _).bind
+    (fun n => (summary_refines (body_keepsTable 4) (havocs 4 1 (by decide)) fuel n 0).bind
+      (fun _ => Refines.refl _) (Ignores.none _) (fun _ => Ignores.check _ _ _))
+    (Ignores.nondet 64 0 (by simp [Keys.union, Keys.under, Keys.none]))
+    (fun _ => Ignores.none _)
 
 /-- The counting loop is safe at every fuel: partial correctness. -/
 theorem count_safe (fuel : Nat) : Sea.Safe (count fuel) :=
-  safe_of_summary_in (inv := inv) (site := 3) (havoc := havoc) (Sea.nondet 64 0)
-    (fun n i => Sea.check 2 (i == n)) id (fun _ => 0) body_keepsTable havocs
-    (fun o' o t h => by
-      have := (h [] (by simp)).1
-      simp only [Sea.nondet, Sea.run', ReaderT.run, StateT.run, Oracle.scalar, this])
-    (fun _ _ _ _ _ _ => rfl) countSum_safe fuel
+  (count_refines fuel).safe countSum_safe
+
+/-! ## Two loops in sequence -/
+
+/-- Two loops: the second counts to the first's result. The first reads
+its bit at site 4, the second at site 5. -/
+def count2 (fuel : Nat) : Sea Unit := do
+  let n ← Sea.nondet 64 0
+  let i ← Sea.loop fuel (body 4) n 0
+  Sea.check 2 (i == n)
+  let j ← Sea.loop fuel (body 5) i 0
+  Sea.check 6 (j == i)
+
+/-- Both loops summarized: the first havocs at site 1, the second at site
+2, both under `[.summary]`. -/
+def count2Sum : Sea Unit := do
+  let n ← Sea.nondet 64 0
+  let i ← Sea.summary inv 3 (havoc 1) (body 4) n 0
+  Sea.check 2 (i == n)
+  let j ← Sea.summary inv 7 (havoc 2) (body 5) i 0
+  Sea.check 6 (j == i)
+
+theorem count2Sum_safe : Sea.Safe count2Sum := by
+  rw [safe_iff_run]
+  intro o t e he
+  simp only [count2Sum, run'_bind, run'_nondet] at he
+  rcases summary_run 4 1 3 (o.scalar 0 64) o t with h | h <;> rw [h] at he
+  · simp only [run'_check, beq_self_eq_true, ↓reduceIte] at he
+    exact summary_check_run 5 2 7 6 _ o t e (by rw [run'_bind]; exact he)
+  · cases he; rfl
+
+/-- The witness keys of the two summaries are disjoint: sites 4 and 1 for
+the first, 5 and 2 for the second. -/
+theorem keys_disjoint {c : Ctx} {s : Nat} (h₁ : ((keys 4 1).under [.summary]) c s)
+    (h₂ : ((keys 5 2).under [.summary]) c s) : False := by
+  obtain ⟨_, -, h₁⟩ := h₁
+  obtain ⟨_, -, h₂⟩ := h₂
+  simp only [keys, Keys.union, Keys.site] at h₁ h₂
+  omega
+
+theorem count2_refines (fuel : Nat) : ∃ D, Refines D (count2 fuel) count2Sum := by
+  refine ⟨_, (Refines.refl _).bind (fun n =>
+    (summary_refines (body_keepsTable 4) (havocs 4 1 (by decide)) fuel n 0).bind (fun i =>
+      (Refines.refl _).bind (fun _ =>
+        (summary_refines (body_keepsTable 5) (havocs 5 2 (by decide)) fuel i 0).bind
+          (fun _ => Refines.refl _) (Ignores.none _) (fun _ => Ignores.check _ _ _))
+        (Ignores.check _ _ _) (fun _ => Ignores.none _))
+      ?_ ?_)
+    (Ignores.nondet 64 0 ?_) (fun _ => Ignores.none _)⟩
+  · -- The first summary ignores the second's witness keys.
+    refine (summary_dependsOn' 4 1 3 n).mono ?_
+    rintro c s (h | h | h) hk
+    · exact h
+    · exact keys_disjoint hk h
+    · exact h
+  · -- What follows the first summary ignores its witness keys.
+    intro i
+    refine Ignores.bind (Ignores.check _ _ _) fun _ =>
+      Ignores.bind ((summary_dependsOn' 5 2 7 i).mono ?_) fun _ => Ignores.check _ _ _
+    intro c s h hk
+    exact keys_disjoint h hk
+  · simp [Keys.union, Keys.under, Keys.none]
+
+theorem count2_safe (fuel : Nat) : Sea.Safe (count2 fuel) :=
+  let ⟨_, h⟩ := count2_refines fuel
+  h.safe count2Sum_safe
+
+/-! ## A loop in a loop -/
+
+/-- The outer body: three iterations, each running the counting loop and
+asserting its result. -/
+def outerBody (fuel : Nat) (n j : BitVec 64) : Sea (LoopStep (BitVec 64) (BitVec 64)) :=
+  if j < 3 then do
+    let i ← Sea.loop fuel (body 4) n 0
+    Sea.check 2 (i == n)
+    pure (.next (j + 1))
+  else pure (.exit j)
+
+/-- The outer body with the inner loop summarized. -/
+def outerBodySum (n j : BitVec 64) : Sea (LoopStep (BitVec 64) (BitVec 64)) :=
+  if j < 3 then do
+    let i ← Sea.summary inv 3 (havoc 1) (body 4) n 0
+    Sea.check 2 (i == n)
+    pure (.next (j + 1))
+  else pure (.exit j)
+
+def nest (fuel : Nat) : Sea (BitVec 64) := do
+  let n ← Sea.nondet 64 0
+  Sea.loop fuel (outerBody fuel) n 0
+
+def nestSum (fuel : Nat) : Sea (BitVec 64) := do
+  let n ← Sea.nondet 64 0
+  Sea.loop fuel outerBodySum n 0
+
+-- The inner loop of outer iteration `j` reads its bits at
+-- `[.iter j, .iter k]`: with every bit 1 the program halts.
+/-- info: "halted" -/
+#guard_msgs in #eval (nest 10).status oracle5
+
+theorem outerBody_refines (fuel : Nat) (n j : BitVec 64) :
+    Refines ((keys 4 1).under [.summary]) (outerBody fuel n j) (outerBodySum n j) := by
+  unfold outerBody outerBodySum
+  split
+  · refine ((summary_refines (body_keepsTable 4) (havocs 4 1 (by decide)) fuel n 0).bind
+      (fun _ => Refines.refl _) (Ignores.none _)
+      (fun _ => Ignores.bind (Ignores.check _ _ _) fun _ => Ignores.pure _ _)).mono ?_
+    rintro c s (h | h)
+    · exact h
+    · exact h.elim
+  · exact (Refines.refl _).mono fun _ _ h => h.elim
+
+theorem outerBodySum_inductive (n : BitVec 64) : Inductive (fun _ _ => True) outerBodySum n := by
+  intro v t j _
+  refine ⟨fun e h => ?_, fun _ _ _ => trivial⟩
+  unfold outerBodySum at h
+  split at h
+  · rw [run'_bind] at h
+    rcases summary_run 4 1 3 n v t with hs | hs <;> rw [hs] at h
+    · simp only [beq_self_eq_true] at h
+      cases h
+    · cases h; rfl
+  · cases h
+
+theorem nestSum_safe (fuel : Nat) : Sea.Safe (nestSum fuel) := by
+  rw [safe_iff_run]
+  intro o t e he
+  simp only [nestSum, run'_bind, run'_nondet] at he
+  exact (safe_iff_run.mp (loopSafe_of_inductive trivial (outerBodySum_inductive _) fuel)) o t e he
+
+theorem nest_safe (fuel : Nat) : Sea.Safe (nest fuel) :=
+  ((Refines.refl _).bind
+    (fun n => Refines.loop (fun j => outerBody_refines fuel n j) fuel 0)
+    (Ignores.nondet 64 0 (by simp [Keys.iters]))
+    (fun _ => Ignores.none _)).safe (nestSum_safe fuel)
 
 end SeaBed.Examples.CountLoop
