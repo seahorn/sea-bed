@@ -60,7 +60,13 @@ memory-safety violations are outcomes, not assumptions.
   (`Sea.KeepsTable`), and the havoc reaches every state with the
   invariant without changing what the body reads (`Sea.HavocsFrom`, from
   footprints by `Sea.havocsFrom_of_footprints`). Loops in sequence and
-  nested loops compose when their summaries use sites of their own. The
+  nested loops compose when their summaries use sites of their own. A
+  carried memory is havocked whole by `sea.mem.nondet`, so the invariant
+  must say it has no pointer pieces and no tracked marks (`Clean` in the
+  memset example). This is the decided limit of the first slice
+  (PureLoops.md, decision D8), which sea-mlir enforces by a check. The
+  planned extension is a havoc limited to the body's write footprint that
+  keeps the other cells, pieces and marks from the initial state. The
   deep embedding does not parse `sea.loop` yet.
 - `SeaBed/Examples/CountLoop.lean`: a counting loop whose body reads a
   nondet bit per iteration, proved safe at every fuel through its summary
@@ -502,8 +508,8 @@ kernel deep-recursion error at 102,400).
 
 `SeaBed.Deep.CertMultiElab` does the same for programs with several
 blocks and any terminators (`br`, `condBr`, `halt`, `unreachable`), as
-long as the blocks form a DAG from the entry (the semantics has no loops
-yet):
+long as the blocks form a DAG from the entry (the deep embedding has no
+loops yet):
 
 ```lean
 sea_cert_multi_prog <ns> <p>

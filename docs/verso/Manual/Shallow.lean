@@ -143,7 +143,8 @@ through a malformed state unnoticed.
 
 {docstring SeaBed.Oracle}
 
-The oracle is total, and its keys are those of `sea-run`'s input files. A
+The oracle is total, and at context `[]` its keys are those of `sea-run`'s
+input files; loop iterations read under their context (`Oracle.shift`). A
 run of sea-bed and a run of `sea-run` on the same input file therefore read
 the same values, which is what makes the two comparable.
 
@@ -308,8 +309,8 @@ has larger examples of both kinds.
 A sea program with several blocks becomes one Lean function per block. The
 function's parameters are the block's arguments, followed by the values it
 uses from blocks that dominate it. A branch is a tail call, and
-`sea.cond_br` is an `if`. sea-bed has no loops, so the functions are not
-recursive.
+`sea.cond_br` is an `if`. The generated programs have no loops, so the
+functions are not recursive.
 
 If `vcgen` unfolded every call, it would verify a block once for each path
 that reaches it, and a chain of `k` diamonds has `2^k` paths. sea-bed avoids

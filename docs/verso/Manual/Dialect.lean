@@ -210,7 +210,8 @@ Within the covered ops, sea-bed fixes the options of `sea-run` at their
 defaults: memory errors stop the run (no `--defer-memory-errors`), address 0
 is null (`--addr0-is-null`), and `sea.memhavoc` of the null pointer does
 nothing (`--memhavoc-null=noop`, which sea-mlir names an open decision of
-the semantics). It has no step limit, as it has no loops.
+the semantics). It has no step limit: its programs have no loops, and the
+shallow `sea.loop` cuts a run by fuel, as `blocked`, instead.
 
 # How to read a definition
 %%%

@@ -108,8 +108,11 @@ parsing. `sea-run --trace` takes 4.0 s and 240 MB.
 
 sea-bed is experimental, and its coverage of sea is partial.
 
-The semantics has no loops: the checker rejects a cyclic control-flow graph,
-and every proof technique in this manual relies on that. It has no
+The deep embedding and the generated programs have no loops: the checker
+rejects a cyclic control-flow graph, and every proof technique in this
+manual relies on that. The shallow embedding has the planned structured
+`sea.loop` and its summaries (`SeaBed/Shallow/Loop.lean`), which no
+imported program uses yet. It has no
 `sea.free`, so objects never die. It has no word layouts, no structs, and no
 placement of objects at addresses; steps that need an address end the run as
 `limit`. Pointers are 64 bits wide and memories hold bytes.

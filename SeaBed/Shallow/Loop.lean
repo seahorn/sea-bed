@@ -2,6 +2,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 import SeaBed.Shallow.Monad
+import SeaBed.Shallow.Memory
 
 /-!
 # Pure loops and their summaries
@@ -44,12 +45,17 @@ sea-run cannot reach); running out of fuel is not `stuck`.
 
 ## The context-relative oracle
 
-The body is arbitrary Lean code in `Sea`, so it could in principle read
-any key of the oracle. It cannot: `Sea.atCtx d x` runs `x` on
-`o.shift d`, and no operation of `Sea` recovers `o` from it. A body
-therefore reads only keys under its iteration's context, by construction
-and without a hypothesis. This is what lets one iteration at the context
-`[.summary]` stand for every iteration `[.iter n]`.
+The body is arbitrary Lean code in `Sea`. `Sea.atCtx d x` runs `x` on
+`o.shift d`, and no operation of `Sea` recovers `o` from that view, so
+the ops in the body read under the iteration's context. This is not a
+guarantee about the body as a Lean term: a body can close over a value
+read before the loop, for example the oracle itself by `read`, and then
+look at any key. The theorems do not rely on the view for that reason.
+What a body and a havoc read is a hypothesis wherever it matters
+(`Sea.HavocsFrom`, `Sea.Ignores`, `Sea.DependsOn`), and a program
+generated from sea, whose body reads only through its ops, meets it.
+This is what lets one iteration at the context `[.summary]` stand for
+every iteration `[.iter n]`.
 
 ## Safety from an invariant
 
@@ -82,10 +88,26 @@ an oracle view, while the body sees what it would see on any given view.
 produce every state with the invariant. Restricting to the invariant's
 states is what makes memory states possible: `sea.mem.nondet` makes only
 memories of plain bytes that no tracked update wrote, and the invariant
-can say that the loop's memories are of that kind
-(`SeaBed.Examples.MemsetLoop`). A pointer state should go the same way,
-with the invariant fixing its object and the havoc taking the object from
-the inputs; no example shows it yet.
+can say that the loop's memories are of that kind (`Clean` in
+`SeaBed.Examples.MemsetLoop`).
+
+This is a decided limit (PureLoops.md, decision D8). A whole-memory
+havoc by `sea.mem.nondet` cannot make a memory that holds a pointer piece
+or a tracked mark, so the invariant must say that the carried memory has
+neither (`Clean` in the example). In the first slice, summaries are only
+for loops whose carried memory has no pointer pieces and no tracked marks,
+and a verifier or VC check in sea-mlir enforces it. Without that check, a
+pointer stored into the carried memory before the loop makes the
+summary's first assert fail: the summary stays sound but proves nothing.
+The planned extension, once there is a use, is a havoc limited to the
+body's write footprint: it havocs only the cells the body may write and
+keeps the others, pieces and marks included, from `s0`, and the
+invariant may then refer to `s0`. Whether summaries apply at the abstract
+or the placed level is still open.
+
+A pointer in the state should go the same way as the memory, with the
+invariant fixing its object and the havoc taking the object from the
+inputs; no example shows it yet.
 
 ## Refinement
 
@@ -95,6 +117,7 @@ from the same object table that reaches the same outcome or a violation,
 on an oracle that differs from `p`'s only on the keys of `D`. It transfers
 safety from `q` to `p` (`Sea.Refines.safe`) and is preserved by
 
+* composition (`Sea.Refines.trans`), adding up the keys;
 * bind (`Sea.Refines.bind`), when the witness keys of each side are keys
   the refining program of the other side does not read (`Sea.Ignores`);
 * a context (`Sea.Refines.atCtx`): the keys move under it;
@@ -309,6 +332,12 @@ theorem Ignores.nondet {D : Keys} (w site : Nat) (h : ¬ D [] site) :
   intro o' o t ha
   simp only [run'_nondet, Oracle.scalar, (ha [] site h).1]
 
+theorem Ignores.memNondet {D : Keys} (site : Nat) (h : ¬ D [] site) :
+    Ignores D (Sea.memNondet site) := by
+  intro o' o t ha
+  show Except.ok (({ byte := o'.cellAt [] site } : Mem), t) = .ok ({ byte := o.cellAt [] site }, t)
+  rw [(ha [] site h).2]
+
 theorem Ignores.bind {D : Keys} {x : Sea α} {f : α → Sea β} (hx : Ignores D x)
     (hf : ∀ a, Ignores D (f a)) : Ignores D (x >>= f) := by
   intro o' o t ha
@@ -346,6 +375,25 @@ theorem Refines.mono {D D' : Keys} {p q : Sea α} (h : Refines D p q)
   intro o t r hp hr
   obtain ⟨o', ha, hc⟩ := h o t r hp hr
   exact ⟨o', ha.mono hD, hc⟩
+
+/-- Refinement is transitive: the witness keys add up. -/
+theorem Refines.trans {D₁ D₂ : Keys} {p q r : Sea α} (h₁ : Refines D₁ p q) (h₂ : Refines D₂ q r) :
+    Refines (D₁.union D₂) p r := by
+  intro o t res hp hr
+  obtain ⟨o₁, ha₁, hc₁⟩ := h₁ o t res hp hr
+  have agree : ∀ {o₂ : Oracle}, o₂.AgreeOff D₂ o₁ → o₂.AgreeOff (D₁.union D₂) o := by
+    intro o₂ ha₂ c s hc
+    have a := ha₂ c s (fun h => hc (Or.inr h))
+    have b := ha₁ c s (fun h => hc (Or.inl h))
+    exact ⟨a.1.trans b.1, a.2.trans b.2⟩
+  rcases hc₁ with hc₁ | ⟨e, hc₁, he⟩
+  · obtain ⟨o₂, ha₂, hc₂⟩ := h₂ o₁ t res hc₁ hr
+    exact ⟨o₂, agree ha₂, hc₂⟩
+  · obtain ⟨o₂, ha₂, hc₂⟩ := h₂ o₁ t _ hc₁ (by intro h; cases h; exact he rfl)
+    refine ⟨o₂, agree ha₂, ?_⟩
+    rcases hc₂ with hc₂ | ⟨e', hc₂, he'⟩
+    · exact Or.inr ⟨e, hc₂, he⟩
+    · exact Or.inr ⟨e', hc₂, he'⟩
 
 /-- **Refinement transfers safety.** -/
 theorem Refines.safe {D : Keys} {p q : Sea α} (h : Refines D p q) (hq : Sea.Safe q) :

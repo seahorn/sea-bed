@@ -24,6 +24,7 @@ and in the planned `sea.loop` form (PureLoops.md, section 1):
   sea.loop iter(%c0, %m0 : i64, !sea.mem<!sea.ptr<64>, i8>) ins(%p : !sea.ptr<64>)
       exits [^done] {
   ^head(%i: i64, %m: !sea.mem<!sea.ptr<64>, i8>, %p_: !sea.ptr<64>):
+    %c16 = sea.const 16 : i64
     %lt = sea.icmp ult, %i, %c16 : i64
     sea.cond_br %lt, ^body, ^out
   ^body:
@@ -40,7 +41,8 @@ and in the planned `sea.loop` form (PureLoops.md, section 1):
   %c5 = sea.const 5 : i64
   %q5 = sea.ptr.add %p, %c5 : !sea.ptr<64>, i64
   %b = sea.load %m2[%q5] : !sea.mem<!sea.ptr<64>, i8> -> i8
-  %eq = sea.icmp eq, %b, %z : i8
+  %z0 = sea.const 0 : i8
+  %eq = sea.icmp eq, %b, %z0 : i8
   sea.assert %eq
   sea.halt
 ```
@@ -52,6 +54,13 @@ that `m` is a memory of plain bytes that no tracked update wrote
 `sea.mem.nondet`, reach every state with the invariant: `sea.mem.nondet`
 makes exactly the clean memories. The havoc reads sites 1 and 2 under
 `[.summary]`; the body reads no input.
+
+This is the limit of the first slice (PureLoops.md, decision D8): a
+memory that holds a pointer piece or a tracked mark is not `Clean`
+(`m.writePtr p q` never is), and summaries are only for loops whose
+carried memory has neither; sea-mlir checks that. The planned extension,
+a havoc limited to the body's write footprint that keeps the other cells
+from `s0`, is described in `SeaBed.Shallow.Loop`, "The summary".
 
 `fill_safe` proves the program safe at every fuel: the summarized program
 is safe (`fillSum_safe`) and refines it (`fill_refines`).
@@ -260,24 +269,21 @@ theorem fillSum_safe : Sea.Safe fillSum := by
 
 /-! ## The program refines its summary -/
 
-theorem Ignores.memNondet {D : Keys} (site : Nat) (h : ¬ D [] site) :
-    Ignores D (Sea.memNondet site) := by
-  intro o' o t ha
-  simp only [run'_memNondet, Oracle.cell, (ha [] site h).2]
-
-theorem fill_refines (fuel : Nat) : ∃ D, Refines D (fill fuel) fillSum :=
-  ⟨_, (Refines.refl _).bind (fun m0 =>
+theorem fill_refines (fuel : Nat) :
+    Refines (Keys.none.union (Keys.none.union
+        (((Keys.none.union havocKeys).under [.summary]).union Keys.none)))
+      (fill fuel) fillSum :=
+  (Refines.refl _).bind (fun m0 =>
     (Refines.refl _).bind (fun p =>
       (summary_refines body_keepsTable havocs fuel p (0, m0)).bind
         (fun _ => Refines.refl _) (Ignores.none _)
         (fun _ => Ignores.of_run (fun _ _ _ => rfl) _))
       (Ignores.of_run (fun _ _ _ => rfl) _) (fun _ => Ignores.none _))
     (Ignores.memNondet 0 (by simp [Keys.union, Keys.under, Keys.none]))
-    (fun _ => Ignores.none _)⟩
+    (fun _ => Ignores.none _)
 
 /-- The memset loop is safe at every fuel: partial correctness. -/
 theorem fill_safe (fuel : Nat) : Sea.Safe (fill fuel) :=
-  let ⟨_, h⟩ := fill_refines fuel
-  h.safe fillSum_safe
+  (fill_refines fuel).safe fillSum_safe
 
 end SeaBed.Examples.MemsetLoop

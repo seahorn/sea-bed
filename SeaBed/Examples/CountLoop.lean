@@ -233,15 +233,18 @@ theorem keys_disjoint {c : Ctx} {s : Nat} (h₁ : ((keys 4 1).under [.summary]) 
   simp only [keys, Keys.union, Keys.site] at h₁ h₂
   omega
 
-theorem count2_refines (fuel : Nat) : ∃ D, Refines D (count2 fuel) count2Sum := by
-  refine ⟨_, (Refines.refl _).bind (fun n =>
+theorem count2_refines (fuel : Nat) :
+    Refines (Keys.none.union (((keys 4 1).under [.summary]).union
+        (Keys.none.union (((keys 5 2).under [.summary]).union Keys.none))))
+      (count2 fuel) count2Sum := by
+  refine (Refines.refl _).bind (fun n =>
     (summary_refines (body_keepsTable 4) (havocs 4 1 (by decide)) fuel n 0).bind (fun i =>
       (Refines.refl _).bind (fun _ =>
         (summary_refines (body_keepsTable 5) (havocs 5 2 (by decide)) fuel i 0).bind
           (fun _ => Refines.refl _) (Ignores.none _) (fun _ => Ignores.check _ _ _))
         (Ignores.check _ _ _) (fun _ => Ignores.none _))
       ?_ ?_)
-    (Ignores.nondet 64 0 ?_) (fun _ => Ignores.none _)⟩
+    (Ignores.nondet 64 0 ?_) (fun _ => Ignores.none _)
   · -- The first summary ignores the second's witness keys.
     refine (summary_dependsOn' 4 1 3 n).mono ?_
     rintro c s (h | h | h) hk
@@ -257,13 +260,16 @@ theorem count2_refines (fuel : Nat) : ∃ D, Refines D (count2 fuel) count2Sum :
   · simp [Keys.union, Keys.under, Keys.none]
 
 theorem count2_safe (fuel : Nat) : Sea.Safe (count2 fuel) :=
-  let ⟨_, h⟩ := count2_refines fuel
-  h.safe count2Sum_safe
+  (count2_refines fuel).safe count2Sum_safe
 
 /-! ## A loop in a loop -/
 
 /-- The outer body: three iterations, each running the counting loop and
-asserting its result. -/
+asserting its result. The inner loop gets the outer loop's fuel. That is
+enough: safety holds at every fuel, and a run whose loops terminate is
+reached by any fuel at least as large as each loop needs, since more fuel
+does not change an outcome other than `blocked`
+(`Sea.loopFrom_fuel_mono`). -/
 def outerBody (fuel : Nat) (n j : BitVec 64) : Sea (LoopStep (BitVec 64) (BitVec 64)) :=
   if j < 3 then do
     let i ← Sea.loop fuel (body 4) n 0

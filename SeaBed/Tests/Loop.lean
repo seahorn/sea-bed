@@ -104,6 +104,8 @@ def five' : Oracle := five.graftAt [.summary] ((five.shift [.iter 4]).setScalar 
 #guard_msgs in #print axioms summary_refines
 /-- info: 'SeaBed.Sea.Refines.bind' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Refines.bind
+/-- info: 'SeaBed.Sea.Refines.trans' does not depend on any axioms -/
+#guard_msgs in #print axioms Refines.trans
 /-- info: 'SeaBed.Sea.Refines.atCtx' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Refines.atCtx
 /-- info: 'SeaBed.Sea.Refines.loop' depends on axioms: [propext, Classical.choice, Quot.sound] -/

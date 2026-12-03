@@ -244,7 +244,10 @@ a missing input is a `limit` error. The oracle here is total, so reading
 eagerly and reading lazily give the same values, and the missing-input
 error does not arise. -/
 structure Oracle where
+  /-- The value of `sea.nondet [site] : iw` at a context. -/
   scalarAt : Ctx → Nat → (w : Nat) → BitVec w
+  /-- The byte of a `sea.mem.nondet [site]` memory at a context, object and
+  offset. -/
   cellAt : Ctx → Nat → ObjId → BitVec 64 → BitVec 8
 
 /-- The value of scalar site `site` at the current context (`[]` of this
