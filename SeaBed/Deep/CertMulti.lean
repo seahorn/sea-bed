@@ -70,7 +70,7 @@ def termRun (p : Prog) (n : Nat) (tm : Term) (ρ : Env) (o : Oracle) (t : ObjTab
       if b then p.runBlocks 0 n .top tb (p.enter tb ta ρ) o t
       else p.runBlocks 0 n .top fb (p.enter fb fa ρ) o t
     | _ => .error .stuck
-  | .loop it ins ss xs es head exits _ =>
+  | .loop it ins ss xs es head exits _ _ =>
     match Kinds.ofVals xs (ρ.gets ins), Kinds.ofVals ss (ρ.gets it) with
     | .ok x, .ok s0 =>
       afterLoop (Sea.loopFromTR (fun x s o t => p.runBlocks 0 n (.loop ss es) head

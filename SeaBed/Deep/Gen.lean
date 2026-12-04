@@ -3,6 +3,7 @@
 
 import SeaBed.Deep.Syntax
 import SeaBed.Deep.Regions
+import SeaBed.Shallow.Monad
 import Std.Data.HashMap
 import Std.Data.HashSet
 
@@ -220,13 +221,16 @@ def siteOf (op : Op) : GenM Nat := do
   | none => problem s!"{op.name} without a site"; return 0
 
 /-- The `ctx` attribute of a site op (sea-unroll's copies, `ctx = [3 : i64,
-0 : i64]`, or `ctx = [3, 0]` as MLIR prints i64 entries): the iteration
-indices it reads at, outermost first. None without the attribute, which is
-the run's context outside a loop. As in sea-mlir's verifier
-(`verifySiteContext`), `ctx = []` is a problem (the empty context is
-written by leaving out `ctx`), and so is an entry that is not a
-non-negative i64. -/
-def ctxOf (op : Op) : GenM (Option (List Nat)) := do
+0 : i64]`, or `ctx = [3, 0]` as MLIR prints i64 entries): the context it
+reads at, outermost first. None without the attribute, which is the run's
+context outside a loop. An entry is an iteration index, or `-1`, the
+summary entry that sea-mlir's custom form writes `*` (`kSummaryCtxEntry`,
+PureLoops.md D6; the generic form prints the stored i64): `ctx [3, *]`
+is `ctx = [3, -1]`, read at `[.iter 3, .summary]`. As in sea-mlir's
+verifier (`verifySiteContext`), `ctx = []` is a problem (the empty
+context is written by leaving out `ctx`), and so is an entry that is
+neither a non-negative i64 nor `-1`. -/
+def ctxOf (op : Op) : GenM (Option Ctx) := do
   match op.attr? "ctx" with
   | none => return none
   | some (.other t) =>
@@ -237,7 +241,7 @@ def ctxOf (op : Op) : GenM (Option (List Nat)) := do
     if body.isEmpty then
       problem s!"{op.name}: context must not be empty (the empty context is written by leaving out ctx)"
       return none
-    let mut c : List Nat := []
+    let mut c : Ctx := []
     for e in body.splitOn "," do
       let parts := e.splitOn ":"
       let n := (parts[0]!).trimAscii.toString
@@ -245,17 +249,18 @@ def ctxOf (op : Op) : GenM (Option (List Nat)) := do
         | [_] => "i64"
         | [_, t] => t.trimAscii.toString
         | _ => ""
-      match n.toNat?, ty == "i64" with
-      | some k, true => c := c ++ [k]
-      | _, _ =>
-        problem s!"{op.name}: context entries must be non-negative i64 iteration indices, got {e.trimAscii}"
+      match n.toNat?, n == "-1", ty == "i64" with
+      | some k, _, true => c := c ++ [.iter k]
+      | none, true, true => c := c ++ [.summary]
+      | _, _, _ =>
+        problem s!"{op.name}: context entries must be non-negative i64 iteration indices or the summary entry `*` (-1), got {e.trimAscii}"
         return none
     return some c
   | some _ => problem s!"{op.name}: ctx is not a list of indices"; return none
 
-/-- A context as a Lean literal, `[.iter 3, .iter 0]`. -/
-def ctxLit (c : List Nat) : String :=
-  "[" ++ ", ".intercalate (c.map fun k => s!".iter {k}") ++ "]"
+/-- A context as a Lean literal, `[.iter 3, .summary]`. -/
+def ctxLit (c : Ctx) : String :=
+  "[" ++ ", ".intercalate (c.map fun | .iter k => s!".iter {k}" | .summary => ".summary") ++ "]"
 
 /-- The computation `e` of a site op, read at the op's own context if it
 has one (`Sea.atCtx`). -/
@@ -646,6 +651,156 @@ def forbiddenInLoop : List String :=
   ["sea.alloca", "sea.malloc", "sea.ptr.nondet", "sea.global", "sea.segment", "sea.halt",
    "sea.unreachable"]
 
+/-! ## Sites -/
+
+/-- The ops with a site (sea-mlir's `NondetSiteOpInterface`). -/
+def siteOps : List String :=
+  ["sea.nondet", "sea.struct.nondet", "sea.mem.nondet", "sea.memhavoc", "sea.alloca",
+   "sea.malloc", "sea.ptr.nondet"]
+
+/-- The text of a `ctx` attribute with its `: i64` types dropped, so that
+`[3 : i64, -1 : i64]` and `[3, -1]` are one key; empty without one. -/
+def ctxKey (op : Op) : String :=
+  match op.attr? "ctx" with
+  | some (.other t) =>
+    (t.replace ": i64" "").replace " " ""
+  | some a => toString (repr a)
+  | none => ""
+
+/-- sea-mlir's `ProgramOp::verifyRegions`: (site, context) is unique in a
+program, over all its regions (loop bodies and summary regions
+included): a second site op with the same site and `ctx` is a problem,
+`duplicate nondet site 1 ctx [*]`. -/
+partial def checkSiteKeys (blocks : Array Block) : GenM Unit := do
+  let rec walk (bs : Array Block) (seen : Std.HashSet (Int × String)) :
+      GenM (Std.HashSet (Int × String)) := do
+    let mut seen := seen
+    for b in bs do
+      for op in b.ops do
+        if siteOps.contains op.name then
+          if let some site := op.intAttr? "site" then
+            let key := (site, ctxKey op)
+            if seen.contains key then
+              problem (s!"duplicate nondet site {site}" ++
+                (if key.2.isEmpty then "" else s!" ctx {key.2.replace "-1" "*"}"))
+            seen := seen.insert key
+        for r in op.regions do seen ← walk r seen
+    return seen
+  discard <| walk blocks {}
+
+/-! ## Loop summaries -/
+
+/-- The sea ops whose operands and results are all integers (or that
+have none) but that have an effect, which sea-mlir's verifier refuses
+in a summary region as "an op with effects" (`summaryOpRefusal`; they
+are not memory-effect free). -/
+def summaryEffectOps : List String :=
+  ["sea.nondet", "sea.assume", "sea.assert", "sea.print", "sea.print.scope", "sea.print.end",
+   "sea.tracking_on", "sea.tracking_off", "sea.free"]
+
+/-- The terminators of sea programs other than `sea.yield`. -/
+def nonYieldTerminators : List String :=
+  ["sea.br", "sea.cond_br", "sea.halt", "sea.unreachable", "sea.loop", "sea.loop.next",
+   "sea.loop.exit"]
+
+/-- Why `op` may not be in a summary region (`inv`, `post j`) of a
+`sea.loop`, or none: sea-mlir's `summaryOpRefusal` (SeaOps.cpp, at
+fa8f224), in its order. The ops are pure integer ops, so Inv and Post_j
+cannot fail. `last` says whether the op ends the block; `tyOf'` gives
+the operand types. `sea.loop.next` and `sea.loop.exit` are refused by
+their own verifier first, with its message. -/
+def summaryOpRefusal (op : Op) (last : Bool) (tyOf' : String → Ty) : Option String :=
+  let isInt : Ty → Bool := fun | .int _ => true | _ => false
+  if op.name == "sea.loop.next" || op.name == "sea.loop.exit" then
+    some "only in the body of its sea.loop (not in a summary region)"
+  else if op.name == "sea.yield" then
+    if last then none else some "a sea.yield before the end"
+  else if !op.name.startsWith "sea." then some "an op of another dialect"
+  else if !op.regions.isEmpty || !op.successors.isEmpty || nonYieldTerminators.contains op.name then
+    some "control flow or a nested region"
+  else if summaryEffectOps.contains op.name then
+    some "an op with effects (nondet, assume, assert, store, print)"
+  else if !(op.operands.all (isInt ∘ tyOf')) || !(op.resultTypes.all isInt) then
+    some "a non-integer operand or result (memory, pointer, address or struct: a load or pointer op could fail)"
+  else if op.hasAttr "nsw" || op.hasAttr "nuw" then
+    some "a no-wrap promise (nsw / nuw)"
+  else none
+
+/-- The summary blocks of a loop: `inv`, then each `post j` there is,
+with their names in sea-mlir's messages and the argument types sea-mlir
+requires: Inv over the `iter` types then the `ins` types, Post_j over
+the `ins` types, the `iter` types (the initial state) and the argument
+types of exit `j`. `opTy` gives the types of the loop's operands,
+`exitTys j` those of exit `j`'s arguments. -/
+def summaryBlocks (lp : LoopInfo) (opTy : String → Ty) (exitTys : Nat → Array Ty) :
+    Array (String × Block × Array Ty) := Id.run do
+  let st := (lp.op.operands.extract 0 lp.nIter).map opTy
+  let ins := (lp.op.operands.extract lp.nIter lp.op.operands.size).map opTy
+  let mut out := #[]
+  if let some b := lp.inv then out := out.push ("inv", b, st ++ ins)
+  for (pj, j) in lp.posts.zipIdx do
+    if let some b := pj then out := out.push (s!"post {j}", b, ins ++ st ++ exitTys j)
+  return out
+
+/-- Check the summary regions of loop `k` (`lp`) as sea-mlir's verifier
+does (`LoopOp::verifyRegions`, `verifySummaryRegion`): the block's
+argument types, a last op `sea.yield` of one `i1` value, and every op
+allowed (`summaryOpRefusal`). Each value a summary op uses must be
+defined before it in the block (a summary region sees nothing else:
+`sea.loop` is isolated from above, and its regions are siblings). The
+types of the block's values are recorded (`tyOf`). `decode` checks an
+allowed op further (that sea-bed supports it); the shape of the regions
+is checked by `flatten`. -/
+def checkSummary (k : Nat) (lp : LoopInfo) (exitTys : Nat → Array Ty)
+    (decode : Op → GenM Unit) : GenM Unit := do
+  let types0 := (← get).types
+  for (what, b, want) in summaryBlocks lp (fun v => types0.getD v (.other "?")) exitTys do
+    let pre := s!"sea.loop {k}: {what}"
+    -- `sea.loop.next` / `sea.loop.exit` fail their own verifier first
+    if let some op := b.ops.find? fun op => op.name == "sea.loop.next" || op.name == "sea.loop.exit" then
+      problem s!"{op.name} in the {what} region of loop {k}: only in the body of its sea.loop (not in a summary region)"
+      continue
+    for (n, t) in b.args do modify fun s => { s with types := s.types.insert n t }
+    for op in b.ops do
+      for (r, t) in op.results.zip op.resultTypes do
+        modify fun s => { s with types := s.types.insert r t }
+    if b.args.map (·.2) != want then
+      problem (pre ++ " region arguments must be " ++ (if what == "inv" then
+        "the iter types followed by the ins types" else
+        "the ins types, the iter types (the initial state) and the exit's argument types") ++
+        s!": got {b.args.toList.map (·.2)}, expected {want.toList}")
+      continue
+    match b.ops.back? with
+    | some y =>
+      if y.name != "sea.yield" then
+        problem s!"{pre} region must end with sea.yield"; continue
+    | none => problem s!"{pre} region must end with sea.yield"; continue
+    let types := (← get).types
+    let tyOf' (v : String) : Ty := types.getD v (.other "?")
+    let mut defined : Std.HashSet String := Std.HashSet.ofArray (b.args.map (·.1))
+    let mut ok := true
+    for (op, i) in b.ops.zipIdx do
+      match summaryOpRefusal op (i + 1 == b.ops.size) tyOf' with
+      | some why =>
+        problem s!"{op.name} not allowed in a sea.loop summary ({what}) of loop {k}: {why}"
+        ok := false
+      | none => pure ()
+      for v in op.operands do
+        if !defined.contains v then
+          problem s!"{pre} region uses %{v}, not defined before it in the region"
+          ok := false
+      for r in op.results do defined := defined.insert r
+    if !ok then continue
+    let y := b.ops.back!
+    if y.operands.size != 1 || !y.results.isEmpty || tyOf' (y.operands[0]!) != .int 1 then
+      problem s!"{pre} region: sea.yield must yield one i1 value"
+    for op in b.ops.pop do decode op
+
+/-- The problem of a `sea.loop` body block that ends in `sea.yield`, as
+sea-mlir's verifier words it. -/
+def yieldInBody : String :=
+  "sea.yield in a sea.loop body (the body ends with sea.loop.next or sea.loop.exit; sea.yield ends a summary region)"
+
 /-- The Lean type of a tuple of values of the types `ts`, as `Kinds.T`
 nests it: `Unit`, the one type, or `A × B × C`. -/
 def tupleTy (ts : Array Ty) : String :=
@@ -743,7 +898,12 @@ and continues at the exit `e` names, with its values. The `#eval`s run
 the program with `loopFuel` (`sea-bed-gen --loop-fuel`). In trace mode
 the loop is `SeaTr.loop`; the values a loop binds to its head's
 arguments are logged on entry and at each `sea.loop.next`, as sea-run
-logs them. -/
+logs them.
+
+A loop's summary regions (`inv`, `post j`) are checked
+(`checkSummary`) and not written: the generated program runs the loop
+as sea-run does, which ignores summaries. The generator writes Lean,
+not `sea.loop` source, so there is nothing to round-trip. -/
 def genProgram (p : Program) (modName : String) (trace : Bool := false) (split : Nat := 0)
     (tailClosure : Bool := false) (loopFuel : Nat := 1000000) : GenResult := Id.run do
   let flat := flatten p
@@ -831,6 +991,10 @@ def genProgram (p : Program) (modName : String) (trace : Bool := false) (split :
       match infos.get? (flat.loops[k]!).head with
       | some bi => bi.block.args.zip (bi.block.argLocs.map locText)
       | none => #[]
+    checkSiteKeys p.blocks
+    -- the summaries: checked, not generated (sea-run ignores them)
+    for (lp, k) in flat.loops.zipIdx do
+      checkSummary k lp (fun j => (exitTys k)[j]?.getD #[]) fun op => discard (opStmt op)
     -- statements, in program order so that asserts are numbered in order
     let mut stmts : Std.HashMap String (Array Stmt) := {}
     -- the values each statement uses and defines, for `splitBlock`
@@ -854,6 +1018,8 @@ def genProgram (p : Program) (modName : String) (trace : Bool := false) (split :
             problem s!"{op.name} in a sea.loop body (sea-mlir refuses it: a loop body creates no object and does not end the run)"
           if inBody && op.hasAttr "ctx" then
             problem s!"{op.name} with a ctx in a sea.loop body (sea-mlir's verifier refuses it: the context of a body site is computed when it runs)"
+        if inBody && (b.ops.back?.map (·.name)) == some "sea.yield" then
+          problem yieldInBody
         for op in b.ops.pop do
           let st ← opStmt op
           ss := ss.push (if trace then st.traced (locText op.loc) else st)

@@ -7,6 +7,7 @@ import SeaBed.Shallow.Memory
 import SeaBed.Shallow.Blocks
 import SeaBed.Shallow.Ops
 import SeaBed.Shallow.MemOps
+import SeaBed.Shallow.Loop
 import SeaBed.Examples.StoreLoad
 import SeaBed.Examples.Join
 import SeaBed.Examples.Diamonds
@@ -32,7 +33,8 @@ Sources:
 [`Memory.lean`](source/SeaBed/Shallow/Memory.lean.html),
 [`Ops.lean`](source/SeaBed/Shallow/Ops.lean.html),
 [`MemOps.lean`](source/SeaBed/Shallow/MemOps.lean.html),
-[`Blocks.lean`](source/SeaBed/Shallow/Blocks.lean.html).
+[`Blocks.lean`](source/SeaBed/Shallow/Blocks.lean.html),
+[`Loop.lean`](source/SeaBed/Shallow/Loop.lean.html).
 
 # A first program
 
@@ -336,3 +338,38 @@ with the default contract and with a stronger one;
 of 4 to 16 diamonds with `3k` conditions each. The module documentation of
 [`Blocks.lean`](source/SeaBed/Shallow/Blocks.lean.html) gives the exact
 pattern.
+
+# Loops and their summaries
+
+A `sea.loop` is `Sea.loop`: its body maps the read-only inputs `x` and the
+state to the next state or an exit, and iteration `n` runs under the
+context `[.iter n]`. The loop is cut after a fuel of iterations, as
+`blocked`, and it is safe when it is safe at every fuel. sea-mlir's
+summary contract replaces the loop by one iteration with an invariant and,
+per exit, an optional postcondition `Post_j` over the inputs, the initial
+state `s0` and the exit values.
+
+{docstring SeaBed.Sea.summaryPost}
+
+{docstring SeaBed.Sea.summaryExit}
+
+The asserts are what make the summary sound without the obligations of
+the contract as hypotheses: an invariant that is not inductive, or a
+postcondition that does not hold at an exit, fails an assert of the
+summary, and a violation covers every outcome of the loop. The asserts
+of Init, Step and Exit carry labels of their own, as sea-mlir's
+`sea.summary.init`, `.step` and `.exit` do, so a failure says which
+obligation failed. Assuming a
+postcondition without asserting it would let a wrong one through. The
+remaining hypotheses are about the havocs: they can produce every state
+with the invariant and every exit with its postcondition, at keys under
+`[.summary]` that the body does not read.
+
+{docstring SeaBed.Sea.summaryPost_refines}
+
+A refinement transfers safety from the summary to the loop, and composes
+with the program around the loop, with other summarized loops and with an
+enclosing loop. `Sea.summary` is the summary without postconditions.
+[`CountLoop.lean`](source/SeaBed/Examples/CountLoop.lean.html) proves a
+counting loop safe through both: with an exit postcondition, the assert
+after the loop follows from the postcondition alone.

@@ -34,6 +34,12 @@ of a sea.loop that is not the current version of its chain: sea-run
 executes memory in place and refuses it, the Lean semantics reads the
 version it is given).
 
+Of sea-run's output the comparison reads the `status:`, `message:`,
+`at:` and `value:` lines and the reach lines; other lines, such as the
+`assert-ctx:` line of an assert-failed run in a loop (sea-mlir fa8f224),
+are not compared. A loop's summary regions (`inv`, `post j`, fa8f224)
+are checked by sea-bed and ignored by both runs, as sea-run ignores them.
+
 A program with sea.loop runs in Lean with every loop cut after a loop
 fuel of iterations per entry (sea-bed-gen and sea-bed-run --loop-fuel),
 where running out of fuel is `assume-blocked`; sea-run stops a run after

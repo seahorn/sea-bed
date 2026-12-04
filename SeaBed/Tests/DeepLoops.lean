@@ -17,7 +17,7 @@ PureLoops.md): one loop, a nest with an exit out of the inner loop, three
 exits, memory and pointers in the state, memory and a pointer as loop
 inputs, an assert that fails in iteration 2, and a loop that does not
 exit. Each is in MLIR's generic form, as `sea-opt --mlir-print-op-generic`
-prints it from sea-mlir main 4bac58c.
+prints it from sea-mlir fa8f224.
 
 For each program, as in `SeaBed.Tests.DeepOps`:
 
@@ -98,6 +98,7 @@ def singleText : String := "\"builtin.module\"() ({
       \"sea.loop.next\"(%10, %8) : (i32, i32) -> ()
     ^bb2:  // pred: ^bb0
       \"sea.loop.exit\"(%arg1) <{exit = 0 : i64}> : (i32) -> ()
+    }, {
     }) : (i32, i32, i8) -> ()
   ^bb1(%2: i32):  // pred: ^bb0
     %3 = \"sea.const\"() <{value = 10 : i32}> : () -> i32
@@ -121,13 +122,13 @@ def singleCore : Prog :=
                             [[Kind.bv 32]]
                             2
                             [1]
-                            [(0, "6:10"), (0, "6:22"), (1, "6:34")] },
+                            [(0, "6:10"), (0, "6:22"), (1, "6:34")] none },
                 { params := [2],
-                  observe := [(2, "19:8")],
-                  body := [Instr.pure 3 (PureOp.const (Val.bv 32 10#32)) [] true "20:10",
-                           Instr.pure 4 (PureOp.icmp (Sea.Pred.ne) 32) [2, 3] true "21:10",
-                           Instr.eff none (EffOp.check 0) [4] false "22:5"],
-                  term := Term.halt "23:5" },
+                  observe := [(2, "20:8")],
+                  body := [Instr.pure 3 (PureOp.const (Val.bv 32 10#32)) [] true "21:10",
+                           Instr.pure 4 (PureOp.icmp (Sea.Pred.ne) 32) [2, 3] true "22:10",
+                           Instr.eff none (EffOp.check 0) [4] false "23:5"],
+                  term := Term.halt "24:5" },
                 { params := [5, 6, 7],
                   observe := [],
                   body := [Instr.pure 8 (PureOp.zext 8 32) [7] true "7:12",
@@ -194,8 +195,8 @@ theorem single_denote_gen : singleCore.denoteAt = GenSingle.bb0 := by kernel_rfl
 -- sea-run --missing=zero --trace
 #guard traceAt singleCore Oracle.zero ==
   (#["3:10 = 0", "4:10 = 0", "6:10 = 0", "6:22 = 0", "6:34 = 0", "7:12 = 0", "8:12 = 0",
-    "19:8 = 0", "20:10 = 10", "21:10 = 1"],
-   "23:5", "halted")
+    "20:8 = 0", "21:10 = 10", "22:10 = 1"],
+   "24:5", "halted")
 
 -- sea-run --missing=zero --trace --input-file (the text below)
 #guard traceAt singleCore (oracleOf "0=3
@@ -207,8 +208,8 @@ theorem single_denote_gen : singleCore.denoteAt = GenSingle.bb0 := by kernel_rfl
     "11:12 = 4", "12:12 = 4", "13:12 = 1", "14:13 = 1", "6:10 = 1", "6:22 = 4", "7:12 = 3",
     "8:12 = 1", "11:12 = 5", "12:12 = 9", "13:12 = 1", "14:13 = 2", "6:10 = 2", "6:22 = 9",
     "7:12 = 3", "8:12 = 1", "11:12 = 1", "12:12 = 10", "13:12 = 1", "14:13 = 3", "6:10 = 3",
-    "6:22 = 10", "7:12 = 3", "8:12 = 0", "19:8 = 10", "20:10 = 10", "21:10 = 0"],
-   "22:5", "assert-failed")
+    "6:22 = 10", "7:12 = 3", "8:12 = 0", "20:8 = 10", "21:10 = 10", "22:10 = 0"],
+   "23:5", "assert-failed")
 
 /-! ## `nested`
 
@@ -242,6 +243,7 @@ def nestedText : String := "\"builtin.module\"() ({
         \"sea.loop.next\"(%16) : (i32) -> ()
       ^bb4:  // pred: ^bb2
         \"sea.loop.exit\"() <{exit = 0 : i64}> : () -> ()
+      }, {
       }) : (i32, i32) -> ()
     ^bb2:  // pred: ^bb1
       %7 = \"sea.const\"() <{value = 1 : i32}> : () -> i32
@@ -252,6 +254,7 @@ def nestedText : String := "\"builtin.module\"() ({
       \"sea.loop.exit\"(%11) <{exit = 0 : i64}> : (i32) -> ()
     ^bb4:  // pred: ^bb0
       \"sea.loop.exit\"(%arg0) <{exit = 0 : i64}> : (i32) -> ()
+    }, {
     }) : (i32) -> ()
   ^bb1(%1: i32):  // pred: ^bb0
     %2 = \"sea.const\"() <{value = 2 : i32}> : () -> i32
@@ -266,13 +269,13 @@ def nestedCore : Prog :=
     blocks := #[{ params := [],
                   observe := [],
                   body := [Instr.pure 0 (PureOp.const (Val.bv 32 0#32)) [] true "3:10"],
-                  term := Term.loop [0] [] [Kind.bv 32] [] [[Kind.bv 32]] 2 [1] [(0, "5:10")] },
+                  term := Term.loop [0] [] [Kind.bv 32] [] [[Kind.bv 32]] 2 [1] [(0, "5:10")] none },
                 { params := [1],
-                  observe := [(1, "40:8")],
-                  body := [Instr.pure 2 (PureOp.const (Val.bv 32 2#32)) [] true "41:10",
-                           Instr.pure 3 (PureOp.icmp (Sea.Pred.ne) 32) [1, 2] true "42:10",
-                           Instr.eff none (EffOp.check 0) [3] false "43:5"],
-                  term := Term.halt "44:5" },
+                  observe := [(1, "42:8")],
+                  body := [Instr.pure 2 (PureOp.const (Val.bv 32 2#32)) [] true "43:10",
+                           Instr.pure 3 (PureOp.icmp (Sea.Pred.ne) 32) [1, 2] true "44:10",
+                           Instr.eff none (EffOp.check 0) [3] false "45:5"],
+                  term := Term.halt "46:5" },
                 { params := [4],
                   observe := [],
                   body := [Instr.pure 5 (PureOp.const (Val.bv 32 3#32)) [] true "6:12",
@@ -289,17 +292,17 @@ def nestedCore : Prog :=
                             [[], [Kind.bv 32, Kind.bv 32]]
                             7
                             [4, 5]
-                            [(7, "12:12"), (4, "12:24")] },
+                            [(7, "12:12"), (4, "12:24")] none },
                 { params := [],
                   observe := [],
-                  body := [Instr.pure 8 (PureOp.const (Val.bv 32 1#32)) [] true "31:12",
-                           Instr.pure 9 (PureOp.bin (BinK.add) 32) [4, 8] true "32:12"],
-                  term := Term.next [9] [(9, "5:10")] "33:7" },
+                  body := [Instr.pure 8 (PureOp.const (Val.bv 32 1#32)) [] true "32:12",
+                           Instr.pure 9 (PureOp.bin (BinK.add) 32) [4, 8] true "33:12"],
+                  term := Term.next [9] [(9, "5:10")] "34:7" },
                 { params := [10, 11],
-                  observe := [(10, "34:10"), (11, "34:19")],
-                  body := [Instr.pure 12 (PureOp.bin (BinK.add) 32) [10, 11] true "35:13"],
-                  term := Term.exit 0 [12] "36:7" },
-                { params := [], observe := [], body := [], term := Term.exit 0 [4] "38:7" },
+                  observe := [(10, "35:10"), (11, "35:19")],
+                  body := [Instr.pure 12 (PureOp.bin (BinK.add) 32) [10, 11] true "36:13"],
+                  term := Term.exit 0 [12] "37:7" },
+                { params := [], observe := [], body := [], term := Term.exit 0 [4] "39:7" },
                 { params := [13, 14],
                   observe := [],
                   body := [Instr.eff (some 15) (EffOp.nondet 8 7) [] true "13:15",
@@ -419,15 +422,15 @@ theorem nested_denote_gen : nestedCore.denoteAt = GenNested.bb0 := by kernel_rfl
   (#["3:10 = 0", "5:10 = 0", "6:12 = 3", "7:12 = 1", "10:12 = 0", "12:12 = 0", "12:24 = 0",
     "13:15 = 0", "14:15 = 1", "15:15 = 0", "20:15 = 1", "21:15 = 1", "22:15 = 2", "23:15 = 1",
     "12:12 = 1", "13:15 = 0", "14:15 = 1", "15:15 = 0", "20:15 = 1", "21:15 = 2", "22:15 = 2",
-    "23:15 = 0", "31:12 = 1", "32:12 = 1", "5:10 = 1", "6:12 = 3", "7:12 = 1", "10:12 = 0",
+    "23:15 = 0", "32:12 = 1", "33:12 = 1", "5:10 = 1", "6:12 = 3", "7:12 = 1", "10:12 = 0",
     "12:12 = 0", "12:24 = 1", "13:15 = 0", "14:15 = 1", "15:15 = 0", "20:15 = 1", "21:15 = 1",
     "22:15 = 2", "23:15 = 1", "12:12 = 1", "13:15 = 0", "14:15 = 1", "15:15 = 0", "20:15 = 1",
-    "21:15 = 2", "22:15 = 2", "23:15 = 0", "31:12 = 1", "32:12 = 2", "5:10 = 2", "6:12 = 3",
+    "21:15 = 2", "22:15 = 2", "23:15 = 0", "32:12 = 1", "33:12 = 2", "5:10 = 2", "6:12 = 3",
     "7:12 = 1", "10:12 = 0", "12:12 = 0", "12:24 = 2", "13:15 = 0", "14:15 = 1", "15:15 = 0",
     "20:15 = 1", "21:15 = 1", "22:15 = 2", "23:15 = 1", "12:12 = 1", "13:15 = 0", "14:15 = 1",
-    "15:15 = 0", "20:15 = 1", "21:15 = 2", "22:15 = 2", "23:15 = 0", "31:12 = 1", "32:12 = 3",
-    "5:10 = 3", "6:12 = 3", "7:12 = 0", "40:8 = 3", "41:10 = 2", "42:10 = 1"],
-   "44:5", "halted")
+    "15:15 = 0", "20:15 = 1", "21:15 = 2", "22:15 = 2", "23:15 = 0", "32:12 = 1", "33:12 = 3",
+    "5:10 = 3", "6:12 = 3", "7:12 = 0", "42:8 = 3", "43:10 = 2", "44:10 = 1"],
+   "46:5", "halted")
 
 -- sea-run --missing=zero --trace --input-file (the text below)
 #guard traceAt nestedCore (oracleOf "7@[1,1]=1
@@ -435,11 +438,11 @@ theorem nested_denote_gen : nestedCore.denoteAt = GenNested.bb0 := by kernel_rfl
   (#["3:10 = 0", "5:10 = 0", "6:12 = 3", "7:12 = 1", "10:12 = 0", "12:12 = 0", "12:24 = 0",
     "13:15 = 0", "14:15 = 1", "15:15 = 0", "20:15 = 1", "21:15 = 1", "22:15 = 2", "23:15 = 1",
     "12:12 = 1", "13:15 = 0", "14:15 = 1", "15:15 = 0", "20:15 = 1", "21:15 = 2", "22:15 = 2",
-    "23:15 = 0", "31:12 = 1", "32:12 = 1", "5:10 = 1", "6:12 = 3", "7:12 = 1", "10:12 = 0",
+    "23:15 = 0", "32:12 = 1", "33:12 = 1", "5:10 = 1", "6:12 = 3", "7:12 = 1", "10:12 = 0",
     "12:12 = 0", "12:24 = 1", "13:15 = 0", "14:15 = 1", "15:15 = 0", "20:15 = 1", "21:15 = 1",
-    "22:15 = 2", "23:15 = 1", "12:12 = 1", "13:15 = 1", "14:15 = 1", "15:15 = 1", "34:10 = 1",
-    "34:19 = 1", "35:13 = 2", "40:8 = 2", "41:10 = 2", "42:10 = 0"],
-   "43:5", "assert-failed")
+    "22:15 = 2", "23:15 = 1", "12:12 = 1", "13:15 = 1", "14:15 = 1", "15:15 = 1", "35:10 = 1",
+    "35:19 = 1", "36:13 = 2", "42:8 = 2", "43:10 = 2", "44:10 = 0"],
+   "45:5", "assert-failed")
 
 /-! ## `exits`
 
@@ -474,6 +477,7 @@ def exitsText : String := "\"builtin.module\"() ({
       %14 = \"sea.add\"(%arg0, %8) : (i8, i8) -> i8
       %15 = \"sea.xor\"(%arg1, %13) : (i1, i1) -> i1
       \"sea.loop.next\"(%14, %15) : (i8, i1) -> ()
+    }, {
     }) : (i8, i1) -> ()
   ^bb1(%2: i8):  // pred: ^bb0
     \"sea.halt\"() : () -> ()
@@ -499,13 +503,13 @@ def exitsCore : Prog :=
                             [[Kind.bv 8], [], [Kind.bv 8, Kind.bool, Kind.bv 8]]
                             4
                             [1, 2, 3]
-                            [(0, "6:10"), (1, "6:21")] },
-                { params := [2], observe := [(2, "31:8")], body := [], term := Term.halt "32:5" },
-                { params := [], observe := [], body := [], term := Term.unreachable "34:5" },
+                            [(0, "6:10"), (1, "6:21")] none },
+                { params := [2], observe := [(2, "32:8")], body := [], term := Term.halt "33:5" },
+                { params := [], observe := [], body := [], term := Term.unreachable "35:5" },
                 { params := [3, 4, 5],
-                  observe := [(3, "35:8"), (4, "35:16"), (5, "35:24")],
-                  body := [Instr.eff none (EffOp.check 0) [4] false "36:5"],
-                  term := Term.halt "37:5" },
+                  observe := [(3, "36:8"), (4, "36:16"), (5, "36:24")],
+                  body := [Instr.eff none (EffOp.check 0) [4] false "37:5"],
+                  term := Term.halt "38:5" },
                 { params := [6, 7],
                   observe := [],
                   body := [Instr.eff (some 8) (EffOp.nondet 8 3) [] true "7:12",
@@ -628,8 +632,8 @@ theorem exits_denote_gen : exitsCore.denoteAt = GenExits.bb0 := by kernel_rfl
 -- sea-run --missing=zero --trace
 #guard traceAt exitsCore Oracle.zero ==
   (#["3:10 = 0", "4:10 = 1", "6:10 = 0", "6:21 = 1", "7:12 = 0", "8:12 = 0", "9:12 = 1",
-    "10:12 = 2", "11:13 = 1", "31:8 = 0"],
-   "32:5", "halted")
+    "10:12 = 2", "11:13 = 1", "32:8 = 0"],
+   "33:5", "halted")
 
 -- sea-run --missing=zero --trace --input-file (the text below)
 #guard traceAt exitsCore (oracleOf "3@[0]=9
@@ -638,8 +642,8 @@ theorem exits_denote_gen : exitsCore.denoteAt = GenExits.bb0 := by kernel_rfl
   (#["3:10 = 0", "4:10 = 1", "6:10 = 0", "6:21 = 1", "7:12 = 9", "8:12 = 0", "9:12 = 1",
     "10:12 = 2", "11:13 = 0", "14:13 = 0", "17:13 = 0", "26:13 = 1", "27:13 = 1", "28:13 = 0",
     "6:10 = 1", "6:21 = 0", "7:12 = 2", "8:12 = 0", "9:12 = 1", "10:12 = 2", "11:13 = 0",
-    "14:13 = 0", "17:13 = 1", "35:8 = 1", "35:16 = 0", "35:24 = 2"],
-   "36:5", "assert-failed")
+    "14:13 = 0", "17:13 = 1", "36:8 = 1", "36:16 = 0", "36:24 = 2"],
+   "37:5", "assert-failed")
 
 /-! ## `memst`
 
@@ -672,6 +676,7 @@ def memstText : String := "\"builtin.module\"() ({
       \"sea.loop.next\"(%23, %24, %22) : (!sea.ptr<64>, i64, !sea.mem<!sea.ptr<64>, i8>) -> ()
     ^bb2:  // pred: ^bb0
       \"sea.loop.exit\"(%arg2, %arg0) <{exit = 0 : i64}> : (!sea.mem<!sea.ptr<64>, i8>, !sea.ptr<64>) -> ()
+    }, {
     }) : (!sea.ptr<64>, i64, !sea.mem<!sea.ptr<64>, i8>, !sea.ptr<64>, !sea.mem<!sea.ptr<64>, i8>) -> ()
   ^bb1(%5: !sea.mem<!sea.ptr<64>, i8>, %6: !sea.ptr<64>):  // pred: ^bb0
     %7 = \"sea.const\"() <{value = 7 : i64}> : () -> i64
@@ -701,16 +706,16 @@ def memstCore : Prog :=
                             [[Kind.mem, Kind.ptr]]
                             2
                             [1]
-                            [(4, "9:31"), (1, "9:10"), (1, "9:78")] },
+                            [(4, "9:31"), (1, "9:10"), (1, "9:78")] none },
                 { params := [5, 6],
-                  observe := [(6, "29:40")],
-                  body := [Instr.pure 7 (PureOp.const (Val.bv 64 7#64)) [] true "30:10",
-                           Instr.pure 8 (PureOp.ptrAdd) [1, 7] true "31:10",
-                           Instr.eff (some 9) (EffOp.load 1) [5, 8] true "32:10",
-                           Instr.pure 10 (PureOp.const (Val.bv 8 9#8)) [] true "33:11",
-                           Instr.pure 11 (PureOp.icmp (Sea.Pred.ne) 8) [9, 10] true "34:11",
-                           Instr.eff none (EffOp.check 0) [11] false "35:5"],
-                  term := Term.halt "36:5" },
+                  observe := [(6, "30:40")],
+                  body := [Instr.pure 7 (PureOp.const (Val.bv 64 7#64)) [] true "31:10",
+                           Instr.pure 8 (PureOp.ptrAdd) [1, 7] true "32:10",
+                           Instr.eff (some 9) (EffOp.load 1) [5, 8] true "33:10",
+                           Instr.pure 10 (PureOp.const (Val.bv 8 9#8)) [] true "34:11",
+                           Instr.pure 11 (PureOp.icmp (Sea.Pred.ne) 8) [9, 10] true "35:11",
+                           Instr.eff none (EffOp.check 0) [11] false "36:5"],
+                  term := Term.halt "37:5" },
                 { params := [12, 13, 14, 15, 16],
                   observe := [],
                   body := [Instr.pure 17 (PureOp.const (Val.bv 64 4#64)) [] true "10:13",
@@ -807,9 +812,9 @@ theorem memst_denote_gen : memstCore.denoteAt = GenMemst.bb0 := by kernel_rfl
     "23:13 = &stack.1[3]", "24:13 = 3", "9:31 = 3", "9:10 = &stack.1[3]", "10:13 = 4",
     "11:13 = 1", "14:13 = &stack.1[3]", "15:13 = 0", "16:13 = 0", "17:13 = 0", "19:13 = 7",
     "20:13 = &stack.1[7]", "21:13 = 1", "23:13 = &stack.1[4]", "24:13 = 4", "9:31 = 4",
-    "9:10 = &stack.1[4]", "10:13 = 4", "11:13 = 0", "29:40 = &stack.1[4]", "30:10 = 7",
-    "31:10 = &stack.1[7]", "32:10 = 0", "33:11 = 9", "34:11 = 1"],
-   "36:5", "halted")
+    "9:10 = &stack.1[4]", "10:13 = 4", "11:13 = 0", "30:40 = &stack.1[4]", "31:10 = 7",
+    "32:10 = &stack.1[7]", "33:10 = 0", "34:11 = 9", "35:11 = 1"],
+   "37:5", "halted")
 
 -- sea-run --missing=zero --trace --input-file (the text below)
 #guard traceAt memstCore (oracleOf "# a saved run: its nondet: and memread: records are inputs
@@ -828,9 +833,9 @@ status: halted
     "23:13 = &stack.1[3]", "24:13 = 3", "9:31 = 3", "9:10 = &stack.1[3]", "10:13 = 4",
     "11:13 = 1", "14:13 = &stack.1[3]", "15:13 = 0", "16:13 = 0", "17:13 = 0", "19:13 = 7",
     "20:13 = &stack.1[7]", "21:13 = 1", "23:13 = &stack.1[4]", "24:13 = 4", "9:31 = 4",
-    "9:10 = &stack.1[4]", "10:13 = 4", "11:13 = 0", "29:40 = &stack.1[4]", "30:10 = 7",
-    "31:10 = &stack.1[7]", "32:10 = 9", "33:11 = 9", "34:11 = 0"],
-   "35:5", "assert-failed")
+    "9:10 = &stack.1[4]", "10:13 = 4", "11:13 = 0", "30:40 = &stack.1[4]", "31:10 = 7",
+    "32:10 = &stack.1[7]", "33:10 = 9", "34:11 = 9", "35:11 = 0"],
+   "36:5", "assert-failed")
 
 /-! ## `memin`
 
@@ -857,6 +862,7 @@ def meminText : String := "\"builtin.module\"() ({
       \"sea.loop.next\"(%14, %12) : (i64, i8) -> ()
     ^bb2:  // pred: ^bb0
       \"sea.loop.exit\"(%arg1) <{exit = 0 : i64}> : (i8) -> ()
+    }, {
     }) : (i64, i8, !sea.mem<!sea.ptr<64>, i8>, !sea.ptr<64>) -> ()
   ^bb1(%5: i8):  // pred: ^bb0
     %6 = \"sea.const\"() <{value = 7 : i8}> : () -> i8
@@ -883,13 +889,13 @@ def meminCore : Prog :=
                             [[Kind.bv 8]]
                             2
                             [1]
-                            [(3, "9:10"), (4, "9:22"), (1, "9:68")] },
+                            [(3, "9:10"), (4, "9:22"), (1, "9:68")] none },
                 { params := [5],
-                  observe := [(5, "23:8")],
-                  body := [Instr.pure 6 (PureOp.const (Val.bv 8 7#8)) [] true "24:10",
-                           Instr.pure 7 (PureOp.icmp (Sea.Pred.ne) 8) [5, 6] true "25:10",
-                           Instr.eff none (EffOp.check 0) [7] false "26:5"],
-                  term := Term.halt "27:5" },
+                  observe := [(5, "24:8")],
+                  body := [Instr.pure 6 (PureOp.const (Val.bv 8 7#8)) [] true "25:10",
+                           Instr.pure 7 (PureOp.icmp (Sea.Pred.ne) 8) [5, 6] true "26:10",
+                           Instr.eff none (EffOp.check 0) [7] false "27:5"],
+                  term := Term.halt "28:5" },
                 { params := [8, 9, 10, 11],
                   observe := [],
                   body := [Instr.pure 12 (PureOp.const (Val.bv 64 2#64)) [] true "10:12",
@@ -964,8 +970,8 @@ theorem memin_denote_gen : meminCore.denoteAt = GenMemin.bb0 := by kernel_rfl
     "9:68 = &stack.1[0]", "10:12 = 2", "11:12 = 1", "14:13 = &stack.1[0]", "15:13 = 0",
     "16:13 = 0", "17:13 = 1", "18:13 = 1", "9:10 = 1", "9:22 = 0", "10:12 = 2", "11:12 = 1",
     "14:13 = &stack.1[1]", "15:13 = 0", "16:13 = 0", "17:13 = 1", "18:13 = 2", "9:10 = 2",
-    "9:22 = 0", "10:12 = 2", "11:12 = 0", "23:8 = 0", "24:10 = 7", "25:10 = 1"],
-   "27:5", "halted")
+    "9:22 = 0", "10:12 = 2", "11:12 = 0", "24:8 = 0", "25:10 = 7", "26:10 = 1"],
+   "28:5", "halted")
 
 -- sea-run --missing=zero --trace --input-file (the text below)
 #guard traceAt meminCore (oracleOf "2@stack.1+0x1=7
@@ -974,8 +980,8 @@ theorem memin_denote_gen : meminCore.denoteAt = GenMemin.bb0 := by kernel_rfl
     "9:68 = &stack.1[0]", "10:12 = 2", "11:12 = 1", "14:13 = &stack.1[0]", "15:13 = 0",
     "16:13 = 0", "17:13 = 1", "18:13 = 1", "9:10 = 1", "9:22 = 0", "10:12 = 2", "11:12 = 1",
     "14:13 = &stack.1[1]", "15:13 = 7", "16:13 = 7", "17:13 = 1", "18:13 = 2", "9:10 = 2",
-    "9:22 = 7", "10:12 = 2", "11:12 = 0", "23:8 = 7", "24:10 = 7", "25:10 = 0"],
-   "26:5", "assert-failed")
+    "9:22 = 7", "10:12 = 2", "11:12 = 0", "24:8 = 7", "25:10 = 7", "26:10 = 0"],
+   "27:5", "assert-failed")
 
 /-! ## `fail`
 
@@ -1001,6 +1007,7 @@ def failText : String := "\"builtin.module\"() ({
       \"sea.loop.next\"(%8) : (i8) -> ()
     ^bb2:  // pred: ^bb0
       \"sea.loop.exit\"() <{exit = 0 : i64}> : () -> ()
+    }, {
     }) : (i8) -> ()
   ^bb1:  // pred: ^bb0
     \"sea.halt\"() : () -> ()
@@ -1012,8 +1019,8 @@ def failCore : Prog :=
     blocks := #[{ params := [],
                   observe := [],
                   body := [Instr.pure 0 (PureOp.const (Val.bv 8 0#8)) [] true "3:10"],
-                  term := Term.loop [0] [] [Kind.bv 8] [] [[]] 2 [1] [(0, "5:10")] },
-                { params := [], observe := [], body := [], term := Term.halt "23:5" },
+                  term := Term.loop [0] [] [Kind.bv 8] [] [[]] 2 [1] [(0, "5:10")] none },
+                { params := [], observe := [], body := [], term := Term.halt "24:5" },
                 { params := [1],
                   observe := [],
                   body := [Instr.eff (some 2) (EffOp.nondet 8 1) [] true "6:12",
@@ -1084,7 +1091,7 @@ theorem fail_denote_gen : failCore.denoteAt = GenFail.bb0 := by kernel_rfl
     "5:10 = 2", "6:12 = 0", "7:12 = 1", "8:12 = 2", "9:12 = 0", "10:12 = 1", "12:12 = 4",
     "13:12 = 1", "14:12 = 3", "15:12 = 1", "5:10 = 3", "6:12 = 0", "7:12 = 1", "8:12 = 2",
     "9:12 = 0", "10:12 = 1", "12:12 = 4", "13:12 = 1", "14:12 = 4", "15:12 = 0"],
-   "23:5", "halted")
+   "24:5", "halted")
 
 -- sea-run --missing=zero --trace --input-file (the text below)
 #guard traceAt failCore (oracleOf "1@[2]=5
@@ -1108,6 +1115,7 @@ def foreverText : String := "\"builtin.module\"() ({
       %1 = \"sea.const\"() <{value = 1 : i16}> : () -> i16
       %2 = \"sea.add\"(%arg0, %1) : (i16, i16) -> i16
       \"sea.loop.next\"(%2) : (i16) -> ()
+    }, {
     }) : (i16) -> ()
   ^bb1:  // pred: ^bb0
     \"sea.halt\"() : () -> ()
@@ -1119,8 +1127,8 @@ def foreverCore : Prog :=
     blocks := #[{ params := [],
                   observe := [],
                   body := [Instr.pure 0 (PureOp.const (Val.bv 16 0#16)) [] true "3:10"],
-                  term := Term.loop [0] [] [Kind.bv 16] [] [[]] 2 [1] [(0, "5:10")] },
-                { params := [], observe := [], body := [], term := Term.halt "11:5" },
+                  term := Term.loop [0] [] [Kind.bv 16] [] [[]] 2 [1] [(0, "5:10")] none },
+                { params := [], observe := [], body := [], term := Term.halt "12:5" },
                 { params := [1],
                   observe := [],
                   body := [Instr.pure 2 (PureOp.const (Val.bv 16 1#16)) [] true "6:12",
@@ -1206,15 +1214,15 @@ def ctxsCore : Prog :=
   { slots := 18,
     blocks := #[{ params := [],
                   observe := [],
-                  body := [Instr.eff (some 0) (EffOp.nondetAt [3] 8 7) [] true "3:10",
+                  body := [Instr.eff (some 0) (EffOp.nondetAt [.iter 3] 8 7) [] true "3:10",
                            Instr.eff (some 1) (EffOp.nondet 8 7) [] true "4:10",
-                           Instr.eff (some 2) (EffOp.nondetBoolAt [1, 2] 8) [] true "5:10",
+                           Instr.eff (some 2) (EffOp.nondetBoolAt [.iter 1, .iter 2] 8) [] true "5:10",
                            Instr.pure 3 (PureOp.const (Val.bv 64 4#64)) [] true "6:10",
                            Instr.eff (some 4) (EffOp.alloca 1) [3] true "7:10",
-                           Instr.eff (some 5) (EffOp.memNondetAt [2] 2) [] false "8:10",
+                           Instr.eff (some 5) (EffOp.memNondetAt [.iter 2] 2) [] false "8:10",
                            Instr.eff (some 6) (EffOp.load 1) [5, 4] true "9:10",
                            Instr.pure 7 (PureOp.const (Val.bv 64 2#64)) [] true "10:10",
-                           Instr.eff (some 8) (EffOp.memhavocAt [0, 1] 5 false) [5, 4, 7] false "11:10",
+                           Instr.eff (some 8) (EffOp.memhavocAt [.iter 0, .iter 1] 5 false) [5, 4, 7] false "11:10",
                            Instr.pure 9 (PureOp.const (Val.bv 64 1#64)) [] true "12:10",
                            Instr.pure 10 (PureOp.ptrAdd) [4, 9] true "13:11",
                            Instr.eff (some 11) (EffOp.load 1) [8, 10] true "14:11",
@@ -1297,6 +1305,7 @@ def withBody (body : String) : String := "\"builtin.module\"() ({
   \"sea.program\"() <{sym_name = \"bad\"}> ({
     \"sea.loop\"()[^bb1] <{operandSegmentSizes = array<i32: 0, 0>}> ({
 " ++ body ++ "
+    }, {
     }) : () -> ()
   ^bb1:
     \"sea.halt\"() : () -> ()
@@ -1351,14 +1360,14 @@ def topLevel (ops : String) : String := "\"builtin.module\"() ({
   (·.startsWith "sea.ptr.nondet with a ctx")
 
 -- the ctx forms sea-mlir's verifier refuses: an empty one, and an entry
--- that is not a non-negative i64
+-- that is neither a non-negative i64 nor -1 (the summary entry `*`)
 #guard (problems (topLevel "    %0 = \"sea.nondet\"() <{callee = \"v\", ctx = [], site = 7 : i64}> : () -> i8")).any
   (·.startsWith "sea.nondet: context must not be empty")
 
 #guard (problems (topLevel "    %0 = \"sea.nondet\"() <{callee = \"v\", ctx = [3 : i32], site = 7 : i64}> : () -> i8")).any
   (·.startsWith "sea.nondet: context entries must be non-negative i64")
 
-#guard (problems (topLevel "    %0 = \"sea.nondet\"() <{callee = \"v\", ctx = [-1], site = 7 : i64}> : () -> i8")).any
+#guard (problems (topLevel "    %0 = \"sea.nondet\"() <{callee = \"v\", ctx = [-2], site = 7 : i64}> : () -> i8")).any
   (·.startsWith "sea.nondet: context entries must be non-negative i64")
 
 -- the i64 forms are taken
@@ -1393,8 +1402,9 @@ sea_cert_multi_prog SeaBed.Tests.DeepLoops.CertCtxsMulti ctxsCore
 
 /-! ## Inputs with contexts
 
-sea-run's rules (sea-mlir main 4bac58c, `--input` and `--input-file`): a
-key with a context holds in that context only, `[]` included; a key
+sea-run's rules (sea-mlir main 4bac58c, `--input` and `--input-file`; the
+summary entry `*` since fa8f224): a key with a context holds in that
+context only, `[]` included; a key
 without one holds in every context, and the key with the context read
 wins over it. A key given twice is an error, unless both lines are
 records of a saved run, where the later wins. A record without `ctx=`
@@ -1406,8 +1416,20 @@ hexadecimal, a leading `0` octal). -/
 #guard (oracleOf "7=5\n7@[3,0]=6\n").scalarAt [.iter 3] 7 8 == 5
 #guard (oracleOf "7@[]=5\n").scalarAt [] 7 8 == 5
 #guard (oracleOf "7@[]=5\n").scalarAt [.iter 0] 7 8 == 0
--- a summarized iteration has no context of sea-run's: only keys without one hold
+-- the summary entry `*`: a key at `[*]` holds at `[.summary]` only, and
+-- one without a context there too
 #guard (oracleOf "7=5\n7@[0]=6\n").scalarAt [.summary] 7 8 == 5
+#guard (oracleOf "7=5\n7@[*]=6\n").scalarAt [.summary] 7 8 == 6
+#guard (oracleOf "7=5\n7@[*]=6\n").scalarAt [.iter 0] 7 8 == 5
+#guard (oracleOf "7@[3,*]=6\n").scalarAt [.iter 3, .summary] 7 8 == 6
+#guard (oracleOf "7@[3, *]=6\n").scalarAt [.iter 3, .summary] 7 8 == 6
+#guard (oracleOf "7=5\n7@[3,*]=6\n").scalarAt [.iter 3] 7 8 == 5
+#guard (oracleOf "7@[*,2]=6\n").scalarAt [.summary, .iter 2] 7 8 == 6
+#guard (oracleOf "nondet: site=7 ctx=[3,*] callee=v width=8 value=4 origin=input\n").scalarAt
+  [.iter 3, .summary] 7 8 == 4
+#guard (oracleOf "2@[*]@stack.1+1=9\n").cellAt [.summary] 2 (.mk .stack 1 1) 1 == 9
+#guard (oracleOf "memread: site=2 ctx=[*] addr=stack.1+1 width=8 value=9 origin=input\n").cellAt
+  [.summary] 2 (.mk .stack 1 1) 1 == 9
 #guard (oracleOf "2@[1]@stack.1+0x10=9\n").cellAt [.iter 1] 2 (.mk .stack 1 1) 16 == 9
 #guard (oracleOf "2@[1]@stack.1+010=9\n").cellAt [.iter 1] 2 (.mk .stack 1 1) 8 == 9
 #guard (oracleOf "2@[1]@stack.1+010=9\n").cellAt [.iter 0] 2 (.mk .stack 1 1) 8 == 0
@@ -1430,8 +1452,14 @@ def duplicate (text : String) : Bool :=
 #guard duplicate "7@[0]=1\nnondet: site=7 ctx=[0] value=2\n"
 #guard duplicate "nondet: site=7 ctx=[0] value=2\n7@[0]=1\n"
 #guard !duplicate "nondet: site=7 ctx=[0] value=2\nnondet: site=7 ctx=[0] value=3\n"
+#guard duplicate "7@[*]=5\n7@[*]=6\n"
+#guard (Inputs.parse "7@[*]=5\n7@[0]=6\n").toOption.isSome
 -- an unclosed context and a context that is not a list of indices are errors
 #guard (Inputs.parse "7@[0=1\n").toOption.isNone
 #guard (Inputs.parse "7@[a]=1\n").toOption.isNone
+-- as in sea-mlir's `parseCtxText`: a negative entry, `**` and an empty entry
+#guard (Inputs.parse "7@[-1]=1\n").toOption.isNone
+#guard (Inputs.parse "7@[**]=1\n").toOption.isNone
+#guard (Inputs.parse "7@[3,]=1\n").toOption.isNone
 
 end SeaBed.Tests.DeepLoops

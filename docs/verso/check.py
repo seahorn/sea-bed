@@ -36,6 +36,7 @@ RENDERED = [
     'SeaBed.Deep.Cert.single_halt', 'SeaBed.Deep.Cert.RunsFrom',
     'SeaBed.Deep.Cert.block_run', 'SeaBed.Deep.Cert.cert_of_entry',
     'SeaBed.Deep.Cert.Check.checkBuilt',
+    'SeaBed.Sea.summaryPost', 'SeaBed.Sea.summaryExit', 'SeaBed.Sea.summaryPost_refines',
     'SeaBed.Sea.assume', 'SeaBed.Sea.ptrCmp', 'SeaBed.Sea.ptrDeref', 'SeaBed.Deep.BoolK',
 ]
 

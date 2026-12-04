@@ -75,7 +75,10 @@ once into a constructor that carries the op's widths, sites and predicate.
 It rejects what the semantics does not cover: an unsupported op or type, a
 cycle of blocks (a CFG loop), a branch to a missing block. A `sea.loop` is
 not a cycle: the blocks of its body become blocks of the core, after the
-program's own, and the loop ends the block it is in. It also checks types:
+program's own, and the loop ends the block it is in. Its summary regions,
+`inv` and `post j`, are checked as `sea-mlir`'s verifier checks them and kept
+in the loop's terminator, each a block of pure ops with slots of its own; the
+denotation does not run them, as `sea-run` does not. It also checks types:
 the kind and width of every operand and result, the arguments of every
 branch, and that every use of a value is dominated by its definition.
 

@@ -52,6 +52,11 @@ Three programs, each safe at every fuel (partial correctness):
   (`countSum_safe`: case analysis, no induction) and moves safety back
   along `count_refines`, built from `Sea.summary_refines` and
   `Sea.Refines.bind`.
+* `count` again, through a summary whose exit has the postcondition
+  `s0 ≤ i ∧ i = n` (`count_safe_post`): the summary continues with a fresh
+  exit value read at site 8 under `[.summary]`, and the assert after the
+  loop follows from the postcondition, which the summary asserts of the
+  exit the iteration computes.
 * `count2`: two such loops in sequence, the second counting to the
   first's result, each summarized with havoc and body sites of its own.
 * `nest`: the loop nested in an outer loop of three iterations. The inner
@@ -194,6 +199,102 @@ theorem count_refines (fuel : Nat) :
 /-- The counting loop is safe at every fuel: partial correctness. -/
 theorem count_safe (fuel : Nat) : Sea.Safe (count fuel) :=
   (count_refines fuel).safe countSum_safe
+
+/-! ## One loop, with an exit postcondition
+
+The same program, proved through a summary whose exit has the
+postcondition `Post_0(n, s0, i) := s0 ≤ i ∧ i = n`. The summary asserts it
+of the exit the summarized iteration computes, takes a fresh exit value
+(a nondet read at site 8 under `[.summary]`) and assumes it, so the
+assert after the loop follows from the postcondition alone. -/
+
+/-- The exit postcondition: the loop leaves at `n`, not below `s0`. -/
+def post (n s0 i : BitVec 64) : Prop := s0 ≤ i ∧ i = n
+
+instance (n s0 i : BitVec 64) : Decidable (post n s0 i) :=
+  inferInstanceAs (Decidable (s0 ≤ i ∧ i = n))
+
+/-- The havoc of the exit value: a nondet read at site `es`. -/
+def exitHavoc (es : Nat) (_ _ : BitVec 64) : Sea (BitVec 64) := Sea.nondet 64 es
+
+/-- The keys one summarized iteration with the exit postcondition reads,
+relative to `[.summary]`. -/
+def keysPost (bs hs es : Nat) : Keys := (keys bs hs).union (Keys.site es)
+
+theorem exitHavoc_dependsOn (es : Nat) (n i : BitVec 64) :
+    DependsOn (Keys.site es) (exitHavoc es n i) :=
+  havoc_dependsOn es n
+
+theorem havocsPost (bs hs es : Nat) (h1 : bs ≠ hs) (h2 : bs ≠ es) (h3 : hs ≠ es) :
+    HavocsFromPost inv (havoc hs) (fun _ => true) post (exitHavoc es) (body bs)
+      (keysPost bs hs es) :=
+  havocsFromPost_of_footprints (fun n i => body_dependsOn bs n i)
+    (fun n => havoc_dependsOn hs n) (fun n i => exitHavoc_dependsOn es n i)
+    (fun _ _ a b => h1 (a.2.symm.trans b.2)) (fun _ _ a b => h2 (a.2.symm.trans b.2))
+    (fun _ _ a b => h3 (a.2.symm.trans b.2))
+    (fun _ s _ _ => ⟨Oracle.zero.setScalar hs 64 s, by simp [havoc]⟩)
+    (fun _ _ e _ _ _ => ⟨Oracle.zero.setScalar es 64 e, by simp [exitHavoc]⟩)
+
+/-- What the summary with the postcondition can do, on every oracle:
+exit with `n`, or block. Its exit value is the fresh one, and only the
+postcondition says that it is `n`. -/
+theorem summaryPost_run (bs hs es si ss se : Nat) (n : BitVec 64) (v : Oracle) (t : ObjTable) :
+    (summaryPost inv si ss se (havoc hs) (fun _ => true) post (exitHavoc es) (body bs) n 0).run'
+        v t = .ok (n, t) ∨
+      (summaryPost inv si ss se (havoc hs) (fun _ => true) post (exitHavoc es) (body bs) n 0).run'
+        v t = .error .blocked := by
+  have h0 : (0 : BitVec 64) ≤ n := by bv_omega
+  simp only [summaryPost, summaryIterPost, summaryExit, havoc, exitHavoc, run'_bind, run'_check,
+    run'_assume, run'_atCtx, run'_nondet, body_run'_eq, inv, h0, decide_true, ↓reduceIte]
+  generalize (v.shift [.summary]).scalar hs 64 = i
+  generalize (v.shift [.summary]).scalar bs 1 = b
+  by_cases hi : i ≤ n <;> simp only [hi, decide_true, decide_false, ↓reduceIte]
+  · by_cases hlt : i < n <;> simp only [hlt, ↓reduceIte]
+    · have : (if b = 1 then i + 1 else i) ≤ n := by split <;> bv_omega
+      simp only [this, decide_true]
+      exact Or.inr rfl
+    · have : i = n := by bv_omega
+      subst this
+      have hp : post i 0 i := ⟨h0, rfl⟩
+      simp only [run'_bind, run'_check, run'_nondet, run'_assume, hp, decide_true, ↓reduceIte]
+      generalize (v.shift [.summary]).scalar es 64 = j
+      by_cases hj : post i 0 j
+      · simp only [hj, decide_true, ↓reduceIte]
+        rw [hj.2]
+        exact Or.inl rfl
+      · simp only [hj, decide_false]
+        exact Or.inr rfl
+  · exact Or.inr rfl
+
+/-- The program with the loop summarized with the exit postcondition; the
+summary's asserts of Init, Step and Exit are labelled 3, 9 and 10. -/
+def countPostSum : Sea Unit := do
+  let n ← Sea.nondet 64 0
+  let i ← Sea.summaryPost inv 3 9 10 (havoc 1) (fun _ => true) post (exitHavoc 8) (body 4) n 0
+  Sea.check 2 (i == n)
+
+theorem countPostSum_safe : Sea.Safe countPostSum := by
+  rw [safe_iff_run]
+  intro o t e he
+  simp only [countPostSum, run'_bind, run'_nondet] at he
+  rcases summaryPost_run 4 1 8 3 9 10 (o.scalar 0 64) o t with h | h <;> rw [h] at he
+  · simp at he
+  · cases he; rfl
+
+theorem countPost_refines (fuel : Nat) :
+    Refines (Keys.none.union (((keysPost 4 1 8).under [.summary]).union Keys.none))
+      (count fuel) countPostSum :=
+  (Refines.refl _).bind
+    (fun n => (summaryPost_refines (body_keepsTable 4) (havocsPost 4 1 8 (by decide)
+        (by decide) (by decide)) fuel n 0).bind
+      (fun _ => Refines.refl _) (Ignores.none _) (fun _ => Ignores.check _ _ _))
+    (Ignores.nondet 64 0 (by simp [Keys.union, Keys.under, Keys.none]))
+    (fun _ => Ignores.none _)
+
+/-- The counting loop is safe at every fuel, through the summary with the
+exit postcondition. -/
+theorem count_safe_post (fuel : Nat) : Sea.Safe (count fuel) :=
+  (countPost_refines fuel).safe countPostSum_safe
 
 /-! ## Two loops in sequence -/
 
