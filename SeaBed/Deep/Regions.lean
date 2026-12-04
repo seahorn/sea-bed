@@ -19,7 +19,23 @@ region 0 is the program's body, and region `k + 1` is the body of loop
 blocks of region `k + 1` are renamed `loop<k>_<label>` (`loopPrefix`),
 and every successor with them, so that labels are unique in the program
 and name the generated definitions. A `sea.loop` op stays in its block
-with its region removed; `LoopInfo` keeps what the region was.
+with its regions removed; `LoopInfo` keeps what the body was.
+
+## Summary regions
+
+Since sea-mlir fa8f224 a `sea.loop` has, after its body, an `inv` region
+and one `post j` region per exit (PureLoops.md, "Formal semantics and
+summaries"). Without a summary the generic form prints the body and an
+empty `inv` region, `({body}, {})`; with one, the body, the `inv` block
+and one region per exit, empty for an exit without `Post_j`. The form
+of earlier sea-mlir revisions, the body alone, is read as a loop without
+a summary. The summary regions are not regions of the CFG: `flatten`
+keeps their blocks in `LoopInfo.inv` and `LoopInfo.posts`, with their
+labels as written, and checks the shape that sea-mlir's op definition
+and verifier give them: at most one block each, no `post` without an
+`inv`, and with an `inv` exactly one post region per exit. What a
+summary block may contain is checked by `checkSummary`
+(`SeaBed.Deep.Gen`).
 -/
 
 namespace SeaBed.Deep
@@ -42,6 +58,13 @@ structure LoopInfo where
   /-- How many of its operands are `iter` operands (the state); the
   others are `ins` operands. -/
   nIter : Nat
+  /-- The block of its `inv` region, Inv over (state..., ins...); none
+  without a summary. -/
+  inv : Option Block := none
+  /-- With a summary, one entry per exit: the block of `post j`, Post_j
+  over (ins..., s0..., v_j...), or none for an exit without one. Empty
+  without a summary. -/
+  posts : Array (Option Block) := #[]
   deriving Inhabited
 
 /-- A region: the loop whose body it is (none for the program's region),
@@ -97,13 +120,31 @@ def flatten (p : Program) : Flat := Id.run do
               problems := problems.push
                 "sea.loop: operandSegmentSizes is not an array of 2 that counts the operands"
               pure op.operands.size
-          if op.regions.size != 1 || body.isEmpty then
-            problems := problems.push "sea.loop without exactly one non-empty region"
+          if body.isEmpty then
+            problems := problems.push "sea.loop without a non-empty body region"
+          -- the summary regions: `inv`, then one `post` region per exit
+          let one (r : Array Block) (what : String) : Option Block × Array String :=
+            if r.size > 1 then
+              (r[0]?, #[s!"sea.loop: the {what} region has {r.size} blocks (sea-mlir allows at most 1)"])
+            else (r[0]?, #[])
+          let (inv, ps) := one ((op.regions[1]?).getD #[]) "inv"
+          problems := problems ++ ps
+          let postRs := op.regions.extract 2 op.regions.size
+          let mut posts : Array (Option Block) := #[]
+          for (r, j) in postRs.zipIdx do
+            let (b, ps) := one r s!"post {j}"
+            problems := problems ++ ps
+            posts := posts.push b
+          if inv.isNone && !postRs.isEmpty then
+            problems := problems.push "sea.loop has post regions but no inv region (sea-mlir: a `post` region needs an `inv`)"
+          if inv.isSome && postRs.size != op.successors.size then
+            problems := problems.push s!"sea.loop with a summary needs one post region (possibly empty) per exit: {postRs.size} for {op.successors.size} exits"
           let head := match body[0]? with
             | some hb => loopPrefix k ++ hb.label
             | none => ""
           loops := loops.push { op := { op with regions := #[] }, parent := rid, block := label,
-                                head, exits := op.successors, nIter }
+                                head, exits := op.successors, nIter, inv,
+                                posts := if inv.isSome then posts else #[] }
           work := work.push (some k, body)
           ops := ops.push { op with regions := #[] }
         else

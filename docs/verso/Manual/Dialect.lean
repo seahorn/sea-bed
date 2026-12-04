@@ -138,9 +138,11 @@ The checker also requires what the definitions rely on: no cycle of blocks
 (a CFG loop; a `sea.loop` is not one), loop bodies that create no object
 (`sea.alloca`, `sea.malloc`, `sea.ptr.nondet`, `sea.global`, `sea.segment`)
 and do not end the run (`sea.halt`, `sea.unreachable`), loop ops whose
-values have the types of the loop's state and exits, no `ctx` attribute on a
+values have the types of the loop's state and exits, loop summaries as
+`sea-mlir`'s verifier allows them (below), no `ctx` attribute on a
 site in a loop body or on an `alloca`, `malloc` or `ptr.nondet` (elsewhere a
-`ctx` makes a site read at that context, as in `sea-run`), an entry block without
+`ctx` makes a site read at that context, as in `sea-run`), one site op per
+site and context, an entry block without
 arguments, every memory update marked
 `inplace` (as `sea-run` requires), loads and stores of whole bytes, sizes,
 lengths and indices of at most 64 bits, and operands and branch arguments of
@@ -304,6 +306,22 @@ operands) as the head's arguments, once per iteration. A body block ends in
 loop to its exit successor `j` with values. Iteration `n` reads its nondet
 sites and memory cells at the context `[n]` after the loop's own, so a site
 in a nest of loops reads at `[i, j]`, as `sea-run` keys its inputs.
+
+A loop may carry a summary after its body: an `inv` region, the invariant
+over the state and the inputs, and for some exits `j` a `post j` region,
+over the inputs, the initial state and the exit's values. Each is one block
+of pure integer ops (no effect, no memory, pointer or struct value, no `nsw`
+or `nuw`) that ends in `sea.yield` of an `i1`, and a `post` needs an `inv`.
+The checker refuses any other summary, as `sea-mlir`'s verifier does, and
+keeps an accepted one in the core (`LoopSum` in `Term.loop`). A run ignores
+it, as `sea-run` does: the summary is a contract for the verifier's
+`sea-summarize-loops`, which replaces the loop by it.
+
+The summarized program reads at the summary entry `*` of a context, which no
+iteration produces: a site op with `ctx [3, *]` reads at
+[`[.iter 3, .summary]`](source/SeaBed/Shallow/Monad.lean.html), and an input
+`9@[3,*]=5` gives it a value. Outside a loop such a site reads there like any
+site with a `ctx`.
 
 :::table +header
 *

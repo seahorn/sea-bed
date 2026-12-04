@@ -45,7 +45,14 @@ outside a body. A body makes no object and does not end the run: an
 `sea.segment`, `sea.halt` or `sea.unreachable` in a body is reported, as
 sea-mlir's verifier refuses it.
 
-A site op with a `ctx` attribute (sea-unroll's copies) reads at that
+A loop's summary regions (`inv`, `post j`) are checked as sea-mlir's
+verifier checks them (`flatten`, `checkSummary`), resolved
+(`compileSum`) and kept in `Term.loop`; the denotation ignores them. As
+sea-mlir's program verifier, a second site op with the same site and
+`ctx` is refused (`checkSiteKeys`).
+
+A site op with a `ctx` attribute (sea-unroll's copies; an entry may be
+the summary entry `*`, `-1` in the generic form) reads at that
 context, as sea-run does (`EffOp.nondetAt`, `nondetBoolAt`,
 `memNondetAt`, `memhavocAt`); in a loop body sea-mlir's verifier refuses
 it, and so does the checker. An `alloca`, `malloc` or `ptr.nondet` with a
@@ -407,6 +414,34 @@ def tyKind : Ty → Option Kind
   | .mem (.ptr 64) (.int 8) "" => some .mem
   | _ => none
 
+/-- A summary block of a `sea.loop`, resolved (`SumRegion`): its values
+get slots from 0 in the block, every op is decoded and its types checked
+as in a block of the program, and must be a pure op (sea-mlir's
+`summaryOpRefusal` keeps out the others; `checkSummary` reports them). -/
+def compileSum (b : Block) : GenM SumRegion := do
+  let mut slot : Std.HashMap String Nat := {}
+  for (n, _) in b.args do slot := slot.insert n slot.size
+  for op in b.ops do
+    for r in op.results do slot := slot.insert r slot.size
+  let sl (v : String) : GenM Nat := do
+    match slot.get? v with
+    | some i => return i
+    | none => problem s!"value %{v} has no slot in its summary region"; return 0
+  let mut body : Array Instr := #[]
+  for op in b.ops.pop do
+    match ← decodeOp op with
+    | .pure pop =>
+      checkSig op pop.sig.1 [pop.sig.2]
+      match op.results[0]? with
+      | some r => body := body.push (.pure (← sl r) pop (← op.operands.toList.mapM sl) false
+          (locText op.loc))
+      | none => problem s!"{op.name} without a result in a sea.loop summary"
+    | .eff _ => problem s!"{op.name} in a sea.loop summary: an op with an effect"
+    | .none => pure ()
+  let result ← sl ((b.ops.back?.bind (·.operands[0]?)).getD "?")
+  return { slots := slot.size, params := ← b.args.toList.mapM (sl ·.1), body := body.toList,
+           result }
+
 /-- The result of checking a program. -/
 structure CheckResult where
   prog : Option Prog
@@ -427,13 +462,14 @@ def checkProgram (p : Program) : CheckResult := Id.run do
     if !entry.args.isEmpty then problem "the entry block has arguments"
     for (v, t) in (← get).types.toList do
       if (leanTy t).isNone then problem s!"value %{v} of unsupported type {t}"
-    -- SSA: one definition per value, in the whole program
+    -- SSA: one definition per value, in the whole program, the summary
+    -- regions of loops included
     let mut defined : Std.HashSet String := {}
-    for r in flat.regions do
-      for b in r.blocks do
-        for v in b.args.map (·.1) ++ b.ops.flatMap (·.results) do
-          if defined.contains v then problem s!"value %{v} is defined twice"
-          defined := defined.insert v
+    let sumBlocks := flat.loops.flatMap fun lp => (#[lp.inv] ++ lp.posts).filterMap id
+    for b in flat.regions.flatMap (·.blocks) ++ sumBlocks do
+      for v in b.args.map (·.1) ++ b.ops.flatMap (·.results) do
+        if defined.contains v then problem s!"value %{v} is defined twice"
+        defined := defined.insert v
     -- the order of each region from its entry; a loop's region is
     -- reachable when the block of its loop is (parents come first). A
     -- cycle in a region (a loop of the CFG, also in a loop body) is
@@ -521,6 +557,21 @@ def checkProgram (p : Program) : CheckResult := Id.run do
       match (flat.loops[k]!).exits[j]? with
       | some l => (infos.get? l).map (·.block.args)
       | none => none
+    checkSiteKeys p.blocks
+    -- the summaries (`checkSummary`, then `compileSum` when the checks
+    -- pass): kept in `Term.loop`, ignored by the denotation
+    let mut sums : Array (Option LoopSum) := #[]
+    for (lp, k) in flat.loops.zipIdx do
+      let n0 := (← get).errors.size
+      let exitTys (j : Nat) : Array Ty := ((exitArgs k j).getD #[]).map (·.2)
+      checkSummary k lp exitTys fun _ => pure ()
+      match lp.inv with
+      | some ib =>
+        if (← get).errors.size != n0 then sums := sums.push none; continue
+        let inv ← compileSum ib
+        let posts ← lp.posts.toList.mapM fun pb => pb.mapM compileSum
+        sums := sums.push (some { inv, posts })
+      | none => sums := sums.push none
     -- the values a trace logs: integers first, then pointers (sea-run's
     -- `bindArgs`)
     let intsThenPtrs (xs : Array (String × ((String × Ty) × String))) : Array (String × String) :=
@@ -544,6 +595,7 @@ def checkProgram (p : Program) : CheckResult := Id.run do
               problem s!"{op.name} in a sea.loop body (sea-mlir refuses it: a loop body creates no object and does not end the run)"
             if op.hasAttr "ctx" then
               problem s!"{op.name} with a ctx in a sea.loop body (sea-mlir's verifier refuses it: the context of a body site is computed when it runs)"
+          if (b.ops.back?.map (·.name)) == some "sea.yield" then problem yieldInBody
         let mut body : Array Instr := #[]
         for op in b.ops.pop do
           let d ← decodeOp op
@@ -610,7 +662,7 @@ def checkProgram (p : Program) : CheckResult := Id.run do
                 (t matches .int _) || (t matches .ptr _))).map fun (v, (_, l)) => (v, l)
             pure (.loop (← st.toList.mapM sl) (← ins.toList.mapM sl) (← st.toList.mapM kindOf)
               (← ins.toList.mapM kindOf) exitK (← idx lp.head) (← lp.exits.toList.mapM idx)
-              (← obs.toList.mapM fun (v, l) => return (← sl v, l)))
+              (← obs.toList.mapM fun (v, l) => return (← sl v, l)) (sums[k]?.join))
           | "sea.loop.next", _ =>
             match inLoop with
             | none => problem "sea.loop.next outside a sea.loop body"; pure (.halt "")

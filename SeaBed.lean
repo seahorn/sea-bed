@@ -31,6 +31,7 @@ import SeaBed.Tests.Trace
 import SeaBed.Tests.Deep
 import SeaBed.Tests.DeepOps
 import SeaBed.Tests.DeepLoops
+import SeaBed.Tests.DeepLoopSummary
 import SeaBed.Tests.Passive
 import SeaBed.Tests.PassiveElab
 import SeaBed.Tests.Cert

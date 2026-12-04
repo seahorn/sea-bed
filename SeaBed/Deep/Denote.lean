@@ -60,6 +60,12 @@ successor block in the enclosing region, with the environment the loop
 was entered with. Iteration `n` reads its sites at the context
 `[.iter n]` relative to the loop's (`Sea.loop`).
 
+A loop's summary (`Term.loop`'s last field: its `inv` and `post j`
+regions) is ignored: the denotation and the evaluator run the loop as
+it is, as sea-run does (sea-mlir's interpreter ignores summaries; only
+`sea-summarize-loops` uses them). A program with a summary has the
+denotation of the same program without it.
+
 Two fuels: the block fuel above, structural and never exhausted by a
 checked program, and the loop fuel `lf`, which bounds the iterations of
 each loop entry and ends the run `blocked` when exhausted, as `Sea.loop`
@@ -172,7 +178,7 @@ def Prog.denoteBlocks (p : Prog) (lf : Nat) :
             if b then p.denoteBlocks lf fuel fr tb (p.enter tb ta env)
             else p.denoteBlocks lf fuel fr fb (p.enter fb fa env)
           | _ => fun _ _ => .error .stuck
-        | .loop it ins ss xs es head exits _ =>
+        | .loop it ins ss xs es head exits _ _ =>
           match Kinds.ofVals xs (env.gets ins), Kinds.ofVals ss (env.gets it) with
           | .ok x, .ok s0 => do
             let e ← Sea.loop lf (fun x s => p.denoteBlocks lf fuel (.loop ss es) head
@@ -259,7 +265,7 @@ def Prog.runBlocks (p : Prog) (lf : Nat) :
             if b then p.runBlocks lf fuel fr tb (p.enter tb ta env) o t
             else p.runBlocks lf fuel fr fb (p.enter fb fa env) o t
           | _ => .error .stuck
-        | .loop it ins ss xs es head exits _ =>
+        | .loop it ins ss xs es head exits _ _ =>
           match Kinds.ofVals xs (env.gets ins), Kinds.ofVals ss (env.gets it) with
           | .ok x, .ok s0 =>
             afterLoop (Sea.loopFromTR (fun x s o t => p.runBlocks lf fuel (.loop ss es) head
@@ -519,7 +525,7 @@ def Prog.runBlocksTr (p : Prog) (lf : Nat) : (fuel : Nat) → (fr : Frame) → (
             if b then p.runBlocksTr lf fuel fr tb (p.enter tb ta env) o t l
             else p.runBlocksTr lf fuel fr fb (p.enter fb fa env) o t l
           | _ => (.error .stuck, l)
-        | .loop it ins ss xs es head exits obs =>
+        | .loop it ins ss xs es head exits obs _ =>
           let l := logArgs env t obs l
           match Kinds.ofVals xs (env.gets ins), Kinds.ofVals ss (env.gets it) with
           | .ok x, .ok s0 =>

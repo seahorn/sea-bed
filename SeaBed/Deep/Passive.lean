@@ -151,11 +151,11 @@ def EffOp.value (op : EffOp) (o : Oracle) (t : ObjTable) (args : List Val) : Val
   | .memhavoc site tracked, [m, p, n] => do
     return (.mem (Total.memhavoc (o.cell site) (← m.getMem) (← p.getPtr) (← n.getU64) tracked),
       t)
-  | .nondetAt c w site, [] => pure (.bv w ((o.shift (c.map .iter)).scalar site w), t)
-  | .nondetBoolAt c site, [] => pure (.bool ((o.shift (c.map .iter)).scalar site 1 == 1#1), t)
-  | .memNondetAt c site, [] => pure (.mem { byte := (o.shift (c.map .iter)).cell site }, t)
+  | .nondetAt c w site, [] => pure (.bv w ((o.shift c).scalar site w), t)
+  | .nondetBoolAt c site, [] => pure (.bool ((o.shift c).scalar site 1 == 1#1), t)
+  | .memNondetAt c site, [] => pure (.mem { byte := (o.shift c).cell site }, t)
   | .memhavocAt c site tracked, [m, p, n] => do
-    return (.mem (Total.memhavoc ((o.shift (c.map .iter)).cell site) (← m.getMem) (← p.getPtr)
+    return (.mem (Total.memhavoc ((o.shift c).cell site) (← m.getMem) (← p.getPtr)
       (← n.getU64) tracked), t)
   | _, _ => throw .stuck
 

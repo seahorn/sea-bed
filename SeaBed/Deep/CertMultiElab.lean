@@ -90,22 +90,27 @@ def kindE : SeaBed.Deep.Kind → Expr
 
 def kindsE (ks : List SeaBed.Deep.Kind) : Expr := mkList (mkConst ``SeaBed.Deep.Kind) (ks.map kindE)
 
-/-- The term of a terminator. The loop terminators are written too, but
-a program with a loop is refused before (`certifyProg`). -/
-def termE : SeaBed.Deep.Term → Expr
-  | .br d as => mkApp2 (mkConst ``SeaBed.Deep.Term.br) (mkRawNatLit d) (listNat as)
-  | .condBr c tb ta fb fa => mkApp5 (mkConst ``SeaBed.Deep.Term.condBr) (mkRawNatLit c)
+/-- The term of a terminator. A `sea.loop` has none (its summary has
+no encoding here): a program with a loop is refused before
+(`certifyProg`), and `termE!` fails on one. `sea.loop.next` and
+`sea.loop.exit` are written. -/
+def termE : SeaBed.Deep.Term → Except String Expr
+  | .br d as => .ok <| mkApp2 (mkConst ``SeaBed.Deep.Term.br) (mkRawNatLit d) (listNat as)
+  | .condBr c tb ta fb fa => .ok <| mkApp5 (mkConst ``SeaBed.Deep.Term.condBr) (mkRawNatLit c)
       (mkRawNatLit tb) (listNat ta) (mkRawNatLit fb) (listNat fa)
-  | .halt loc => mkApp (mkConst ``SeaBed.Deep.Term.halt) (mkStrLit loc)
-  | .unreachable loc => mkApp (mkConst ``SeaBed.Deep.Term.unreachable) (mkStrLit loc)
-  | .loop it ins ss xs es head exits obs =>
-    mkAppN (mkConst ``SeaBed.Deep.Term.loop) #[listNat it, listNat ins, kindsE ss, kindsE xs,
-      mkList (mkApp (mkConst ``List [l0]) (mkConst ``SeaBed.Deep.Kind)) (es.map kindsE),
-      mkRawNatLit head, listNat exits, obsE obs]
-  | .next as obs loc => mkApp3 (mkConst ``SeaBed.Deep.Term.next) (listNat as) (obsE obs)
+  | .halt loc => .ok <| mkApp (mkConst ``SeaBed.Deep.Term.halt) (mkStrLit loc)
+  | .unreachable loc => .ok <| mkApp (mkConst ``SeaBed.Deep.Term.unreachable) (mkStrLit loc)
+  | .loop .. => .error "sea_cert: a sea.loop (certificates cover loop-free programs)"
+  | .next as obs loc => .ok <| mkApp3 (mkConst ``SeaBed.Deep.Term.next) (listNat as) (obsE obs)
       (mkStrLit loc)
-  | .exit j as loc => mkApp3 (mkConst ``SeaBed.Deep.Term.exit) (mkRawNatLit j) (listNat as)
-      (mkStrLit loc)
+  | .exit j as loc => .ok <| mkApp3 (mkConst ``SeaBed.Deep.Term.exit) (mkRawNatLit j)
+      (listNat as) (mkStrLit loc)
+
+/-- `termE`, failing with its message. -/
+def termE! (tm : SeaBed.Deep.Term) : MetaM Expr :=
+  match termE tm with
+  | .ok e => pure e
+  | .error m => throwError m
 
 /-- What the builder knows of a block before it certifies it. -/
 structure Plan where
@@ -337,7 +342,7 @@ def edgeProof (cx : Ctx) (H d : Nat) (as : List Nat) : B (Expr × Expr) := do
       (`h2, rflTrueE), (`h, hw)]
   let enterP ← app ``enter_spec [(`p, A), (`d, mkRawNatLit d), (`lo, mkRawNatLit pd.plo),
     (`hi, phiE), (`s, cx.slotsE), (`ps, psT[0]!), (`obs, obsE D.observe), (`body, cx.R0 d),
-    (`tm, termE D.term), (`as, asT[0]!), (`ρ, s.ρ), (`hd, mkConst (cx.nameAt d)), (`hwf, hw),
+    (`tm, ← termE! D.term), (`as, asT[0]!), (`ρ, s.ρ), (`hd, mkConst (cx.nameAt d)), (`hwf, hw),
     (`hhi, rflTrueE), (`hsz, hρ)]
   let e ← addPrf (mkAppN (mkConst ``Entered) #[mkRawNatLit pd.plo, phiE, s.ρ, σ', psT[0]!, asT[0]!])
     enterP
@@ -406,11 +411,12 @@ def finishBlock (cx : Ctx) (b : Nat) : B (Expr × Expr) := do
     throwError "sea_cert: a sea.loop (certificates cover loop-free programs)"
 
 /-- The spec of block `b` for `certifyBlock`. -/
-def blockSpec (cx : Ctx) (b : Nat) : Spec :=
+def blockSpec (cx : Ctx) (b : Nat) : MetaM Spec := do
   let pl := cx.plans[b]!
   let HE := mkRawNatLit (pl.rank - 1)
-  let tmE := termE (cx.blk b).term
-  { goal := fun o ρ X rhs => mkAppN (mkConst ``BlockIs) #[cx.A, HE, tmE, o, ρ, X, rhs]
+  let tmE ← termE! (cx.blk b).term
+  return {
+    goal := fun o ρ X rhs => mkAppN (mkConst ``BlockIs) #[cx.A, HE, tmE, o, ρ, X, rhs]
     extras := #[(`hs, fun _ ρ _ => eqNat (sizeE ρ) cx.slotsE)]
     endUses := pl.endUses
     liveIn := pl.live
@@ -449,7 +455,7 @@ def blockTop (cx : Ctx) (b : Nat) (bc : BlockCert) : MetaM (Expr × Expr × Expr
             (mkAppN (mkConst bc.s0) (#[o, ρ, X, t, okU] ++ vs ++ facts ++ #[hρ, st]))
       let v ← (app ``block_run [(`p, cx.A), (`b, mkRawNatLit b), (`lo, loE), (`hi, hiE),
         (`H, mkRawNatLit (pl.rank - 1)), (`s, cx.slotsE), (`ps, listNat Bk.params),
-        (`obs, obsE Bk.observe), (`body, bc.body), (`tm, termE Bk.term), (`σ, σ), (`o, o),
+        (`obs, obsE Bk.observe), (`body, bc.body), (`tm, ← termE! Bk.term), (`σ, σ), (`o, o),
         (`t, t), (`r, r), (`hb, mkConst (cx.nameAt b)), (`hwf, bc.wf), (`hhi, rflTrueE),
         (`hsz, hsz), (`h, inner)] : B _).run' {}
       let all := #[o, σ, t] ++ vs ++ hs ++ #[hsz]
@@ -493,7 +499,7 @@ def certifyProg (ns : Name) (p : Prog) (userTerm : Option Expr := none) : Comman
     for b in [0:nb] do
       let Bk := cx.blk b
       let v := mkApp4 (mkConst ``SeaBed.Deep.CBlock.mk) (listNat Bk.params) (obsE Bk.observe)
-        (cx.R0 b) (termE Bk.term)
+        (cx.R0 b) (← termE! Bk.term)
       topMs := topMs + (← timeDecl (mkDef (← getEnv) (cx.nameB b) cblockT v (isAbbrev := true)))
     let Lc (b : Nat) : Expr :=
       if b < nb then mkConst (cx.nameL b) else mkApp (mkConst ``List.nil [l0]) cblockT
@@ -521,7 +527,7 @@ def certifyProg (ns : Name) (p : Prog) (userTerm : Option Expr := none) : Comman
     -- the blocks, successors first
     for b in topo.reverse do
       let pl := plans[b]!
-      let (bc, st') ← certifyBlock (cx.bns b) (cx.blk b).body.toArray pl.lo pl.hi (blockSpec cx b)
+      let (bc, st') ← certifyBlock (cx.bns b) (cx.blk b).body.toArray pl.lo pl.hi (← blockSpec cx b)
         K stats (listsAdded := true)
         (pre := some (pl.ops, pl.live.foldl (fun m (a, t) => m.insert a t) pl.tys))
       let tB ← IO.monoMsNow

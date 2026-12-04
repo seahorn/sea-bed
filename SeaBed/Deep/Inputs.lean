@@ -21,7 +21,10 @@ with `#` are comments.
 
 A key may name a context after the site: `7@[3,0]=5`, `2@[1]@stack.1+0=5`
 hold in that context only (iteration 0 of the inner loop in iteration 3
-of the outer one), and `7@[]=5` in the empty context only. A key without
+of the outer one), and `7@[]=5` in the empty context only. An entry `*`
+is the summary entry (`CtxEntry.summary`, sea-mlir's summary context of
+a summarized loop, PureLoops.md D6): `7@[3,*]=5` holds at
+`[.iter 3, .summary]`. A key without
 a context holds in every context; a key with the context read wins over
 it. A key (site, context, cell) given twice is an error
 (`interp.input-duplicate`), unless both lines are records of a saved run.
@@ -50,6 +53,7 @@ namespace SeaBed
 
 deriving instance Hashable for ObjKind
 deriving instance Hashable for ObjId
+deriving instance Hashable for CtxEntry
 
 /-- Read sea-run's name of an object (`stack.3`, `heap.2#2`,
 `global.g`, ...). -/
@@ -111,21 +115,24 @@ def parseAutoRadix (s : String) : Option Nat :=
 def parseDecimal (s : String) : Option Nat :=
   if !s.isEmpty && s.all Char.isDigit then s.toNat? else none
 
-/-- A context as sea-run writes it: `[]`, `[3]`, `[3,0]`, the iteration
-indices outermost first (sea-mlir's `parseCtxText`). -/
-def parseCtx (s : String) : Option (List Nat) :=
+/-- A context as sea-run writes it: `[]`, `[3]`, `[3,0]`, `[3,*]`, the
+entries outermost first: iteration indices, and `*` for the summary
+entry (sea-mlir's `parseCtxText`). -/
+def parseCtx (s : String) : Option Ctx :=
   if !(s.startsWith "[" && s.endsWith "]") || s.length < 2 then none else
   let body := ((s.drop 1).dropEnd 1).toString
   if body.trimAscii.isEmpty then some [] else
   (body.splitOn ",").foldr (init := some []) fun p acc =>
-    acc.bind fun l => (parseDecimal p.trimAscii.toString).map (· :: l)
+    acc.bind fun l =>
+      let p := p.trimAscii.toString
+      if p == "*" then some (.summary :: l) else (parseDecimal p).map (.iter · :: l)
 
 /-- The key of an input: a site, the context it holds in (`none`: every
 context, the key written without one), and for a memory cell its object
 and offset. -/
 structure InputKey where
   site : Nat
-  ctx : Option (List Nat)
+  ctx : Option Ctx
   cell : Option (ObjId × Nat)
   deriving BEq, Hashable
 
@@ -134,8 +141,8 @@ structure InputKey where
 the keys given by a line that is not a record of a saved run, for the
 duplicate check. -/
 structure Inputs where
-  scalars : Std.HashMap (Nat × Option (List Nat)) Int := {}
-  cells : Std.HashMap (Nat × Option (List Nat) × ObjId × Nat) Int := {}
+  scalars : Std.HashMap (Nat × Option Ctx) Int := {}
+  cells : Std.HashMap (Nat × Option Ctx × ObjId × Nat) Int := {}
   handWritten : Std.HashSet InputKey := {}
 
 /-- Add one input. A key given twice is an error
@@ -242,28 +249,16 @@ def Inputs.parse (text : String) : Except String Inputs := do
     r ← r.add { site, ctx, cell } v true l
   return r
 
-/-- A context of the oracle as sea-run writes it: the iteration indices,
-or none for a context with a summarized iteration (sea-run has none; only
-the keys without a context hold there). -/
-def Ctx.iters? : Ctx → Option (List Nat)
-  | [] => some []
-  | .iter n :: c => (Ctx.iters? c).map (n :: ·)
-  | .summary :: _ => none
-
 /-- The oracle of a set of inputs, as sea-run's `--missing=zero`: the
 value of a key at the context read, else of the key without a context,
 else 0. -/
 def Oracle.ofInputs (i : Inputs) : Oracle where
   scalarAt c s w :=
-    let v := match Ctx.iters? c with
-      | some c => (i.scalars.get? (s, some c)).orElse fun _ => i.scalars.get? (s, none)
-      | none => i.scalars.get? (s, none)
+    let v := (i.scalars.get? (s, some c)).orElse fun _ => i.scalars.get? (s, none)
     BitVec.ofInt w (v.getD 0)
   cellAt c s o x :=
     let k := x.toNat
-    let v := match Ctx.iters? c with
-      | some c => (i.cells.get? (s, some c, o, k)).orElse fun _ => i.cells.get? (s, none, o, k)
-      | none => i.cells.get? (s, none, o, k)
+    let v := (i.cells.get? (s, some c, o, k)).orElse fun _ => i.cells.get? (s, none, o, k)
     BitVec.ofInt 8 (v.getD 0)
 
 /-- Run `x` on the input files listed in the environment variable

@@ -186,6 +186,12 @@ memory-safety violations are outcomes, not assumptions.
   the inputs, an assert failing in iteration 2, a loop that does not
   exit), on inputs keyed by context; the checker's refusals in a loop
   body; and the context rules of input files.
+- `SeaBed/Tests/DeepLoopSummary.lean`: a loop with summary regions (an
+  `inv` and a `post`) and sites read at `[*]` and `[2, *]`: the summary
+  is kept in the core and evaluates, the denotation and the generator
+  ignore it, the traced run is sea-run's; and the checker's and the
+  generator's refusals of what sea-mlir's verifier refuses
+  (`loop-summary-invalid.mlir`).
 
 Not yet: `sea.free`, CFG loops (a cycle of blocks) in the deep
 embedding, word layouts, placement, structs, and proofs of generated
@@ -304,7 +310,31 @@ with the meaning of `SeaBed/Shallow/Loop.lean`:
   from outside (its head has no free values), the loop ops' arities and
   types, and that a body makes no object (`alloca`, `malloc`,
   `ptr.nondet`, `global`, `segment`) and does not end the run (`halt`,
-  `unreachable`), as sea-mlir's verifier.
+  `unreachable`), as sea-mlir's verifier. Since sea-mlir fa8f224 the
+  generic form prints a loop's `inv` region after the body, empty
+  without a summary; the earlier form, the body alone, is read too.
+- **Summaries are checked, kept and not run.** A loop may carry summary
+  regions (sea-mlir fa8f224; PureLoops.md, "Formal semantics and
+  summaries"): `inv`, Inv over (state..., ins...), and per exit `j` an
+  optional `post j`, Post_j over (ins..., s0..., v_j...). The checker
+  and the generator refuse what sea-mlir's verifier refuses
+  (`checkSummary` in `SeaBed/Deep/Gen.lean`, `flatten` for the shape):
+  more than one block in a region, a `post` without an `inv`, with an
+  `inv` not one post region per exit, arguments of other types, a block
+  that does not end in `sea.yield` of an `i1`, and any op that is not a
+  pure integer op (an op of another dialect, control flow or a region,
+  an op with an effect, a non-integer operand or result, `nsw` /
+  `nuw`); `sea.loop.next` and `sea.loop.exit` outside the body, and
+  `sea.yield` in it. A region sees only its own values. The core keeps
+  the summary in `Term.loop` (`LoopSum`, each region a `SumRegion` of
+  pure ops with slots of its own, `SumRegion.eval`), for a later
+  connection with `Sea.summary`. The denotation, the evaluator and the
+  generated program ignore it, as sea-run does: the summary is a
+  contract for `sea-summarize-loops`, not part of a run. The generator
+  writes Lean, not `sea.loop` source, so it checks the summary and
+  emits nothing for it. As sea-mlir's program verifier, the checker and
+  the generator also refuse a second site op with the same site and
+  `ctx` (`duplicate nondet site 1 ctx [*]`).
 - **Typed state, so the kernel still unfolds.** A loop's state and
   inputs are tuples of the shallow types (`Kinds.T`: `BitVec w`, `Bool`,
   `Ptr`, `Mem`, nested pairs), its exits a nested sum of such tuples
@@ -327,10 +357,13 @@ with the meaning of `SeaBed/Shallow/Loop.lean`:
   `[i, j]`, outermost first, as sea-run's `runCtx`. Input files key a
   value by context (`7@[3,0]=5`, `2@[1]@stack.1+0=5`); a key without a
   context holds in every context, and one with the context read wins
-  (`SeaBed/Deep/Inputs.lean`). A summarized iteration's context
-  (`.summary`) has no sea-run key: only keys without a context hold
-  there. A site op with a `ctx` attribute (sea-unroll's copies:
-  `sea.nondet`, `sea.mem.nondet`, `sea.memhavoc`) reads at that context,
+  (`SeaBed/Deep/Inputs.lean`). The summary entry `*` of a context
+  (`.summary`, sea-mlir fa8f224, PureLoops.md D6) is written `*` in
+  keys and records, `9@[2,*]=5` and `ctx=[2,*]`, and holds at
+  `[.iter 2, .summary]`. A site op with a `ctx` attribute (sea-unroll's
+  and sea-summarize-loops' copies: `sea.nondet`, `sea.mem.nondet`,
+  `sea.memhavoc`; `ctx [3, *]` is `ctx = [3, -1]` in the generic form,
+  the stored i64 of `*`) reads at that context,
   as sea-run does, under `Sea.atCtx` (`EffOp.nondetAt` and its kin);
   the checker refuses one in a loop body, as sea-mlir's verifier does,
   and an `alloca`, `malloc` or `ptr.nondet` with a `ctx`, whose object

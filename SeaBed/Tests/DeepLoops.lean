@@ -121,7 +121,7 @@ def singleCore : Prog :=
                             [[Kind.bv 32]]
                             2
                             [1]
-                            [(0, "6:10"), (0, "6:22"), (1, "6:34")] },
+                            [(0, "6:10"), (0, "6:22"), (1, "6:34")] none },
                 { params := [2],
                   observe := [(2, "19:8")],
                   body := [Instr.pure 3 (PureOp.const (Val.bv 32 10#32)) [] true "20:10",
@@ -266,7 +266,7 @@ def nestedCore : Prog :=
     blocks := #[{ params := [],
                   observe := [],
                   body := [Instr.pure 0 (PureOp.const (Val.bv 32 0#32)) [] true "3:10"],
-                  term := Term.loop [0] [] [Kind.bv 32] [] [[Kind.bv 32]] 2 [1] [(0, "5:10")] },
+                  term := Term.loop [0] [] [Kind.bv 32] [] [[Kind.bv 32]] 2 [1] [(0, "5:10")] none },
                 { params := [1],
                   observe := [(1, "40:8")],
                   body := [Instr.pure 2 (PureOp.const (Val.bv 32 2#32)) [] true "41:10",
@@ -289,7 +289,7 @@ def nestedCore : Prog :=
                             [[], [Kind.bv 32, Kind.bv 32]]
                             7
                             [4, 5]
-                            [(7, "12:12"), (4, "12:24")] },
+                            [(7, "12:12"), (4, "12:24")] none },
                 { params := [],
                   observe := [],
                   body := [Instr.pure 8 (PureOp.const (Val.bv 32 1#32)) [] true "31:12",
@@ -499,7 +499,7 @@ def exitsCore : Prog :=
                             [[Kind.bv 8], [], [Kind.bv 8, Kind.bool, Kind.bv 8]]
                             4
                             [1, 2, 3]
-                            [(0, "6:10"), (1, "6:21")] },
+                            [(0, "6:10"), (1, "6:21")] none },
                 { params := [2], observe := [(2, "31:8")], body := [], term := Term.halt "32:5" },
                 { params := [], observe := [], body := [], term := Term.unreachable "34:5" },
                 { params := [3, 4, 5],
@@ -701,7 +701,7 @@ def memstCore : Prog :=
                             [[Kind.mem, Kind.ptr]]
                             2
                             [1]
-                            [(4, "9:31"), (1, "9:10"), (1, "9:78")] },
+                            [(4, "9:31"), (1, "9:10"), (1, "9:78")] none },
                 { params := [5, 6],
                   observe := [(6, "29:40")],
                   body := [Instr.pure 7 (PureOp.const (Val.bv 64 7#64)) [] true "30:10",
@@ -883,7 +883,7 @@ def meminCore : Prog :=
                             [[Kind.bv 8]]
                             2
                             [1]
-                            [(3, "9:10"), (4, "9:22"), (1, "9:68")] },
+                            [(3, "9:10"), (4, "9:22"), (1, "9:68")] none },
                 { params := [5],
                   observe := [(5, "23:8")],
                   body := [Instr.pure 6 (PureOp.const (Val.bv 8 7#8)) [] true "24:10",
@@ -1012,7 +1012,7 @@ def failCore : Prog :=
     blocks := #[{ params := [],
                   observe := [],
                   body := [Instr.pure 0 (PureOp.const (Val.bv 8 0#8)) [] true "3:10"],
-                  term := Term.loop [0] [] [Kind.bv 8] [] [[]] 2 [1] [(0, "5:10")] },
+                  term := Term.loop [0] [] [Kind.bv 8] [] [[]] 2 [1] [(0, "5:10")] none },
                 { params := [], observe := [], body := [], term := Term.halt "23:5" },
                 { params := [1],
                   observe := [],
@@ -1119,7 +1119,7 @@ def foreverCore : Prog :=
     blocks := #[{ params := [],
                   observe := [],
                   body := [Instr.pure 0 (PureOp.const (Val.bv 16 0#16)) [] true "3:10"],
-                  term := Term.loop [0] [] [Kind.bv 16] [] [[]] 2 [1] [(0, "5:10")] },
+                  term := Term.loop [0] [] [Kind.bv 16] [] [[]] 2 [1] [(0, "5:10")] none },
                 { params := [], observe := [], body := [], term := Term.halt "11:5" },
                 { params := [1],
                   observe := [],
@@ -1206,15 +1206,15 @@ def ctxsCore : Prog :=
   { slots := 18,
     blocks := #[{ params := [],
                   observe := [],
-                  body := [Instr.eff (some 0) (EffOp.nondetAt [3] 8 7) [] true "3:10",
+                  body := [Instr.eff (some 0) (EffOp.nondetAt [.iter 3] 8 7) [] true "3:10",
                            Instr.eff (some 1) (EffOp.nondet 8 7) [] true "4:10",
-                           Instr.eff (some 2) (EffOp.nondetBoolAt [1, 2] 8) [] true "5:10",
+                           Instr.eff (some 2) (EffOp.nondetBoolAt [.iter 1, .iter 2] 8) [] true "5:10",
                            Instr.pure 3 (PureOp.const (Val.bv 64 4#64)) [] true "6:10",
                            Instr.eff (some 4) (EffOp.alloca 1) [3] true "7:10",
-                           Instr.eff (some 5) (EffOp.memNondetAt [2] 2) [] false "8:10",
+                           Instr.eff (some 5) (EffOp.memNondetAt [.iter 2] 2) [] false "8:10",
                            Instr.eff (some 6) (EffOp.load 1) [5, 4] true "9:10",
                            Instr.pure 7 (PureOp.const (Val.bv 64 2#64)) [] true "10:10",
-                           Instr.eff (some 8) (EffOp.memhavocAt [0, 1] 5 false) [5, 4, 7] false "11:10",
+                           Instr.eff (some 8) (EffOp.memhavocAt [.iter 0, .iter 1] 5 false) [5, 4, 7] false "11:10",
                            Instr.pure 9 (PureOp.const (Val.bv 64 1#64)) [] true "12:10",
                            Instr.pure 10 (PureOp.ptrAdd) [4, 9] true "13:11",
                            Instr.eff (some 11) (EffOp.load 1) [8, 10] true "14:11",
@@ -1351,14 +1351,14 @@ def topLevel (ops : String) : String := "\"builtin.module\"() ({
   (·.startsWith "sea.ptr.nondet with a ctx")
 
 -- the ctx forms sea-mlir's verifier refuses: an empty one, and an entry
--- that is not a non-negative i64
+-- that is neither a non-negative i64 nor -1 (the summary entry `*`)
 #guard (problems (topLevel "    %0 = \"sea.nondet\"() <{callee = \"v\", ctx = [], site = 7 : i64}> : () -> i8")).any
   (·.startsWith "sea.nondet: context must not be empty")
 
 #guard (problems (topLevel "    %0 = \"sea.nondet\"() <{callee = \"v\", ctx = [3 : i32], site = 7 : i64}> : () -> i8")).any
   (·.startsWith "sea.nondet: context entries must be non-negative i64")
 
-#guard (problems (topLevel "    %0 = \"sea.nondet\"() <{callee = \"v\", ctx = [-1], site = 7 : i64}> : () -> i8")).any
+#guard (problems (topLevel "    %0 = \"sea.nondet\"() <{callee = \"v\", ctx = [-2], site = 7 : i64}> : () -> i8")).any
   (·.startsWith "sea.nondet: context entries must be non-negative i64")
 
 -- the i64 forms are taken
@@ -1393,8 +1393,9 @@ sea_cert_multi_prog SeaBed.Tests.DeepLoops.CertCtxsMulti ctxsCore
 
 /-! ## Inputs with contexts
 
-sea-run's rules (sea-mlir main 4bac58c, `--input` and `--input-file`): a
-key with a context holds in that context only, `[]` included; a key
+sea-run's rules (sea-mlir main 4bac58c, `--input` and `--input-file`; the
+summary entry `*` since fa8f224): a key with a context holds in that
+context only, `[]` included; a key
 without one holds in every context, and the key with the context read
 wins over it. A key given twice is an error, unless both lines are
 records of a saved run, where the later wins. A record without `ctx=`
@@ -1406,8 +1407,20 @@ hexadecimal, a leading `0` octal). -/
 #guard (oracleOf "7=5\n7@[3,0]=6\n").scalarAt [.iter 3] 7 8 == 5
 #guard (oracleOf "7@[]=5\n").scalarAt [] 7 8 == 5
 #guard (oracleOf "7@[]=5\n").scalarAt [.iter 0] 7 8 == 0
--- a summarized iteration has no context of sea-run's: only keys without one hold
+-- the summary entry `*`: a key at `[*]` holds at `[.summary]` only, and
+-- one without a context there too
 #guard (oracleOf "7=5\n7@[0]=6\n").scalarAt [.summary] 7 8 == 5
+#guard (oracleOf "7=5\n7@[*]=6\n").scalarAt [.summary] 7 8 == 6
+#guard (oracleOf "7=5\n7@[*]=6\n").scalarAt [.iter 0] 7 8 == 5
+#guard (oracleOf "7@[3,*]=6\n").scalarAt [.iter 3, .summary] 7 8 == 6
+#guard (oracleOf "7@[3, *]=6\n").scalarAt [.iter 3, .summary] 7 8 == 6
+#guard (oracleOf "7@[3,*]=6\n").scalarAt [.iter 3] 7 8 == 0
+#guard (oracleOf "7@[*,2]=6\n").scalarAt [.summary, .iter 2] 7 8 == 6
+#guard (oracleOf "nondet: site=7 ctx=[3,*] callee=v width=8 value=4 origin=input\n").scalarAt
+  [.iter 3, .summary] 7 8 == 4
+#guard (oracleOf "2@[*]@stack.1+1=9\n").cellAt [.summary] 2 (.mk .stack 1 1) 1 == 9
+#guard (oracleOf "memread: site=2 ctx=[*] addr=stack.1+1 width=8 value=9 origin=input\n").cellAt
+  [.summary] 2 (.mk .stack 1 1) 1 == 9
 #guard (oracleOf "2@[1]@stack.1+0x10=9\n").cellAt [.iter 1] 2 (.mk .stack 1 1) 16 == 9
 #guard (oracleOf "2@[1]@stack.1+010=9\n").cellAt [.iter 1] 2 (.mk .stack 1 1) 8 == 9
 #guard (oracleOf "2@[1]@stack.1+010=9\n").cellAt [.iter 0] 2 (.mk .stack 1 1) 8 == 0
@@ -1430,8 +1443,14 @@ def duplicate (text : String) : Bool :=
 #guard duplicate "7@[0]=1\nnondet: site=7 ctx=[0] value=2\n"
 #guard duplicate "nondet: site=7 ctx=[0] value=2\n7@[0]=1\n"
 #guard !duplicate "nondet: site=7 ctx=[0] value=2\nnondet: site=7 ctx=[0] value=3\n"
+#guard duplicate "7@[*]=5\n7@[*]=6\n"
+#guard !duplicate "7@[*]=5\n7@[0]=6\n"
 -- an unclosed context and a context that is not a list of indices are errors
 #guard (Inputs.parse "7@[0=1\n").toOption.isNone
 #guard (Inputs.parse "7@[a]=1\n").toOption.isNone
+-- as in sea-mlir's `parseCtxText`: a negative entry, `**` and an empty entry
+#guard (Inputs.parse "7@[-1]=1\n").toOption.isNone
+#guard (Inputs.parse "7@[**]=1\n").toOption.isNone
+#guard (Inputs.parse "7@[3,]=1\n").toOption.isNone
 
 end SeaBed.Tests.DeepLoops

@@ -350,17 +350,19 @@ inductive EffOp where
   | memmove (tracked : Bool)
   | memhavoc (site : Nat) (tracked : Bool)
   /-- A site with a context of its own (an op's `ctx` attribute, which
-  sea-unroll gives its copies): `sea.nondet`, `sea.mem.nondet` or
-  `sea.memhavoc` read at the iteration indices `c`, outermost first,
-  instead of at the run's context. The checker takes it only outside a
-  `sea.loop` body, where the run's context is `[]`. -/
-  | nondetAt (c : List Nat) (w site : Nat)
-  /-- `sea.nondet` of an `i1` read at the iteration indices `c`. -/
-  | nondetBoolAt (c : List Nat) (site : Nat)
-  /-- `sea.mem.nondet` read at the iteration indices `c`. -/
-  | memNondetAt (c : List Nat) (site : Nat)
-  /-- `sea.memhavoc` read at the iteration indices `c`. -/
-  | memhavocAt (c : List Nat) (site : Nat) (tracked : Bool)
+  sea-unroll and sea-summarize-loops give their copies): `sea.nondet`,
+  `sea.mem.nondet` or `sea.memhavoc` read at the context `c`, outermost
+  first, instead of at the run's context. An entry is an iteration index
+  or the summary entry `*` (`CtxEntry.summary`, sea-mlir's
+  `kSummaryCtxEntry`). The checker takes it only outside a `sea.loop`
+  body, where the run's context is `[]`. -/
+  | nondetAt (c : Ctx) (w site : Nat)
+  /-- `sea.nondet` of an `i1` read at the context `c`. -/
+  | nondetBoolAt (c : Ctx) (site : Nat)
+  /-- `sea.mem.nondet` read at the context `c`. -/
+  | memNondetAt (c : Ctx) (site : Nat)
+  /-- `sea.memhavoc` read at the context `c`. -/
+  | memhavocAt (c : Ctx) (site : Nat) (tracked : Bool)
   deriving Repr, BEq
 
 /-- Whether the op is a site with a context of its own (`nondetAt`, ...). -/
@@ -430,13 +432,13 @@ def EffOp.denote (op : EffOp) (args : List Val) (k : Val → Sea β) : Sea β :=
   | .memhavoc site tracked, [m, p, n] => do
     let x ← Sea.memhavoc site (← liftE m.getMem) (← liftE p.getPtr) (← liftE n.getU64) tracked
     k (.mem x)
-  | .nondetAt c w site, [] => do let x ← Sea.atCtx (c.map .iter) (Sea.nondet w site); k (.bv w x)
+  | .nondetAt c w site, [] => do let x ← Sea.atCtx c (Sea.nondet w site); k (.bv w x)
   | .nondetBoolAt c site, [] => do
-    let x ← Sea.atCtx (c.map .iter) (Sea.nondetBool site); k (.bool x)
+    let x ← Sea.atCtx c (Sea.nondetBool site); k (.bool x)
   | .memNondetAt c site, [] => do
-    let x ← Sea.atCtx (c.map .iter) (Sea.memNondet site); k (.mem x)
+    let x ← Sea.atCtx c (Sea.memNondet site); k (.mem x)
   | .memhavocAt c site tracked, [m, p, n] => do
-    let x ← Sea.atCtx (c.map .iter)
+    let x ← Sea.atCtx c
       (Sea.memhavoc site (← liftE m.getMem) (← liftE p.getPtr) (← liftE n.getU64) tracked)
     k (.mem x)
   | _, _ => throw .stuck
@@ -562,6 +564,44 @@ inductive Instr where
   | eff (dst : Option Nat) (op : EffOp) (args : List Nat) (traced : Bool) (loc : String)
   deriving Repr, BEq
 
+/-- A summary region of a `sea.loop` (`inv` or `post j`, PureLoops.md,
+"Formal semantics and summaries"), resolved: one block of pure integer
+ops ending in `sea.yield` of an `i1`. Its values have slots of their
+own, numbered from 0 in the region (`slots` of them): the block's
+arguments are `params`, the ops write their results in order, and
+`result` is the slot `sea.yield` reads. Every op is an `Instr.pure`
+(the checker refuses any other, as sea-mlir's verifier does). -/
+structure SumRegion where
+  slots : Nat
+  params : List Nat
+  body : List Instr
+  result : Nat
+  deriving Repr, BEq, Inhabited
+
+/-- The summary of a `sea.loop`: Inv over (state..., ins...), and per
+exit `j` Post_j over (ins..., s0..., v_j...), or none for an exit
+without one. -/
+structure LoopSum where
+  inv : SumRegion
+  posts : List (Option SumRegion)
+  deriving Repr, BEq, Inhabited
+
+/-- The value of a summary region on its arguments: the region's pure
+ops in order, from an environment of `poison` with the arguments bound,
+and the `i1` that `sea.yield` reads. `stuck` for arguments of the wrong
+number or kind, which a checked program never passes. sea-mlir requires
+the ops to be total (no op that can fail), so on arguments of the right
+kinds the value is always a `Bool`. -/
+def SumRegion.eval (r : SumRegion) (args : List Val) : Except Outcome Bool := do
+  if args.length != r.params.length then throw .stuck
+  let mut env : Env := Array.replicate r.slots default
+  for (x, v) in r.params.zip args do env := env.set! x v
+  for i in r.body do
+    match i with
+    | .pure dst op as _ _ => env := env.set! dst (← op.eval (as.map fun a => env[a]!))
+    | .eff .. => throw .stuck
+  env[r.result]!.getBool
+
 /-- The terminator of a block. Successors are block indices; the
 operands passed are slots.
 
@@ -570,7 +610,7 @@ The three loop terminators are those of sea-mlir's `sea.loop`
 program like any other; the body's blocks are those reachable from its
 head without passing a nested `loop`.
 
-* `loop iter ins state inK exitK head exits obs`: `sea.loop` with the
+* `loop iter ins state inK exitK head exits obs summary`: `sea.loop` with the
   initial state in the slots `iter` (of the kinds `state`) and the
   inputs in the slots `ins` (kinds `inK`); the body's entry block is
   `head`, whose arguments are the state and then the inputs; the exit
@@ -580,14 +620,20 @@ head without passing a nested `loop`.
   the state, its pointers, then the integer and pointer inputs in order.
 * `next args obs loc`: `sea.loop.next`; `obs` are the values a trace logs,
   as sea-run binds the state again.
-* `exit j args loc`: `sea.loop.exit j`. -/
+* `exit j args loc`: `sea.loop.exit j`.
+
+`loop`'s last field is the loop's summary (`inv` and `post j` regions),
+if it has one. The denotation ignores it, as sea-run does: a summary
+is a contract for the verifier (`sea-summarize-loops`), not part of
+the run (`SeaBed.Deep.Denote`). It is kept so that a summarized loop
+can be related to the shallow summary (`SeaBed.Shallow.Loop`). -/
 inductive Term where
   | br (dest : Nat) (args : List Nat)
   | condBr (c : Nat) (t : Nat) (targs : List Nat) (f : Nat) (fargs : List Nat)
   | halt (loc : String)
   | unreachable (loc : String)
   | loop (iter ins : List Nat) (state inK : List Kind) (exitK : List (List Kind)) (head : Nat)
-      (exits : List Nat) (obs : List (Nat × String))
+      (exits : List Nat) (obs : List (Nat × String)) (summary : Option LoopSum)
   | next (args : List Nat) (obs : List (Nat × String)) (loc : String)
   | exit (j : Nat) (args : List Nat) (loc : String)
   deriving Repr, BEq, Inhabited
