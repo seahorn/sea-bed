@@ -27,9 +27,9 @@ Since sea-mlir fa8f224 a `sea.loop` has, after its body, an `inv` region
 and one `post j` region per exit (PureLoops.md, "Formal semantics and
 summaries"). Without a summary the generic form prints the body and an
 empty `inv` region, `({body}, {})`; with one, the body, the `inv` block
-and one region per exit, empty for an exit without `Post_j`. The form
-of earlier sea-mlir revisions, the body alone, is read as a loop without
-a summary. The summary regions are not regions of the CFG: `flatten`
+and one region per exit, empty for an exit without `Post_j`. A loop with
+the body alone, the form of earlier sea-mlir revisions, is refused, as
+sea-opt does ("expected 2 or more regions"). The summary regions are not regions of the CFG: `flatten`
 keeps their blocks in `LoopInfo.inv` and `LoopInfo.posts`, with their
 labels as written, and checks the shape that sea-mlir's op definition
 and verifier give them: at most one block each, no `post` without an
@@ -122,6 +122,8 @@ def flatten (p : Program) : Flat := Id.run do
               pure op.operands.size
           if body.isEmpty then
             problems := problems.push "sea.loop without a non-empty body region"
+          if op.regions.size < 2 then
+            problems := problems.push "sea.loop: expected 2 or more regions"
           -- the summary regions: `inv`, then one `post` region per exit
           let one (r : Array Block) (what : String) : Option Block × Array String :=
             if r.size > 1 then

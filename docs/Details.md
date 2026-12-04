@@ -312,7 +312,8 @@ with the meaning of `SeaBed/Shallow/Loop.lean`:
   `ptr.nondet`, `global`, `segment`) and does not end the run (`halt`,
   `unreachable`), as sea-mlir's verifier. Since sea-mlir fa8f224 the
   generic form prints a loop's `inv` region after the body, empty
-  without a summary; the earlier form, the body alone, is read too.
+  without a summary; the earlier form, the body alone, is refused, as
+  sea-opt does.
 - **Summaries are checked, kept and not run.** A loop may carry summary
   regions (sea-mlir fa8f224; PureLoops.md, "Formal semantics and
   summaries"): `inv`, Inv over (state..., ins...), and per exit `j` an

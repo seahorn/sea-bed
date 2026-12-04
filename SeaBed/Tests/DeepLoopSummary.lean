@@ -161,12 +161,12 @@ assert. -/
 
 /-- A program with one loop (state `i32`, no inputs, one exit with an
 `i32`) whose regions after the body are `summary`, and `pre` before it. -/
-def loopWith (summary : String) (pre : String := "") : String := "\"builtin.module\"() ({
+def loopWith (summary : String) (pre : String := "") (body : String := "") : String := "\"builtin.module\"() ({
   \"sea.program\"() <{sym_name = \"t\"}> ({
     %0 = \"sea.const\"() <{value = 0 : i32}> : () -> i32
 " ++ pre ++ "    \"sea.loop\"(%0)[^bb1] <{operandSegmentSizes = array<i32: 1, 0>}> ({
     ^bb0(%arg9: i32):
-      \"sea.loop.exit\"(%arg9) <{exit = 0 : i64}> : (i32) -> ()
+" ++ body ++ "      \"sea.loop.exit\"(%arg9) <{exit = 0 : i64}> : (i32) -> ()
     }" ++ summary ++ ") : (i32) -> ()
   ^bb1(%1: i32):
     \"sea.halt\"() : () -> ()
@@ -187,9 +187,10 @@ with `msg`. -/
 def refused (text msg : String) : Bool :=
   (problems text).any (·.startsWith msg) && (genOf text).isNone
 
--- the valid forms: no summary (4bac58c's one region, fa8f224's empty
--- `inv`), an `inv` alone, an `inv` and `post 0`
-#guard (checked (loopWith "")).isSome
+-- the one-region form (4bac58c's) is refused, as sea-opt does; the valid
+-- forms: no summary (fa8f224's empty `inv`), an `inv` alone, an `inv`
+-- and `post 0`
+#guard refused (loopWith "") "sea.loop: expected 2 or more regions"
 #guard (checked (loopWith ", {\n    }")).isSome
 #guard (checked (loopWith (region "%a0: i32" (yieldTrue "s0") ++ ", {\n    }"))).isSome
 #guard (checked (loopWith (region "%a0: i32" (yieldTrue "s0") ++
@@ -268,6 +269,13 @@ def refused (text msg : String) : Bool :=
 #guard (problems (topLevel "    %0 = \"sea.nondet\"() <{callee = \"x\", ctx = [-1], site = 1 : i64}> : () -> i32
     %1 = \"sea.nondet\"() <{callee = \"y\", ctx = [0], site = 1 : i64}> : () -> i32
     %2 = \"sea.nondet\"() <{callee = \"y\", site = 1 : i64}> : () -> i32")).isEmpty
+-- the same site without a context, in a loop body and outside it
+def nondet1 (v ind : String) : String :=
+  ind ++ "%" ++ v ++ " = \"sea.nondet\"() <{callee = \"x\", site = 1 : i64}> : () -> i32\n"
+
+#guard refused (loopWith ", {\n    }" (pre := nondet1 "p" "    ") (body := nondet1 "b" "      "))
+  "duplicate nondet site 1"
+#guard (problems (loopWith ", {\n    }" (body := nondet1 "b" "      "))).isEmpty
 
 /-! What the op definitions, MLIR's region rules and sea.yield's own
 verifier refuse: a summary region of two blocks, a use of a value from
