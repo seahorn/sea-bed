@@ -99,7 +99,7 @@ covers. It accepts a program only if every value has one of these types:
 
 A memory whose chain of versions starts at `sea.mem.const %v shadow` is a
 shadow memory, of either index (below, "Memory"). Every op is one of the
-following 71, besides the container `sea.program`:
+following 72, besides the container `sea.program`:
 
 :::table +header
 *
@@ -113,7 +113,7 @@ following 71, besides the container `sea.program`:
   * `sea.loop`, `sea.loop.next`, `sea.loop.exit`
 *
   * Boxes
-  * `sea.box.all`, `sea.yield`
+  * `sea.box.all`, `sea.box.set`, `sea.yield`
 *
   * Checks and inputs
   * `sea.assume`, `sea.assert`, `sea.nondet`
@@ -163,7 +163,7 @@ the types each op expects.
 
 ## What is left out
 
-The 20 ops of the dialect that sea-bed does not cover are:
+The 19 ops of the dialect that sea-bed does not cover are:
 
 :::table +header
 *
@@ -186,10 +186,6 @@ The 20 ops of the dialect that sea-bed does not cover are:
   * Arithmetic and pointers
   * `sea.abs`, `sea.sdivo`, `sea.nego`, `sea.ptr.diff`
   * not yet modelled
-*
-  * Boxes
-  * `sea.box.set`
-  * not yet modelled; an op with a region
 *
   * Tracking markers
   * `sea.tracking_on`, `sea.tracking_off`
@@ -248,7 +244,8 @@ while sea-bed cuts each `sea.loop` after a loop fuel of iterations per entry,
 and each `sea.box.all` after a loop fuel of indices (`sea-bed-run
 --loop-fuel`, default 1,000,000, `sea-run`'s default step limit), as
 `blocked`. An iteration or an index takes `sea-run` at least one step, so a
-run that `sea-run` completes is not cut by sea-bed.
+run that `sea-run` completes is not cut by sea-bed. A `sea.box.set` is not
+cut: it writes at most 2^20 cells, `sea-run`'s limit.
 
 # How to read a definition
 %%%
@@ -394,8 +391,34 @@ first index beyond the fuel, after the indices before it.
   * the conjunction of the body over the box, at most a loop fuel of indices, then `blocked`
 *
   * `sea.yield %c`
-  * `BoxBody.yield`
-  * the body's value at an index
+  * `BoxBody.yield`, `SetBody.yield`
+  * the body's value at an index or a cell
+:::
+
+A `sea.box.set` writes a body's values into a memory: from the address `p`,
+every `2^a`-th cell (the stride, an attribute, 1 by default) up to `n` cells
+(an `i64`, at most `2^(64-a)`) takes the body's value at its cell number, and
+the other cells keep theirs. The body has one `i64` argument, may read the
+values of the block around it, and holds only pure integer ops without
+`nsw` or `nuw`; it yields a value of the memory's cell type. As in
+`sea-run`, zero cells do nothing; a data memory checks the range of the
+written cells (null, liveness, bounds); more than 2^20 cells, or offsets
+beyond 2^63, end the run with a limit; a written cell holds no pointer. A
+shadow memory gets no range check, and its keys do not wrap. The checker
+also refuses, as `sea-mlir`'s verifier does, a word layout, a key-indexed
+memory, a stride that is not a power of two, and a stride above 1 on an
+exact data memory. The body is a Lean function of the cell number, which
+the memory evaluates where it is read.
+
+:::table +header
+*
+  * sea op
+  * Lean
+  * Meaning
+*
+  * `sea.box.set`
+  * [`EffOp.boxSet`, `EffOp.kboxSet`](source/SeaBed/Deep/Core.lean.html), [`Sea.boxSet`, `Sea.kboxSet`](source/SeaBed/Shallow/BoxSet.lean.html)
+  * the memory with the body's value at each written cell
 :::
 
 ## Assumptions, assertions and inputs

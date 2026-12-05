@@ -133,6 +133,11 @@ memory-safety violations are outcomes, not assumptions.
   BoxAll.md), the conjunction of a body over a box of one or two `i64`
   indices, row-major, cut by a fuel of indices (`Sea.boxAll1`,
   `Sea.boxAll2`, `Sea.boxFrom`); see "Boxes" below.
+- `SeaBed/Shallow/BoxSet.lean`: the `sea.box.set` op (sea-mlir's
+  BoxSet.md), a memory update that writes a pure body's value at every
+  stride-th cell of a range, for the byte memory (`Sea.boxSet`) and the
+  keyed and shadow memories (`Sea.kboxSet`), with read lemmas; see "Box
+  sets" below.
 - `SeaBed/Shallow/KMem.lean`: the memories other than the byte data
   memory, as one value type `KMem c` of `c`-bit cells keyed by object
   and offset, and their accesses, after sea-run at sea-mlir ad732ed:
@@ -237,6 +242,16 @@ memory-safety violations are outcomes, not assumptions.
   refusals of sea-mlir's box verifier, of the passive printer and of the
   certificates; and the lemmas of `SeaBed/Shallow/Box.lean` on small
   boxes.
+- `SeaBed/Tests/BoxSet.lean`: two programs with `sea.box.set` (a ramp
+  over the byte memory, tracked, with a symbolic count over a stored
+  pointer; a keyed shadow memory of `i16` with stride 4 and a body that
+  reads an outer value), each with its denotation proved equal to the
+  generated program and its traces checked against `sea-run --trace`;
+  the outcomes at the range check and the two limits; the passive form;
+  the refusals of sea-mlir's verifier in both the checker and the
+  generator, of the passive printer and of the certificates; a guard
+  that the generated sources import every module they use; and the
+  lemmas of `SeaBed/Shallow/BoxSet.lean`.
 - `SeaBed/Tests/KeyedMem.lean`: four programs on keyed, shadow and
   key-indexed memories (a keyed memory with inputs, a shadow memory with
   range ops past the end of an object and through a branch, a
@@ -265,8 +280,8 @@ Not yet: `sea.free`, CFG loops (a cycle of blocks) in the deep
 embedding, word layouts (`aligned`, `unaligned`), memories indexed by
 `!sea.ptr<w>` with `w` other than 64 or by `!sea.addr`, pointers in the
 cells of a keyed or shadow memory, the inputs of key-indexed memories,
-`sea.box.set`, placement, structs, and proofs of
-generated programs beyond the examples.
+placement, structs, and proofs of generated programs beyond the
+examples.
 
 ## The deep embedding
 
@@ -598,7 +613,8 @@ indices; `SeaBed/Shallow/Box.lean` gives its meaning:
   `segment`), a memory result, an op with effects (sites, `assume`,
   `assert`, stores and the other memory updates, object creation), and
   a load of a memory defined in the box. A body op sea-bed does not
-  cover elsewhere is refused as there. `sea.box.set` stays unsupported.
+  cover elsewhere is refused as there, and so is a `sea.box.set` (an op
+  with a region).
 - **Traces.** As sea-run, the traced run logs a body's index arguments
   at each index and its integer results; the pointer results of a body
   op are not logged (sea-run's `execBodyOp` does not log them), and the
@@ -608,6 +624,56 @@ indices; `SeaBed/Shallow/Box.lean` gives its meaning:
   `evalPureOp`, which drops the pointer's object (keys `0, 1, ...`
   instead of `obj * 2^65 + off`); sea-bed keeps the key it has outside a
   box. `SeaBed/Tests/BoxAll.lean` pins sea-bed's run of such a program.
+
+### Box sets
+
+sea-mlir's `sea.box.set` (BoxSet.md at ad732ed) takes a memory `M`, an
+address `p`, an `i64` count `n`, a stride `2^a` (attribute, a power of
+two in `[1, 2^62]`, default 1) and a body of one `i64` argument that
+yields an `iC`; it gives the memory
+`M'[j] = (aligned(k) and (k >>u a) <u n) ? f(k >>u a) : M[j]` with
+`k = j - p`. `SeaBed/Shallow/BoxSet.lean` gives its meaning:
+
+- **Cells.** A set writes `Sea.boxSetCells n a = min n 2^(64-a)` cells.
+  It runs as sea-run's `execBoxSet`: zero cells do nothing (no check);
+  a data memory checks the range from `p` to the last cell written
+  (null, liveness, bounds; `Guard.boxSet`, `KGuard.boxSet`); then more
+  than `2^20` cells, or more than one cell with `a + ceil(log2 cells)`
+  above 63, end the run with a limit outcome (`Sea.boxSetLimit`, sea-run's
+  "exceeds the interpreter limit" and "offsets beyond 2^63"); then a
+  tracked set marks `p`'s object. A written cell holds plain bits (its
+  pointer piece is cleared). A shadow memory gets no range check, and
+  its keys `(obj, off + t * 2^a)` do not wrap, as the interpreter's
+  (BoxSet.md leaves the wrap of pair keys open).
+- **A lazy body.** The body's ops are pure and total in sea-bed, so it
+  is a Lean function from the cell number to `BitVec c`, and the memory
+  `Mem.setRun` / `KMem.setRun` evaluates it where it is read. Since a
+  set writes at most `2^20` cells it is not cut by the loop fuel, and it
+  is one instruction of the core (`EffOp.boxSet`, `EffOp.kboxSet`), not
+  a terminator: its operands are the memory, the address, the count and
+  then the outer values the body reads; the body (`SetBody`) has slots
+  of its own. The denotation evaluates the body once at cell 0 so that
+  an ill-kinded body ends the run `stuck`.
+- **Checked as sea-mlir's verifier.** The checker and the generator
+  refuse the same programs (`checkBoxSet` in `SeaBed/Deep/Gen.lean`,
+  after sea-mlir's `boxSetBodyRefusal` and `verifyShadowMemories`): a
+  body op that is not a pure integer sea op, `nsw`/`nuw`, a body that
+  does not yield one `iC` of the memory's cell width, a word layout, a
+  key-indexed memory, a stride that is not a power of two, and a stride
+  above 1 on an exact-layout data memory (`box-set.stride-layout`). The
+  passive form covers a set (`EffOp.eval_eq_guard`); the passive
+  printer and the certificates refuse it with a message.
+- **Traces.** As sea-run, the traced run logs at each written cell the
+  body's argument and each body op's value, then the set as an op with
+  an effect. The generated program writes `Sea.boxSetTraced`.
+- **Lemmas.** A read of a set memory at a written cell is the body's
+  value (`byte_setRun_of_lt`, `cell_setRun_hit`, `read_setRun_hit`); a
+  read outside the range or at a cell not aligned to the stride is the
+  old memory's (`byte_setRun_of_not_mem`, `cell_setRun_of_outside`,
+  `cell_setRun_of_unaligned`, `read_setRun_of_disjoint`).
+- **A limit nobody reaches.** The clamp `2^(64-a)` is not observable in
+  sea-run at width 64: when it applies with more than one cell, the
+  offset limit fires first. sea-bed models it as BoxSet.md states it.
 
 ### The passive form
 

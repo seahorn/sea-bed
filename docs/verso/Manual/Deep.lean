@@ -81,7 +81,9 @@ in the loop's terminator, each a block of pure ops with slots of its own; the
 denotation does not run them, as `sea-run` does not. A `sea.box.all` also
 ends its block, and the ops after it form a new block of the core, after the
 others; its body is kept in the terminator (`Term.box`) with slots of its own,
-into which the run copies the outer values the body reads.
+into which the run copies the outer values the body reads. A `sea.box.set`
+does not end its block: it is one op with an effect (`EffOp.boxSet`,
+`EffOp.kboxSet`) whose operands include the outer values its body reads.
 It also checks types:
 the kind and width of every operand and result, the arguments of every
 branch, and that every use of a value is dominated by its definition.

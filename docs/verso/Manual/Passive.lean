@@ -220,7 +220,8 @@ operand has the wrong type. The kind checks disappear from the text, which
 is why only three of the five checks above are printed. The printer covers
 the byte data memory only: it refuses `sea.mem.const`, `sea.shadow.key` and
 the ops of the other memories (`KMem`), and it does not print
-`sea.mem.fill` yet; the passive form itself covers all of them. Like the
+`sea.mem.fill` and `sea.box.set` yet; the passive form itself covers all of
+them. Like the
 passive form, it refuses a `sea.loop` and a `sea.box.all`, whose run depends
 on the loop fuel.
 
