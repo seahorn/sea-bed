@@ -5,6 +5,7 @@ import SeaBed.Shallow.Ops
 import SeaBed.Shallow.MemOps
 import SeaBed.Shallow.Loop
 import SeaBed.Shallow.KMem
+import SeaBed.Shallow.MemFill
 import SeaBed.Deep.Syntax
 import SeaBed.Deep.Trace
 
@@ -420,6 +421,12 @@ inductive EffOp where
   | kmemset (f : MemForm)
   | kmemmove (f : MemForm)
   | kmemhavoc (f : MemForm) (site : Nat) (c : Option Ctx)
+  /-- `sea.mem.fill` of the data byte memory: its cells, each below
+  `2^8` (`cellsOf 8`), and `tracked`. -/
+  | memFill (data : Array Nat) (tracked : Bool)
+  /-- `sea.mem.fill` of a memory of the form `f`: its cells, each below
+  `2^f.cell`. -/
+  | kmemFill (f : MemForm) (data : Array Nat)
   deriving Repr, BEq
 
 /-- Whether the op is a site with a context of its own (`nondetAt`, ...). -/
@@ -555,6 +562,14 @@ def EffOp.denote (op : EffOp) (args : List Val) (k : Val → Sea β) : Sea β :=
     let m ← liftE (m.getKMem f.cell)
     let a ← liftE (f.addr p)
     let x ← MemForm.atCtx? c (Sea.kmemhavoc site m a (← liftE (f.len n)))
+    k (.kmem f.cell x)
+  | .memFill data tracked, [m, p] => do
+    let x ← Sea.memFill (← liftE m.getMem) (← liftE p.getPtr) (cellsOf 8 data) tracked
+    k (.mem x)
+  | .kmemFill f data, [m, p] => do
+    let m ← liftE (m.getKMem f.cell)
+    let a ← liftE (f.addr p)
+    let x ← Sea.kmemFill m a (cellsOf f.cell data)
     k (.kmem f.cell x)
   | _, _ => throw .stuck
 

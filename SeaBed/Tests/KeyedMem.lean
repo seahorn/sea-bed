@@ -949,11 +949,9 @@ def endOf (text : String) (o : Oracle) : Option (Array String × Option Outcome)
     let (r, l) := p.runTr o .empty {}
     (l.values, match r with | .ok _ => none | .error e => some e)
 
-/-- The input file `2@null+0=5` of sea-run, as an oracle (sea-bed's input
-files do not name the null object). -/
-def havnullOracle : Oracle :=
-  { Oracle.zero with wcellAt := fun _ s w o x =>
-      if s == 2 && o == .null && x == 0 then BitVec.ofNat w 5 else 0#w }
+/-- The input file `2@null+0=5` of sea-run (`null` is sea-run's name of
+the null object). -/
+def havnullOracle : Oracle := oracleOf "2@null+0=5\n"
 
 -- sea-run --input-file with `2@null+0=5`: error (memory access through the
 -- null pointer), the shadow load 5

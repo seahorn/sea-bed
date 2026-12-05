@@ -15,7 +15,8 @@ one per line of an input file (`--input-file`; the corpus files of
 the memory of `sea.mem.nondet [site]` or `sea.memhavoc [site]`. `obj` is
 sea-run's name for the object: `stack.<site>`, `heap.<site>`,
 `nondet.<site>`, a second and later object of the same op `#n` after
-it, `global.<name>`, `func.<name>`. The offset is read as LLVM reads a
+it, `global.<name>`, `func.<name>`, and `null` for the null object, whose
+cells a shadow memory may hold. The offset is read as LLVM reads a
 number at radix 0 (`0x` hexadecimal, a leading `0` octal). Lines starting
 with `#` are comments.
 
@@ -56,8 +57,10 @@ deriving instance Hashable for ObjId
 deriving instance Hashable for CtxEntry
 
 /-- Read sea-run's name of an object (`stack.3`, `heap.2#2`,
-`global.g`, ...). -/
+`global.g`, ..., and `null`, the object of the null pointer, whose cells
+a shadow memory may hold). -/
 def ObjId.ofSeaRun (s : String) : Option ObjId :=
+  if s == "null" then some .null else
   match s.splitOn "." with
   | [] | [_] => none
   | kind :: rest =>

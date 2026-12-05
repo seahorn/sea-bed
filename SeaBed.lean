@@ -9,6 +9,7 @@ import SeaBed.Shallow.MemOps
 import SeaBed.Shallow.Guards
 import SeaBed.Shallow.Loop
 import SeaBed.Shallow.KMem
+import SeaBed.Shallow.MemFill
 import SeaBed.Deep.Syntax
 import SeaBed.Deep.Parse
 import SeaBed.Deep.Regions
@@ -35,6 +36,7 @@ import SeaBed.Tests.DeepOps
 import SeaBed.Tests.DeepLoops
 import SeaBed.Tests.DeepLoopSummary
 import SeaBed.Tests.KeyedMem
+import SeaBed.Tests.MemFill
 import SeaBed.Tests.Passive
 import SeaBed.Tests.PassiveElab
 import SeaBed.Tests.Cert

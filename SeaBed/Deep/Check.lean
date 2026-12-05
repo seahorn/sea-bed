@@ -321,6 +321,14 @@ def decodeOp (op : Op) : GenM Decoded := do
     checkU64 (o 2)
     let tr := op.hasAttr "tracked"
     return .eff (match c with | some c => .memhavocAt c s tr | none => .memhavoc s tr)
+  | "sea.mem.fill" =>
+    needInplace op
+    let mf ← memFormOf (o 0)
+    let some cells ← fillData op (← tyOf (o 0)) | return .none
+    if let some f := mf then
+      noKTracked op
+      return .eff (.kmemFill f cells)
+    return .eff (.memFill cells (op.hasAttr "tracked"))
   | "sea.mem.is_modified" =>
     if let some _ ← memFormOf (o 0) then
       noKTrackedOp name
@@ -437,6 +445,8 @@ def EffOp.sig : EffOp → List TyP × List Ty
   | .kmemset f => ([.is f.ty, .is f.addrTy, .is f.unitTy, .is f.lenTy], [f.ty])
   | .kmemmove f => ([.is f.ty, .is f.addrTy, .is f.ty, .is f.addrTy, .is f.lenTy], [f.ty])
   | .kmemhavoc f _ _ => ([.is f.ty, .is f.addrTy, .is f.lenTy], [f.ty])
+  | .memFill _ _ => ([.is memTy, .is ptrTy], [memTy])
+  | .kmemFill f _ => ([.is f.ty, .is f.addrTy], [f.ty])
 
 /-- Check that the operands and results of `op` have the types `ps` and
 `rs`. -/

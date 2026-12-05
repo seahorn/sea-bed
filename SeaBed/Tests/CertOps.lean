@@ -166,6 +166,10 @@ def kmemOps : List Lean.Name :=
   [``PureOp.memConst, ``PureOp.kmemConst, ``PureOp.shadowKey, ``EffOp.kmemNondet,
    ``EffOp.kload, ``EffOp.kstore, ``EffOp.kmemset, ``EffOp.kmemmove, ``EffOp.kmemhavoc]
 
+/-- The constructors of `sea.mem.fill`, which certificates do not cover
+yet (`SeaBed.Tests.MemFill`). -/
+def fillOps : List Lean.Name := [``EffOp.memFill, ``EffOp.kmemFill]
+
 open Lean Meta in
 run_meta do
   let env ← getEnv
@@ -191,6 +195,8 @@ run_meta do
       -- the ops of keyed, shadow and key-indexed memories, which the
       -- certificate commands refuse (`SeaBed.Tests.KeyedMem`)
       if kmemOps.contains c then continue
+      -- `sea.mem.fill`, which the certificate commands refuse
+      if fillOps.contains c then continue
       unless ops.contains c do throwError "the test programs do not use {c}"
   -- the step lemmas in the proofs: the chunk theorems `s<c>`
   let mut lems : NameSet := {}

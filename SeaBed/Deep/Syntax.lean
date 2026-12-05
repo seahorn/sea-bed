@@ -55,9 +55,19 @@ inductive Attr where
   | unit
   /-- A dense integer array, `array<i64: 1, 2>`. -/
   | array (elem : Ty) (vals : Array Int)
+  /-- A dense integer elements attribute of a tensor type, `dense<[1, -2,
+  3]> : tensor<3xi8>`: its shape, its element type and its elements in
+  row-major order, a splat (`dense<0> : tensor<4xi8>`) expanded and the
+  hex form (`dense<"0x0102"> : tensor<2xi8>`) decoded (`SeaBed.Deep.Parse`). -/
+  | dense (shape : Array Nat) (elem : Ty) (vals : Array Int)
   /-- Any other attribute, as written. -/
   | other (text : String)
   deriving Repr, Inhabited, BEq
+
+/-- The most elements a dense attribute may have to be read
+(`Attr.dense`): a splat is expanded, and a larger attribute is kept as
+text. -/
+def maxDenseElems : Nat := 2 ^ 24
 
 mutual
 /-- A block: its label, its arguments (name and type), and its ops. The

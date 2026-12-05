@@ -165,6 +165,7 @@ def pureOpE : PureOp → Except String Expr
 def effOpE : EffOp → Except String Expr
   | .kmemNondet .. | .kload .. | .kstore .. | .kmemset _ | .kmemmove _ | .kmemhavoc .. =>
     throw "an access to a keyed, shadow or key-indexed memory (not covered by certificates)"
+  | .memFill .. | .kmemFill .. => throw "sea.mem.fill (not covered by certificates)"
   | op => .ok (effOpE' op)
 where effOpE' : EffOp → Expr
   | .nondet w site => mkApp2 (mkConst ``EffOp.nondet) (nat w) (nat site)
@@ -193,7 +194,7 @@ where effOpE' : EffOp → Expr
   | .memNondetAt c site => mkApp2 (mkConst ``EffOp.memNondetAt) (ctxE c) (nat site)
   | .memhavocAt c site tracked =>
     mkApp3 (mkConst ``EffOp.memhavocAt) (ctxE c) (nat site) (boolE tracked)
-  -- not reached: `effOpE` refuses the `KMem` ops first (a term of another
+  -- not reached: `effOpE` refuses the `KMem` ops and fills first (a term of another
   -- op would only make the comparison fail)
   | _ => mkConst ``EffOp.assume
 

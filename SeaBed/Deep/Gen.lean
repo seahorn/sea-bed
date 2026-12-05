@@ -350,6 +350,35 @@ def checkLen (name : String) (f : MemForm) (v : String) : GenM Unit := do
   let t ← tyOf v
   if t != f.lenTy then problem s!"{name}: operand %{v} of type {t}, expected {f.lenTy}"
 
+/-- The cells of a `sea.mem.fill` of a memory of type `mt`, each as a
+natural number below `2^c` for `iC` cells, or none with a problem. As
+sea-mlir's verifier (`verifyMemFillData`, lib/Dialect/Sea/SeaOps.cpp at
+ad732ed): a 1-D dense integer attribute (`Attr.dense`) of the memory's
+cell type, at least one cell, and cells that fit the index space (one
+index unit per cell on the layouts sea-bed reads). -/
+def fillData (op : Op) (mt : Ty) : GenM (Option (Array Nat)) := do
+  let some (.dense shape elem vals) := op.attr? "data"
+    | problem s!"{op.name} without data sea-bed reads (a dense integer attribute of at most {maxDenseElems} cells)"
+      return none
+  let .mem idx (.int c) _ := mt | return none  -- the memory operand's problem is reported
+  if shape.size != 1 then
+    problem s!"{op.name}: data must be a 1-D list of cells, got rank {shape.size}"; return none
+  if elem != .int c then
+    problem s!"{op.name}: data cells {elem} are not the memory's cells i{c}"; return none
+  if vals.isEmpty then problem s!"{op.name}: data must have at least one cell"; return none
+  let w := match idx with
+    | .ptr w => w
+    | .key w => 2 * w + 1
+    | _ => 64
+  if vals.size ≥ 2 ^ w then
+    problem s!"{op.name}: data of {vals.size} cells does not fit the {w}-bit index space"
+    return none
+  return some (vals.map fun v => (v % (2 ^ c : Int)).toNat)
+
+/-- The cells of a fill as a Lean term, `(cellsOf 8 #[1, 2, 255])`. -/
+def cellsLit (w : Nat) (cells : Array Nat) : String :=
+  s!"(cellsOf {w} #[{", ".intercalate (cells.toList.map toString)}])"
+
 /-- The statement of one non-terminator op. -/
 def opStmt (op : Op) : GenM Stmt := do
   let a (i : Nat) : String := valName (op.operands[i]?.getD "?")
@@ -539,6 +568,14 @@ def opStmt (op : Op) : GenM Stmt := do
         (← atOwnCtx op s!"Sea.kmemhavoc {← siteOf op} {a 0} {kaddrLit f (a 1)} {a 2}.toNat")
     return .bind x lty
       (← atOwnCtx op s!"Sea.memhavoc {← siteOf op} {a 0} {a 1} {← asU64 (o 2)}{trackedArg op}")
+  | "sea.mem.fill" =>
+    needInplace op
+    let mf ← memFormOf (o 0)
+    let some cells ← fillData op (← tyOf (o 0)) | return .eff ""
+    if let some f := mf then
+      noKTracked op
+      return .bind x lty s!"Sea.kmemFill {a 0} {kaddrLit f (a 1)} {cellsLit f.cell cells}"
+    return .bind x lty s!"Sea.memFill {a 0} {a 1} {cellsLit 8 cells}{trackedArg op}"
   | "sea.mem.is_modified" =>
     if let some _ ← memFormOf (o 0) then noKTrackedOp name
     return .pure x lty s!"{a 0}.isModified {a 1}"

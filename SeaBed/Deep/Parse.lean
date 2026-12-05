@@ -260,6 +260,105 @@ def tyList : P (Array Ty) := do
 
 /-! ## Attributes -/
 
+/-- Run `x`; if it fails, return `none` at the position before it. -/
+def tryP (x : P α) : P (Option α) := fun s pos =>
+  match x s pos with
+  | .ok a pos' => .ok (some a) pos'
+  | .error _ _ => .ok none pos
+
+/-- Move to byte offset `pos`. -/
+def setPos (pos : Nat) : P Unit := fun _ _ => .ok () pos
+
+/-- An element of a dense integer list: an integer, or `true` / `false`. -/
+def denseInt : P Int := do
+  ws
+  if (← accept "true") then return 1
+  if (← accept "false") then return 0
+  let v ← int
+  if (← peek) == 46 then fail "a float in a dense attribute"
+  return v
+
+/-- A (nested) list of a dense attribute, `[1, 2]` or `[[1, 2], [3, 4]]`,
+its elements appended to `acc` in row-major order. -/
+partial def denseList (acc : Array Int) : P (Array Int) := do
+  expect "["
+  if (← accept "]") then return acc
+  let mut acc := acc
+  repeat
+    ws
+    if (← peek) == 91 then acc ← denseList acc
+    else acc := acc.push (← denseInt)
+    if !(← accept ",") then break
+  expect "]"
+  return acc
+
+/-- The value of a hex digit. -/
+def hexDigit (c : Char) : Option Nat :=
+  if c.isDigit then some (c.toNat - '0'.toNat)
+  else if 'a' ≤ c && c ≤ 'f' then some (c.toNat - 'a'.toNat + 10)
+  else if 'A' ≤ c && c ≤ 'F' then some (c.toNat - 'A'.toNat + 10)
+  else none
+
+/-- The bytes of MLIR's hex form of a dense attribute, `0x0102FF`. -/
+def hexBytes (s : String) : Option (Array Nat) := do
+  let cs := s.toList
+  let ds ← match cs with
+    | '0' :: 'x' :: ds => some ds
+    | _ => none
+  if ds.length % 2 != 0 then none
+  let rec go : List Char → Array Nat → Option (Array Nat)
+    | [], acc => some acc
+    | hi :: lo :: rest, acc => do go rest (acc.push (16 * (← hexDigit hi) + (← hexDigit lo)))
+    | [_], _ => none
+  go ds #[]
+
+/-- The body of `dense<...> : tensor<...>` after `dense<`. The elements
+are a list, one integer (a splat), or MLIR's hex form: a string of the
+raw little-endian storage, `⌈w / 8⌉` bytes per element of `w > 1` bits,
+the bytes of one element for a splat. Fails on any other form (a float,
+a count that does not match the shape, more than `maxDenseElems`
+elements). -/
+def denseBody : P Attr := do
+  ws
+  let c ← peek
+  -- the elements: a list, a splat, or the bytes of the hex form
+  let (list, splat, hex) ← if c == 91 then do pure (some (← denseList #[]), none, none)
+    else if c == 34 then do
+      let some bs := hexBytes (← strLit) | fail "a dense hex string"
+      pure (none, none, some bs)
+    else do pure (none, some (← denseInt), none)
+  expect ">"
+  expect ":"
+  expect "tensor<"
+  let mut dims : Array Nat := #[]
+  repeat
+    ws
+    let d ← peek
+    if d ≥ 48 && d ≤ 57 then
+      dims := dims.push (← nat)
+      expect "x"
+    else break
+  let elem ← ty
+  expect ">"
+  let n := dims.foldl (· * ·) 1
+  if n > maxDenseElems then fail "a dense attribute too large to read"
+  let vals ← match list, splat, hex with
+    | some vs, _, _ =>
+      if vs.size == n then pure vs else fail "a dense list that does not match its shape"
+    | _, some v, _ => pure (Array.replicate n v)
+    | _, _, some bs =>
+      let w ← match elem with
+        | .int w => if w > 1 then pure w else fail "a dense hex string of i1"
+        | _ => fail "a dense hex string of a non-integer type"
+      let k := (w + 7) / 8
+      let elemAt (i : Nat) : Int :=
+        ((List.range k).foldr (fun j acc => 256 * acc + bs[i * k + j]!) 0 : Nat)
+      if bs.size == k then pure (Array.replicate n (elemAt 0))
+      else if bs.size == n * k then pure ((Array.range n).map elemAt)
+      else fail "a dense hex string that does not match its shape"
+    | none, none, none => fail "a dense attribute"
+  return .dense dims elem vals
+
 /-- An attribute value. Unknown forms are kept as text up to the next `,`
 or closing bracket at depth 0. -/
 partial def attrValue : P Attr := do
@@ -283,6 +382,10 @@ partial def attrValue : P Attr := do
     return .int v t
   if (← accept "true") then return .int 1 (.int 1)
   if (← accept "false") then return .int 0 (.int 1)
+  if (← accept "dense<") then
+    if let some d ← tryP denseBody then return d
+    setPos a
+    return .other (← restOther a)
   if (← accept "array<") then
     let t ← ty
     let mut vs := #[]

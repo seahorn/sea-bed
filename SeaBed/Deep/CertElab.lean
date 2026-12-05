@@ -665,6 +665,7 @@ def effStep2 (dst : Option Nat) (op : EffOp) (args : List Nat) : B EffRes := do
   | .kmemNondet .., _ | .kload .., _ | .kstore .., _ | .kmemset .., _ | .kmemmove .., _
   | .kmemhavoc .., _ =>
     throwError "sea_cert: not covered: a keyed, shadow or key-indexed memory"
+  | .memFill .., _ | .kmemFill .., _ => throwError "sea_cert: not covered: sea.mem.fill"
   | _, _ => throwError "sea_cert: not covered: {reprStr op} with {args.length} operands"
 
 def effStep (dst : Option Nat) (op : EffOp) (args : List Nat) : B EffRes := do

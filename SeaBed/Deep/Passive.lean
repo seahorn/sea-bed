@@ -189,6 +189,12 @@ def EffOp.value (op : EffOp) (o : Oracle) (t : ObjTable) (args : List Val) : Val
     let a ← f.addr p
     return (.kmem f.cell
       (KTotal.memhavoc ((oracleAt? c o).wcell site f.cell) m a (← f.len n)), t)
+  | .memFill data tracked, [m, p] => do
+    return (.mem (Total.memFill (← m.getMem) (← p.getPtr) (cellsOf 8 data) tracked), t)
+  | .kmemFill f data, [m, p] => do
+    let m ← m.getKMem f.cell
+    let a ← f.addr p
+    return (.kmem f.cell (KTotal.fill m a (cellsOf f.cell data)), t)
   | _, _ => throw .stuck
 
 /-- The check of an op with an effect, on the table at the op: the
@@ -259,6 +265,12 @@ def EffOp.guard (op : EffOp) (t : ObjTable) (args : List Val) : Except Outcome U
     let _ ← m.getKMem f.cell
     let a ← f.addr p
     KGuard.memhavoc t a (← f.len n)
+  | .memFill data _, [m, p] => do
+    let _ ← m.getMem
+    Guard.memFill t (← p.getPtr) (cellsOf 8 data).size
+  | .kmemFill f data, [m, p] => do
+    let _ ← m.getKMem f.cell
+    KGuard.fill t (← f.addr p) (cellsOf f.cell data).size
   | _, _ => throw .stuck
 
 /-- Close a case of `EffOp.eval_eq_guard` once its operands are decoded. -/
@@ -277,7 +289,7 @@ operands are decoded: the op is its guard and value by definition
 (`SeaBed.Shallow.KMem`). -/
 local macro "kpassive_fin" : tactic => `(tactic| first
   | rfl
-  | (simp only [Sea.kload, Sea.kstore, Sea.kmemset, Sea.kmemmove, Sea.kmemhavoc,
+  | (simp only [Sea.kload, Sea.kstore, Sea.kmemset, Sea.kmemmove, Sea.kmemhavoc, Sea.kmemFill,
        MemForm.atCtx?, Sea.atCtx, oracleAt?, Except.map]
      split <;> (rename_i heq; split at heq <;> simp_all <;> (subst_vars; simp))))
 
@@ -296,7 +308,8 @@ theorem EffOp.eval_eq_guard (op : EffOp) (args : List Val) (o : Oracle) (t : Obj
       Sea.ptrNondet_eq, Sea.global_eq, Sea.funcAddr_eq, Sea.assume_eq_guard, Sea.check_eq_guard,
       Sea.ptrCmp_eq_guard, Sea.ptrDeref_eq_guard, Sea.ptrToInt_eq_guard, Sea.ptrFromInt_eq_guard,
       Sea.load_eq_guard, Sea.loadPtr_eq_guard,
-      Sea.memset_eq_guard, Sea.memmove_eq_guard, Sea.memhavoc_eq_guard, Sea.atCtx]
+      Sea.memset_eq_guard, Sea.memmove_eq_guard, Sea.memhavoc_eq_guard, Sea.memFill_eq_guard,
+      Sea.atCtx]
   all_goals (try rfl)
   case assume.cons.nil => cases a.getBool <;> passive_fin
   case check.cons.nil => cases a.getBool <;> passive_fin
@@ -341,6 +354,10 @@ theorem EffOp.eval_eq_guard (op : EffOp) (args : List Val) (o : Oracle) (t : Obj
   case kmemhavoc.cons.cons.cons.nil =>
     rename_i f _ cx
     cases a.getKMem f.cell <;> cases f.addr b <;> cases f.len c <;> cases cx <;> kpassive_fin
+  case memFill.cons.cons.nil => cases a.getMem <;> cases b.getPtr <;> passive_fin
+  case kmemFill.cons.cons.nil =>
+    rename_i f _
+    cases a.getKMem f.cell <;> cases f.addr b <;> kpassive_fin
 
 /-- Whether the op extends the object table. -/
 def EffOp.allocates : EffOp → Bool
