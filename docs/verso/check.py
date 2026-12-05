@@ -103,6 +103,10 @@ def check_theme(text):
     unknown = sorted(ours - known)
     if unknown:
         fail('theme.css sets properties that Verso does not use: ' + ', '.join(unknown))
+    # The literal rules of theme.css name Verso's token classes.
+    for cls in ('literal number token', 'literal string token'):
+        if f'class="{cls}"' not in text:
+            fail(f'no code token with class "{cls}"; update the literal rules of theme.css')
     return len(ours)
 
 

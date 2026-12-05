@@ -33,6 +33,15 @@
   --verso-tooltip-bg-color: #f5f6f8;
   --verso-tooltip-border-color: #e4e6ea;
   --verso-tooltip-separator-color: #e4e6ea;
+
+  /*
+   * Lean code in the colors of sea-mlir's code blocks (Material's light
+   * token palette): keywords blue, constants purple, local variables gray
+   * and italic (Verso's default style).
+   */
+  --verso-code-keyword-color: #3f6ec6;
+  --verso-code-const-color: #a846b9;
+  --verso-code-var-color: #4a5059;
 }
 
 /*
@@ -42,4 +51,17 @@
  */
 a {
   color: var(--verso-link-color);
+}
+
+/*
+ * Verso has no property for literals: they take --verso-code-color. Numbers
+ * and strings get Material's colors here; check.py fails when Verso stops
+ * emitting these token classes.
+ */
+.hl.lean .literal.number {
+  color: #d52a2a;
+}
+
+.hl.lean .literal.string {
+  color: #1c7d4d;
 }
