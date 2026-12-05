@@ -5,6 +5,7 @@ import SeaBed.Shallow.Memory
 import SeaBed.Shallow.Loop
 import SeaBed.Shallow.KMem
 import SeaBed.Shallow.Box
+import SeaBed.Shallow.BoxSet
 import SeaBed.Deep.Inputs
 
 /-!
@@ -325,6 +326,28 @@ def boxTraced (loc : String) (x : SeaTr Bool) : SeaTr Bool := do
   atOp loc
   let v ← x
   observe loc v
+  return v
+
+/-- `body` at the cells `k, k + 1, …` of a `sea.box.set`, `n` of them,
+in order; the first that fails ends the run. A tail call per cell. -/
+def boxSetCellsTr (body : BitVec 64 → SeaTr Unit) :
+    (n k : Nat) → Oracle → ObjTable → TraceLog → Except Outcome (Unit × ObjTable) × TraceLog
+  | 0, _, _, t, l => (.ok ((), t), l)
+  | n + 1, k, o, t, l =>
+    match body (BitVec.ofNat 64 k) o t l with
+    | (.ok (_, t'), l') => boxSetCellsTr body n (k + 1) o t' l'
+    | (.error e, l') => (.error e, l')
+
+/-- The `sea.box.set` at `loc`, traced: record `loc` as the op about to
+run, run the set `x` (`Sea.boxSet`, `Sea.kboxSet`), and when it has
+run, log the body's values at each of its `cells` written cells
+(`body`: the index, then each op's value), as sea-run's `execBoxSet`
+defines them. The set's memory is not logged. -/
+def boxSetTraced (loc : String) (cells : Nat) (body : BitVec 64 → SeaTr Unit) (x : Sea α) :
+    SeaTr α := do
+  atOp loc
+  let v ← liftM x
+  (fun o t l => boxSetCellsTr body cells 0 o t l : SeaTr Unit)
   return v
 
 /-- Run a traced program on oracle `o` from the empty object table: the

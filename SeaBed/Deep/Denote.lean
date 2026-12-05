@@ -554,8 +554,37 @@ theorem Prog.denoteAt_loopFree {p : Prog} (h : p.LoopFree) (lf : Nat) :
 @[inline] def logValue (l : TraceLog) (t : ObjTable) (loc : String) (v : Val) : TraceLog :=
   { l with values := l.values.push s!"{loc} = {v.render t}" }
 
-/-- `Instr.exec` with the trace of `sea-bed-gen --trace`: a pure op logs
-its value (unless it is a memory); an op with an effect is recorded as
+/-- The log of a `sea.box.set` body at index `t`, as sea-run's trace
+prints it (`execBoxSet` binds the index, then each body op defines its
+integer result): the index, then the value of each op. The body is run
+on the outer values `caps`; an op that fails (a wrong kind, which a
+checked program never has) ends the log. -/
+def SetBody.log (b : SetBody) (caps : List Val) (tbl : ObjTable) (t : BitVec 64)
+    (l : TraceLog) : TraceLog :=
+  let rec go : List SetOp → Array Val → TraceLog → TraceLog
+    | [], _, l => l
+    | o :: os, env, l =>
+      match o.op.eval (o.args.map fun a => env[a]!) with
+      | .ok v => go os (env.set! o.dst v) (logValue l tbl o.loc v)
+      | .error _ => l
+  go b.ops (b.bind caps t) (logValue l tbl b.idxLoc (.bv 64 t))
+
+/-- The log of the body of a `sea.box.set` that has run: its log at each
+written cell `t = 0 … cells - 1` (`Sea.boxSetCells`), in order. Every
+other op logs nothing here. -/
+def EffOp.bodyLog (op : EffOp) (args : List Val) (tbl : ObjTable) (l : TraceLog) : TraceLog :=
+  let cells (b : SetBody) (caps : List Val) (n : Val) (a : Nat) : TraceLog :=
+    match n.getBv 64 with
+    | .ok n => Nat.fold (Sea.boxSetCells n a) (fun t _ l => b.log caps tbl (BitVec.ofNat 64 t) l) l
+    | .error _ => l
+  match op, args with
+  | .boxSet b _, _ :: _ :: n :: caps => cells b caps n 0
+  | .kboxSet _ a b, _ :: _ :: n :: caps => cells b caps n a
+  | _, _ => l
+
+/-- `Instr.exec` with the trace of `sea-bed-gen --trace` (a `sea.box.set`
+logs its body's values at each written cell first, `EffOp.bodyLog`): a
+pure op logs its value (unless it is a memory); an op with an effect is recorded as
 the op about to run (`Sea.atOp`) and then logs its value (unless it has
 none or it is a memory). -/
 def Instr.execTr (i : Instr) (env : Env) (o : Oracle) (t : ObjTable) (l : TraceLog) :
@@ -568,7 +597,9 @@ def Instr.execTr (i : Instr) (env : Env) (o : Oracle) (t : ObjTable) (l : TraceL
   | .eff dst op args tr loc =>
     let l := { l with last := loc }
     match op.eval (env.gets args) o t with
-    | .ok (v, t') => (.ok (env.setDst dst v, t'), if tr then logValue l t' loc v else l)
+    | .ok (v, t') =>
+      let l := op.bodyLog (env.gets args) t' l
+      (.ok (env.setDst dst v, t'), if tr then logValue l t' loc v else l)
     | .error e => (.error e, l)
 
 def runBodyTr : List Instr → Env → Oracle → ObjTable → TraceLog →

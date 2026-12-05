@@ -195,6 +195,16 @@ def EffOp.value (op : EffOp) (o : Oracle) (t : ObjTable) (args : List Val) : Val
     let m ← m.getKMem f.cell
     let a ← f.addr p
     return (.kmem f.cell (KTotal.fill m a (cellsOf f.cell data)), t)
+  | .boxSet b tracked, m :: p :: n :: caps => do
+    let m ← m.getMem
+    let p ← p.getPtr
+    let n ← n.getBv 64
+    return (.mem (Total.boxSet m p n tracked (← b.fn 8 caps)), t)
+  | .kboxSet f lg b, m :: p :: n :: caps => do
+    let m ← m.getKMem f.cell
+    let a ← f.addr p
+    let n ← n.getBv 64
+    return (.kmem f.cell (KTotal.boxSet m a n lg (← b.fn f.cell caps)), t)
   | _, _ => throw .stuck
 
 /-- The check of an op with an effect, on the table at the op: the
@@ -271,6 +281,18 @@ def EffOp.guard (op : EffOp) (t : ObjTable) (args : List Val) : Except Outcome U
   | .kmemFill f data, [m, p] => do
     let _ ← m.getKMem f.cell
     KGuard.fill t (← f.addr p) (cellsOf f.cell data).size
+  | .boxSet b _, m :: p :: n :: caps => do
+    let _ ← m.getMem
+    let p ← p.getPtr
+    let n ← n.getBv 64
+    let _ ← b.fn 8 caps
+    Guard.boxSet t p n
+  | .kboxSet f lg b, m :: p :: n :: caps => do
+    let _ ← m.getKMem f.cell
+    let a ← f.addr p
+    let n ← n.getBv 64
+    let _ ← b.fn f.cell caps
+    KGuard.boxSet t a n lg
   | _, _ => throw .stuck
 
 /-- Close a case of `EffOp.eval_eq_guard` once its operands are decoded. -/
@@ -293,13 +315,47 @@ local macro "kpassive_fin" : tactic => `(tactic| first
        MemForm.atCtx?, Sea.atCtx, oracleAt?, Except.map]
      split <;> (rename_i heq; split at heq <;> simp_all <;> (subst_vars; simp))))
 
+/-- `sea.box.set` of the data byte memory is its check followed by its
+value. -/
+theorem EffOp.eval_eq_guard_boxSet (b : SetBody) (tr : Bool) (args : List Val) (o : Oracle)
+    (t : ObjTable) : (EffOp.boxSet b tr).eval args o t =
+      ((EffOp.boxSet b tr).guard t args).map fun _ => (EffOp.boxSet b tr).value o t args := by
+  unfold EffOp.eval EffOp.denote EffOp.guard EffOp.value
+  match args with
+  | [] | [_] | [_, _] => rfl
+  | m :: p :: n :: caps =>
+    simp only [bind, ReaderT.bind, StateT.bind, Except.bind, liftE, pure, ReaderT.pure,
+      StateT.pure, Except.pure, orPoison, Except.map, Sea.boxSet_eq_guard]
+    cases m.getMem <;> cases p.getPtr <;> cases n.getBv 64 <;> cases b.fn 8 caps <;> try rfl
+    dsimp only
+    split <;> rename_i heq <;> split at heq <;> simp_all <;> (subst_vars; simp)
+
+/-- `sea.box.set` of a `KMem` is its check followed by its value. -/
+theorem EffOp.eval_eq_guard_kboxSet (f : MemForm) (lg : Nat) (b : SetBody) (args : List Val)
+    (o : Oracle) (t : ObjTable) : (EffOp.kboxSet f lg b).eval args o t =
+      ((EffOp.kboxSet f lg b).guard t args).map fun _ =>
+        (EffOp.kboxSet f lg b).value o t args := by
+  unfold EffOp.eval EffOp.denote EffOp.guard EffOp.value
+  match args with
+  | [] | [_] | [_, _] => rfl
+  | m :: p :: n :: caps =>
+    simp only [bind, ReaderT.bind, StateT.bind, Except.bind, liftE, pure, ReaderT.pure,
+      StateT.pure, Except.pure, orPoison, Except.map, Sea.kboxSet]
+    cases m.getKMem f.cell <;> cases f.addr p <;> cases n.getBv 64 <;> cases b.fn f.cell caps <;>
+      try rfl
+    dsimp only
+    split <;> rename_i heq <;> split at heq <;> simp_all <;> (subst_vars; simp)
+
 /-- An op with an effect is its check followed by its value: where the
 check passes, the op computes the let's value and table; where it fails,
 the op fails with the check's outcome. -/
 theorem EffOp.eval_eq_guard (op : EffOp) (args : List Val) (o : Oracle) (t : ObjTable) :
     op.eval args o t = (op.guard t args).map fun _ => op.value o t args := by
-  unfold EffOp.eval EffOp.denote EffOp.guard EffOp.value
-  cases op <;> rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨d, _ | ⟨e, _ | ⟨f, rest⟩⟩⟩⟩⟩⟩
+  cases op
+  case boxSet b tr => exact EffOp.eval_eq_guard_boxSet b tr args o t
+  case kboxSet f lg b => exact EffOp.eval_eq_guard_kboxSet f lg b args o t
+  all_goals unfold EffOp.eval EffOp.denote EffOp.guard EffOp.value
+  all_goals rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨d, _ | ⟨e, _ | ⟨f, rest⟩⟩⟩⟩⟩⟩
   all_goals
     simp only [bind, ReaderT.bind, StateT.bind, Except.bind, liftE, pure, ReaderT.pure,
       StateT.pure, Except.pure, orPoison, Except.map, throw, throwThe, MonadExceptOf.throw,

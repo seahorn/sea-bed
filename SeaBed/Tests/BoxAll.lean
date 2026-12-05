@@ -642,7 +642,7 @@ def keyCore : Prog := (checked keyText).getD { slots := 0, blocks := #[] }
 
 What sea-mlir's verifier refuses (`BoxAllOp::verifyRegions`,
 `boxBodyRefusal`, lib/Dialect/Sea/SeaOps.cpp at ad732ed), and the body ops
-sea-bed does not cover. `sea.box.set` stays unsupported. -/
+sea-bed does not cover. -/
 
 /-- A program with the ops `ops` (indented by 4) after `%0 = 4 : i64` and
 `%c = 1 : i1`. -/
@@ -716,22 +716,19 @@ def refused (text : String) (msg : String) : Bool :=
 #guard refused (withBody "      %x = \"sea.trunc\"(%i) : (i64) -> i8
       %a = \"sea.abs\"(%x) : (i8) -> i8") "unsupported op sea.abs"
 
-def bsetText : String := "\"builtin.module\"() ({
-  \"sea.program\"() <{sym_name = \"bset\"}> ({
-    %0 = \"sea.mem.nondet\"() <{name = \"m\", site = 0 : i64}> : () -> !sea.mem<!sea.ptr<64>, i8>
-    %1 = \"sea.const\"() <{value = 8 : i64}> : () -> i64
-    %2 = \"sea.alloca\"(%1) <{align = 8 : i64, site = 1 : i64}> : (i64) -> !sea.ptr<64>
-    %3 = \"sea.const\"() <{value = 3 : i64}> : () -> i64
-    %4 = \"sea.box.set\"(%0, %2, %3) <{inplace, stride = 1 : i64}> ({
-    ^bb0(%arg0: i64):
-      %5 = \"sea.trunc\"(%arg0) : (i64) -> i8
-      \"sea.yield\"(%5) : (i8) -> ()
-    }) : (!sea.mem<!sea.ptr<64>, i8>, !sea.ptr<64>, i64) -> !sea.mem<!sea.ptr<64>, i8>
-    \"sea.halt\"() : () -> ()
-  }) : () -> ()
-}) : () -> ()"
-
-#guard refused bsetText "unsupported op sea.box.set"
+-- a `sea.box.set` in a box body (its own refusals and its meaning are
+-- in `SeaBed.Tests.BoxSet`)
+#guard refused (withOps "    %z = \"sea.mem.nondet\"() <{name = \"m\", site = 0 : i64}> : () -> !sea.mem<!sea.ptr<64>, i8>
+    %p = \"sea.ptr.null\"() : () -> !sea.ptr<64>
+    %1 = \"sea.box.all\"(%0) <{lowerBounds = array<i64: 0>, steps = array<i64: 1>}> ({
+    ^bb0(%i: i64):
+      %s = \"sea.box.set\"(%z, %p, %i) <{inplace, stride = 1 : i64}> ({
+      ^bb0(%t: i64):
+        %v = \"sea.trunc\"(%t) : (i64) -> i8
+        \"sea.yield\"(%v) : (i8) -> ()
+      }) : (!sea.mem<!sea.ptr<64>, i8>, !sea.ptr<64>, i64) -> !sea.mem<!sea.ptr<64>, i8>
+      \"sea.yield\"(%c) : (i1) -> ()
+    }) : (i64) -> i1") "sea.box.set not allowed in a sea.box.all body: a nested region"
 
 /-! ## The passive printer and the certificates
 

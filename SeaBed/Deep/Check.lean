@@ -60,6 +60,14 @@ by the loop fuel. Its body is compiled with slots of its own (`BoxBody`):
 first the outer values it reads, then its index arguments and its
 results.
 
+A `sea.box.set` is checked as sea-mlir's verifier checks it
+(`checkBoxSet`) and is one instruction, `EffOp.boxSet` or
+`EffOp.kboxSet`: its operands are the memory, the address, the count and
+then the outer values its body reads, and its body (`SetBody`, pure ops
+only) has slots of its own as a box body's. A set writes at most `2^20`
+cells (sea-run's limit) and its body is total, so it is not cut by the
+loop fuel and its block is not split.
+
 A site op with a `ctx` attribute (sea-unroll's copies; an entry may be
 the summary entry `*`, `-1` in the generic form) reads at that
 context, as sea-run does (`EffOp.nondetAt`, `nondetBoolAt`,
@@ -459,6 +467,10 @@ def EffOp.sig : EffOp → List TyP × List Ty
   | .kmemhavoc f _ _ => ([.is f.ty, .is f.addrTy, .is f.lenTy], [f.ty])
   | .memFill _ _ => ([.is memTy, .is ptrTy], [memTy])
   | .kmemFill f _ => ([.is f.ty, .is f.addrTy], [f.ty])
+  -- the outer values a set body reads follow; `checkBoxSet` checks the
+  -- three operands and the checker gives the body's ops their slots
+  | .boxSet _ _ => ([.is memTy, .is ptrTy, .is (.int 64)], [memTy])
+  | .kboxSet f _ _ => ([.is f.ty, .is f.addrTy, .is (.int 64)], [f.ty])
 
 /-- Check that the operands and results of `op` have the types `ps` and
 `rs`. -/
@@ -554,7 +566,8 @@ def checkProgram (p : Program) : CheckResult := Id.run do
     let sumBlocks := flat.loops.flatMap fun lp => (#[lp.inv] ++ lp.posts).filterMap id
     -- and the bodies of boxes
     let boxBlocks := (flat.regions.flatMap (·.blocks)).flatMap fun b =>
-      b.ops.filterMap fun op => if op.name == "sea.box.all" then boxBody? op else none
+      b.ops.filterMap fun op =>
+        if op.name == "sea.box.all" || op.name == "sea.box.set" then boxBody? op else none
     for b in flat.regions.flatMap (·.blocks) ++ sumBlocks ++ boxBlocks do
       for v in b.args.map (·.1) ++ b.ops.flatMap (·.results) do
         if defined.contains v then problem s!"value %{v} is defined twice"
@@ -736,6 +749,48 @@ def checkProgram (p : Program) : CheckResult := Id.run do
                 { slots := lslot.size, caps := ← outer.toList.mapM sl, idx, obs, ops := ops.toList,
                   yield } (locText op.loc) next)
             body := #[]
+            continue
+          if op.name == "sea.box.set" then
+            let decodeBody (o : Op) : GenM Unit := do
+              match ← decodeOp o with
+              | .pure _ | .none => pure ()
+              | .eff _ => problem (boxSetNotPure o)
+            match ← checkBoxSet op decodeBody with
+            | none => pure ()
+            | some sh =>
+              let bb := sh.body
+              -- the body's own slots: the values it reads from outside
+              -- (the op's operands after its count), then its argument
+              -- and its results
+              let outer := boxOuterUses bb
+              let mut lslot : Std.HashMap String Nat := {}
+              for v in outer do lslot := lslot.insert v lslot.size
+              for (n, _) in bb.args do lslot := lslot.insert n lslot.size
+              for o in bb.ops do
+                for r in o.results do lslot := lslot.insert r lslot.size
+              let lsl (v : String) : GenM Nat := do
+                match lslot.get? v with
+                | some i => return i
+                | none => problem s!"value %{v} has no slot in its sea.box.set body"; return 0
+              let mut ops : Array SetOp := #[]
+              for o in bb.ops.pop do
+                match ← decodeOp o with
+                | .pure pop =>
+                  checkSig o pop.sig.1 [pop.sig.2]
+                  if let some r := o.results[0]? then
+                    ops := ops.push { dst := ← lsl r, op := pop, args := ← o.operands.toList.mapM lsl,
+                                      loc := locText o.loc }
+                | _ => pure ()
+              let sb : SetBody :=
+                { slots := lslot.size, ncaps := outer.size, idx := ← lsl bb.args[0]!.1,
+                  idxLoc := locText (bb.argLocs[0]?.getD (0, 0)), ops := ops.toList,
+                  yield := ← lsl ((bb.ops.back?.bind (·.operands[0]?)).getD "?") }
+              let eop := match sh.form with
+                | none => EffOp.boxSet sb (op.hasAttr "tracked")
+                | some f => EffOp.kboxSet f sh.lg sb
+              let args ← (op.operands ++ outer).toList.mapM sl
+              body := body.push
+                (.eff (← op.results[0]?.mapM sl) eop args false (locText op.loc))
             continue
           let d ← decodeOp op
           let loc := locText op.loc

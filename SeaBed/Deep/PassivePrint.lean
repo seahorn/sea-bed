@@ -425,6 +425,8 @@ def effValue (op : EffOp) (args : List Nat) (t : String) : M EffRes := do
     fail "a keyed, shadow or key-indexed memory (the passive printer covers byte data memories)"
   | .memFill .., _ | .kmemFill .., _ =>
     fail "sea.mem.fill (the passive printer does not cover it yet)"
+  | .boxSet .., _ | .kboxSet .., _ =>
+    fail "sea.box.set (the passive printer does not cover it yet)"
   | _, _ => fail s!"{reprStr op} with {args.length} operands"
 
 /-- The guard of an op with an effect, as `EffOp.guard` without the

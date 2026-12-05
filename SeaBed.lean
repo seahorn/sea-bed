@@ -11,6 +11,7 @@ import SeaBed.Shallow.Loop
 import SeaBed.Shallow.KMem
 import SeaBed.Shallow.MemFill
 import SeaBed.Shallow.Box
+import SeaBed.Shallow.BoxSet
 import SeaBed.Deep.Syntax
 import SeaBed.Deep.Parse
 import SeaBed.Deep.Regions
@@ -40,6 +41,7 @@ import SeaBed.Tests.KeyedMem
 import SeaBed.Tests.MemFill
 import SeaBed.Tests.DeepPrint
 import SeaBed.Tests.BoxAll
+import SeaBed.Tests.BoxSet
 import SeaBed.Tests.Passive
 import SeaBed.Tests.PassiveElab
 import SeaBed.Tests.Cert

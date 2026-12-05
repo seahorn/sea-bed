@@ -7,6 +7,7 @@ import SeaBed.Shallow.Loop
 import SeaBed.Shallow.KMem
 import SeaBed.Shallow.MemFill
 import SeaBed.Shallow.Box
+import SeaBed.Shallow.BoxSet
 import SeaBed.Deep.Syntax
 import SeaBed.Deep.Trace
 
@@ -368,6 +369,73 @@ def PureOp.eval (op : PureOp) (args : List Val) : Except Outcome Val :=
     return .key (Key.ofPtr p (← o.getBv 65))
   | _, _ => throw .stuck
 
+/-! ## The body of a `sea.box.set` -/
+
+/-- One op of a `sea.box.set` body: a pure op, its result slot, its
+operand slots and its location (for the trace). -/
+structure SetOp where
+  dst : Nat
+  op : PureOp
+  args : List Nat
+  loc : String
+  deriving Repr, BEq
+
+/-- The body of a `sea.box.set` (`SeaBed.Shallow.BoxSet`), resolved: one
+block of pure integer ops over slots of its own (`slots` of them), as a
+summary region's (`SumRegion`). Slots `0 … ncaps - 1` hold the values of
+the enclosing blocks that the body reads, which the op takes as operands
+after its memory, address and count; `idx` is the slot of the index
+argument `%t` (`idxLoc` its location), `ops` the body's ops and `yield`
+the slot `sea.yield` reads. -/
+structure SetBody where
+  slots : Nat
+  ncaps : Nat
+  idx : Nat
+  idxLoc : String
+  ops : List SetOp
+  yield : Nat
+  deriving Repr, BEq
+
+/-- The environment of a set body at index `t`: the outer values `caps`
+in slots `0 … ncaps - 1`, `t` in the index slot. -/
+def SetBody.bind (b : SetBody) (caps : List Val) (t : BitVec 64) : Array Val :=
+  let env := (caps.zip (List.range caps.length)).foldl (fun e (v, i) => e.set! i v)
+    (Array.replicate b.slots (default : Val))
+  env.set! b.idx (.bv 64 t)
+
+/-- The body's ops from the environment `env`, in order. -/
+def SetBody.runOps : List SetOp → Array Val → Except Outcome (Array Val)
+  | [], env => .ok env
+  | o :: os, env =>
+    match o.op.eval (o.args.map fun a => env[a]!) with
+    | .ok v => SetBody.runOps os (env.set! o.dst v)
+    | .error e => .error e
+
+/-- The cell a set body yields at index `t`, of `c` bits, or `stuck` for
+outer values of the wrong number or kind, which a checked program never
+passes. -/
+def SetBody.eval (b : SetBody) (c : Nat) (caps : List Val) (t : BitVec 64) :
+    Except Outcome (BitVec c) :=
+  if caps.length != b.ncaps then .error .stuck
+  else match SetBody.runOps b.ops (b.bind caps t) with
+    | .ok env => env[b.yield]!.getBv c
+    | .error e => .error e
+
+/-- The body as the function of `sea.box.set` (`Sea.boxSet`,
+`Sea.kboxSet`): the cell at every index. sea-mlir's verifier admits only
+pure integer ops, which are total, so on outer values of the right kinds
+the body yields a cell at every index; the body is run once at index 0
+to find a wrong kind, which ends the run `stuck` (a checker bug) as an
+operand test does, before the set. -/
+def SetBody.fn (b : SetBody) (c : Nat) (caps : List Val) :
+    Except Outcome (BitVec 64 → BitVec c) :=
+  match b.eval c caps 0 with
+  | .error e => .error e
+  | .ok _ => .ok fun t =>
+    match b.eval c caps t with
+    | .ok v => v
+    | .error _ => 0
+
 /-! ## Ops with an effect -/
 
 /-- An op that reads the oracle, reads or extends the object table, or
@@ -428,6 +496,13 @@ inductive EffOp where
   /-- `sea.mem.fill` of a memory of the form `f`: its cells, each below
   `2^f.cell`. -/
   | kmemFill (f : MemForm) (data : Array Nat)
+  /-- `sea.box.set` of the data byte memory, stride 1
+  (`Sea.boxSet`): its body and `tracked`. Its operands are the memory,
+  the address, the count and then the outer values the body reads. -/
+  | boxSet (body : SetBody) (tracked : Bool)
+  /-- `sea.box.set` of a memory of the form `f` of stride `2^a`
+  (`Sea.kboxSet`); operands as `boxSet`. -/
+  | kboxSet (f : MemForm) (a : Nat) (body : SetBody)
   deriving Repr, BEq
 
 /-- Whether the op is a site with a context of its own (`nondetAt`, ...). -/
@@ -571,6 +646,18 @@ def EffOp.denote (op : EffOp) (args : List Val) (k : Val → Sea β) : Sea β :=
     let m ← liftE (m.getKMem f.cell)
     let a ← liftE (f.addr p)
     let x ← Sea.kmemFill m a (cellsOf f.cell data)
+    k (.kmem f.cell x)
+  | .boxSet b tracked, m :: p :: n :: caps => do
+    let m ← liftE m.getMem
+    let p ← liftE p.getPtr
+    let n ← liftE (n.getBv 64)
+    let x ← Sea.boxSet m p n tracked (← liftE (b.fn 8 caps))
+    k (.mem x)
+  | .kboxSet f lg b, m :: p :: n :: caps => do
+    let m ← liftE (m.getKMem f.cell)
+    let a ← liftE (f.addr p)
+    let n ← liftE (n.getBv 64)
+    let x ← Sea.kboxSet m a n lg (← liftE (b.fn f.cell caps))
     k (.kmem f.cell x)
   | _, _ => throw .stuck
 

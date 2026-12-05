@@ -194,6 +194,7 @@ LIMIT_MESSAGES = [
     "ptr.to_int",
     "ptr.from_int",
     "ordered ptr.cmp",
+    "offsets beyond 2^63",
 ]
 
 
