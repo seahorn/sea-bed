@@ -202,16 +202,17 @@ end Keys
 
 /-! ## Oracles that agree off a set of keys -/
 
-theorem Oracle.ext' {o o' : Oracle} (h1 : o.scalarAt = o'.scalarAt) (h2 : o.cellAt = o'.cellAt) :
-    o = o' := by
+theorem Oracle.ext' {o o' : Oracle} (h1 : o.scalarAt = o'.scalarAt) (h2 : o.cellAt = o'.cellAt)
+    (h3 : o.wcellAt = o'.wcellAt) : o = o' := by
   cases o; cases o'; simp_all
 
 /-- `o'` agrees with `o` on every key outside `D`. -/
 def Oracle.AgreeOff (D : Keys) (o' o : Oracle) : Prop :=
-  ∀ c s, ¬ D c s → o'.scalarAt c s = o.scalarAt c s ∧ o'.cellAt c s = o.cellAt c s
+  ∀ c s, ¬ D c s → o'.scalarAt c s = o.scalarAt c s ∧ o'.cellAt c s = o.cellAt c s ∧
+    o'.wcellAt c s = o.wcellAt c s
 
 theorem Oracle.AgreeOff.refl (D : Keys) (o : Oracle) : o.AgreeOff D o :=
-  fun _ _ _ => ⟨rfl, rfl⟩
+  fun _ _ _ => ⟨rfl, rfl, rfl⟩
 
 theorem Oracle.AgreeOff.mono {D D' : Keys} {o' o : Oracle} (h : o'.AgreeOff D o)
     (hD : ∀ c s, D c s → D' c s) : o'.AgreeOff D' o :=
@@ -219,7 +220,8 @@ theorem Oracle.AgreeOff.mono {D D' : Keys} {o' o : Oracle} (h : o'.AgreeOff D o)
 
 theorem Oracle.AgreeOff.eq_of_none {o' o : Oracle} (h : o'.AgreeOff Keys.none o) : o' = o :=
   Oracle.ext' (funext fun c => funext fun s => (h c s id).1)
-    (funext fun c => funext fun s => (h c s id).2)
+    (funext fun c => funext fun s => (h c s id).2.1)
+    (funext fun c => funext fun s => (h c s id).2.2)
 
 theorem Oracle.AgreeOff.shift {D E : Keys} {o' o : Oracle} (h : o'.AgreeOff D o) (d : Ctx)
     (hD : ∀ c s, D (d ++ c) s → E c s) : (o'.shift d).AgreeOff E (o.shift d) :=
@@ -229,23 +231,27 @@ theorem Oracle.AgreeOff.shift {D E : Keys} {o' o : Oracle} (h : o'.AgreeOff D o)
 noncomputable def Oracle.override (D : Keys) (v o : Oracle) : Oracle :=
   open Classical in
   ⟨fun c s => if D c s then v.scalarAt c s else o.scalarAt c s,
-   fun c s => if D c s then v.cellAt c s else o.cellAt c s⟩
+   fun c s => if D c s then v.cellAt c s else o.cellAt c s,
+   fun c s => if D c s then v.wcellAt c s else o.wcellAt c s⟩
 
 theorem Oracle.override_of_mem {D : Keys} {c : Ctx} {s : Nat} (h : D c s) (v o : Oracle) :
     (Oracle.override D v o).scalarAt c s = v.scalarAt c s ∧
-      (Oracle.override D v o).cellAt c s = v.cellAt c s := by
+      (Oracle.override D v o).cellAt c s = v.cellAt c s ∧
+      (Oracle.override D v o).wcellAt c s = v.wcellAt c s := by
   simp [Oracle.override, h]
 
 theorem Oracle.override_of_not_mem {D : Keys} {c : Ctx} {s : Nat} (h : ¬ D c s) (v o : Oracle) :
     (Oracle.override D v o).scalarAt c s = o.scalarAt c s ∧
-      (Oracle.override D v o).cellAt c s = o.cellAt c s := by
+      (Oracle.override D v o).cellAt c s = o.cellAt c s ∧
+      (Oracle.override D v o).wcellAt c s = o.wcellAt c s := by
   simp [Oracle.override, h]
 
 /-- `v` under the context `d`, `o` elsewhere: key `(d ++ c, site)` is key
 `(c, site)` of `v`. -/
 def Oracle.graftAt (o : Oracle) (d : Ctx) (v : Oracle) : Oracle :=
   ⟨fun c => if d.isPrefixOf c then v.scalarAt (c.drop d.length) else o.scalarAt c,
-   fun c => if d.isPrefixOf c then v.cellAt (c.drop d.length) else o.cellAt c⟩
+   fun c => if d.isPrefixOf c then v.cellAt (c.drop d.length) else o.cellAt c,
+   fun c => if d.isPrefixOf c then v.wcellAt (c.drop d.length) else o.wcellAt c⟩
 
 @[simp] theorem Oracle.shift_graftAt (d : Ctx) (v o : Oracle) : (o.graftAt d v).shift d = v := by
   apply Oracle.ext' <;> funext c <;>
@@ -268,6 +274,7 @@ theorem Oracle.agreeOff_graftAt {D : Keys} {d : Ctx} {v o : Oracle} (h : v.Agree
 def Oracle.setScalar (o : Oracle) (site w : Nat) (val : BitVec w) : Oracle where
   scalarAt c s w' := if h : c = [] ∧ s = site ∧ w' = w then h.2.2 ▸ val else o.scalarAt c s w'
   cellAt := o.cellAt
+  wcellAt := o.wcellAt
 
 @[simp] theorem Oracle.scalar_setScalar (o : Oracle) (site w : Nat) (val : BitVec w) :
     (o.setScalar site w val).scalar site w = val := by
@@ -368,7 +375,7 @@ theorem Ignores.memNondet {D : Keys} (site : Nat) (h : ¬ D [] site) :
     Ignores D (Sea.memNondet site) := by
   intro o' o t ha
   show Except.ok (({ byte := o'.cellAt [] site } : Mem), t) = .ok ({ byte := o.cellAt [] site }, t)
-  rw [(ha [] site h).2]
+  rw [(ha [] site h).2.1]
 
 theorem Ignores.bind {D : Keys} {x : Sea α} {f : α → Sea β} (hx : Ignores D x)
     (hf : ∀ a, Ignores D (f a)) : Ignores D (x >>= f) := by
@@ -417,7 +424,7 @@ theorem Refines.trans {D₁ D₂ : Keys} {p q r : Sea α} (h₁ : Refines D₁ p
     intro o₂ ha₂ c s hc
     have a := ha₂ c s (fun h => hc (Or.inr h))
     have b := ha₁ c s (fun h => hc (Or.inl h))
-    exact ⟨a.1.trans b.1, a.2.trans b.2⟩
+    exact ⟨a.1.trans b.1, a.2.1.trans b.2.1, a.2.2.trans b.2.2⟩
   rcases hc₁ with hc₁ | ⟨e, hc₁, he⟩
   · obtain ⟨o₂, ha₂, hc₂⟩ := h₂ o₁ t res hc₁ hr
     exact ⟨o₂, agree ha₂, hc₂⟩
@@ -466,16 +473,19 @@ theorem Refines.bind {D₁ D₂ : Keys} {p q : Sea α} {f g : α → Sea β}
       · intro c s hc
         have h1 : ¬ D₁ c s := fun h => hc (Or.inl h)
         have h2 : ¬ D₂ c s := fun h => hc (Or.inr h)
-        rw [(Oracle.override_of_not_mem h1 _ _).1, (Oracle.override_of_not_mem h1 _ _).2]
+        rw [(Oracle.override_of_not_mem h1 _ _).1, (Oracle.override_of_not_mem h1 _ _).2.1,
+            (Oracle.override_of_not_mem h1 _ _).2.2]
         exact ha₂ c s h2
       · have e₁ : q.run' (Oracle.override D₁ o₁ o₂) t = q.run' o₁ t := by
           apply hq
           intro c s hc
           by_cases h1 : D₁ c s
           · exact Oracle.override_of_mem h1 _ _
-          · rw [(Oracle.override_of_not_mem h1 _ _).1, (Oracle.override_of_not_mem h1 _ _).2,
-              (ha₂ c s hc).1, (ha₂ c s hc).2, (ha₁ c s h1).1, (ha₁ c s h1).2]
-            exact ⟨rfl, rfl⟩
+          · rw [(Oracle.override_of_not_mem h1 _ _).1, (Oracle.override_of_not_mem h1 _ _).2.1,
+                (Oracle.override_of_not_mem h1 _ _).2.2,
+              (ha₂ c s hc).1, (ha₂ c s hc).2.1, (ha₂ c s hc).2.2, (ha₁ c s h1).1,
+              (ha₁ c s h1).2.1, (ha₁ c s h1).2.2]
+            exact ⟨rfl, rfl, rfl⟩
         have e₂ : (g a).run' (Oracle.override D₁ o₁ o₂) t₁ = (g a).run' o₂ t₁ := by
           apply hg a
           intro c s hc
@@ -912,15 +922,18 @@ theorem havocsFromPost_of_footprints {Kb Kh Ke : Keys} (hb : ∀ x s, DependsOn 
     have h1 : ¬ Kb c st := fun h => hc (Or.inl (Or.inl h))
     have h2 : ¬ Kh c st := fun h => hc (Or.inl (Or.inr h))
     have h3 : ¬ Ke c st := fun h => hc (Or.inr h)
-    rw [(Oracle.override_of_not_mem h3 _ _).1, (Oracle.override_of_not_mem h3 _ _).2,
-      (Oracle.override_of_not_mem h2 _ _).1, (Oracle.override_of_not_mem h2 _ _).2]
+    rw [(Oracle.override_of_not_mem h3 _ _).1, (Oracle.override_of_not_mem h3 _ _).2.1,
+        (Oracle.override_of_not_mem h3 _ _).2.2,
+      (Oracle.override_of_not_mem h2 _ _).1, (Oracle.override_of_not_mem h2 _ _).2.1,
+      (Oracle.override_of_not_mem h2 _ _).2.2]
     exact Oracle.override_of_not_mem h1 _ _
   · rw [← hvh]
     apply hh x
     intro c st hc
     have hk := Classical.not_not.mp hc
     have h3 : ¬ Ke c st := fun h => hhe c st hk h
-    rw [(Oracle.override_of_not_mem h3 _ _).1, (Oracle.override_of_not_mem h3 _ _).2]
+    rw [(Oracle.override_of_not_mem h3 _ _).1, (Oracle.override_of_not_mem h3 _ _).2.1,
+        (Oracle.override_of_not_mem h3 _ _).2.2]
     exact Oracle.override_of_mem hk _ _
   · intro s₁ t₁
     apply hb x s₁
@@ -928,8 +941,10 @@ theorem havocsFromPost_of_footprints {Kb Kh Ke : Keys} (hb : ∀ x s, DependsOn 
     have hk := Classical.not_not.mp hc
     have h2 : ¬ Kh c st := fun h => hbh c st hk h
     have h3 : ¬ Ke c st := fun h => hbe c st hk h
-    rw [(Oracle.override_of_not_mem h3 _ _).1, (Oracle.override_of_not_mem h3 _ _).2,
-      (Oracle.override_of_not_mem h2 _ _).1, (Oracle.override_of_not_mem h2 _ _).2]
+    rw [(Oracle.override_of_not_mem h3 _ _).1, (Oracle.override_of_not_mem h3 _ _).2.1,
+        (Oracle.override_of_not_mem h3 _ _).2.2,
+      (Oracle.override_of_not_mem h2 _ _).1, (Oracle.override_of_not_mem h2 _ _).2.1,
+      (Oracle.override_of_not_mem h2 _ _).2.2]
     exact Oracle.override_of_mem hk _ _
   · intro e t' hw hp hq
     rw [← hve e t' hw hp hq]
@@ -951,7 +966,8 @@ theorem havocsFrom_of_footprints {Kb Kh : Keys} (hb : ∀ x s, DependsOn Kb (bod
   · intro c st hc
     have h1 : ¬ Kb c st := fun h => hc (Or.inl h)
     have h2 : ¬ Kh c st := fun h => hc (Or.inr h)
-    rw [(Oracle.override_of_not_mem h2 _ _).1, (Oracle.override_of_not_mem h2 _ _).2]
+    rw [(Oracle.override_of_not_mem h2 _ _).1, (Oracle.override_of_not_mem h2 _ _).2.1,
+        (Oracle.override_of_not_mem h2 _ _).2.2]
     exact Oracle.override_of_not_mem h1 _ _
   · rw [← hvh]
     apply hh x
@@ -962,7 +978,8 @@ theorem havocsFrom_of_footprints {Kb Kh : Keys} (hb : ∀ x s, DependsOn Kb (bod
     intro c st hc
     have hk := Classical.not_not.mp hc
     have h2 : ¬ Kh c st := fun h => hdisj c st hk h
-    rw [(Oracle.override_of_not_mem h2 _ _).1, (Oracle.override_of_not_mem h2 _ _).2]
+    rw [(Oracle.override_of_not_mem h2 _ _).1, (Oracle.override_of_not_mem h2 _ _).2.1,
+        (Oracle.override_of_not_mem h2 _ _).2.2]
     exact Oracle.override_of_mem hk _ _
 
 /-- The core simulation, for the loop from iteration `n` in a state with

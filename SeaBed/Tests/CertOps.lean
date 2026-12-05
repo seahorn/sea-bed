@@ -160,6 +160,12 @@ example : Eff.A = effProg := rfl
 -- (`SeaBed.Tests.DeepLoops`), and every step and conversion
 -- lemma (`Cert.S.*`, `Cert.U64.*`, `Cert.I64.*`) in the proof of a test
 -- certificate.
+/-- The constructors of the ops of `SeaBed.Shallow.KMem` and their
+values, which certificates do not cover. -/
+def kmemOps : List Lean.Name :=
+  [``PureOp.memConst, ``PureOp.kmemConst, ``PureOp.shadowKey, ``EffOp.kmemNondet,
+   ``EffOp.kload, ``EffOp.kstore, ``EffOp.kmemset, ``EffOp.kmemmove, ``EffOp.kmemhavoc]
+
 open Lean Meta in
 run_meta do
   let env ← getEnv
@@ -182,6 +188,9 @@ run_meta do
         let r ← whnfD (mkApp (.const ``EffOp.ownCtx []) (mkAppN (.const c []) xs))
         return r.isConstOf ``Bool.true
       if own then continue
+      -- the ops of keyed, shadow and key-indexed memories, which the
+      -- certificate commands refuse (`SeaBed.Tests.KeyedMem`)
+      if kmemOps.contains c then continue
       unless ops.contains c do throwError "the test programs do not use {c}"
   -- the step lemmas in the proofs: the chunk theorems `s<c>`
   let mut lems : NameSet := {}

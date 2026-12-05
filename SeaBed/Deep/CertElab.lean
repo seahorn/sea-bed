@@ -318,13 +318,16 @@ def pureStep2 (op : PureOp) (args : List Nat) :
     return (mkApp (mkConst ``PureOp.boolCmp) (boolE ne),
       mkApp3 (P `boolCmp) (boolE ne) sa.val sb.val, .bool, ``S.boolCmp,
       [(`a, n a), (`b, n b), (`ne, boolE ne), (`x, sa.val), (`y, sb.val), (`ha, sa.rd), (`hb, sb.rd)])
+  | .select (.kmem _), _ | .select .key, _ =>
+    throwError "sea_cert: not covered: select of a keyed, shadow or key-indexed memory or a key"
   | .select kd, [a, b, c] =>
     let sa ← expect a .bool
     let (ty, kE, f, lem) : Ty × Expr × Expr × Name := match kd with
       | .bool => (.bool, mkConst ``Kind.bool, P `selectBool, ``S.selectBool)
       | .bv w => (.bv w, mkApp (mkConst ``Kind.bv) (n w), mkApp (P `selectBv) (n w), ``S.selectBv)
       | .ptr => (.ptr, mkConst ``Kind.ptr, P `selectPtr, ``S.selectPtr)
-      | .mem => (.mem, mkConst ``Kind.mem, P `selectMem, ``S.selectMem)
+      -- `.mem` (the kinds of `KMem` and keys are refused above)
+      | _ => (.mem, mkConst ``Kind.mem, P `selectMem, ``S.selectMem)
     if ty == .bv 1 then throwError "sea_cert: not covered: select of i1 as a bit vector"
     let sb ← expect b ty; let sc ← expect c ty
     let w := match ty with | .bv w => w | _ => 0
@@ -450,6 +453,8 @@ def pureStep2 (op : PureOp) (args : List Nat) :
     if terms.isEmpty then return (opE, sa.val, .ptr, lem, xs)
     let sum := terms.extract 1 terms.size |>.foldl add terms[0]!
     return (opE, mkApp2 (mkConst ``SeaBed.Ptr.add) sa.val sum, .ptr, lem, xs)
+  | .memConst, _ | .kmemConst _, _ => throwError "sea_cert: not covered: sea.mem.const"
+  | .shadowKey, _ => throwError "sea_cert: not covered: sea.shadow.key"
   | _, _ => throwError "sea_cert: not covered: {reprStr op} with {args.length} operands"
 
 /-- A pure op: its term, its value, the type of its value, and the
@@ -657,6 +662,9 @@ def effStep2 (dst : Option Nat) (op : EffOp) (args : List Nat) : B EffRes := do
              guard := some (mkApp3 (mkConst ``SeaBed.Guard.memhavoc) t sb.val x), lem := ``S.memhavoc,
              xs := [(`site, n site), (`tracked, boolE tracked), (`a, n a), (`b, n b), (`c, n c),
                (`m, sa.val), (`p, sb.val), (`x, x), (`ha, sa.rd), (`hb, sb.rd), (`hc, hc)] }
+  | .kmemNondet .., _ | .kload .., _ | .kstore .., _ | .kmemset .., _ | .kmemmove .., _
+  | .kmemhavoc .., _ =>
+    throwError "sea_cert: not covered: a keyed, shadow or key-indexed memory"
   | _, _ => throwError "sea_cert: not covered: {reprStr op} with {args.length} operands"
 
 def effStep (dst : Option Nat) (op : EffOp) (args : List Nat) : B EffRes := do

@@ -26,9 +26,15 @@ inductive Ty where
   | int (w : Nat)
   /-- `!sea.ptr<w>`: an abstract pointer with a `w`-bit offset. -/
   | ptr (w : Nat)
+  /-- `!sea.key<w>`: a key of a key-indexed shadow memory, `2 w + 1`
+  bits (`sea.shadow.key`). -/
+  | key (w : Nat)
   /-- `!sea.mem<index, cell>` or `!sea.mem<index, cell, layout>`: a memory
   version. `layout` is the text of the third parameter, empty when absent
-  (the exact layout). -/
+  (the exact layout). The checker and the generator mark the type of a
+  shadow memory value (`SeaBed.Deep.Roles`) by `shadow` after the layout:
+  `!sea.mem<!sea.ptr<64>, i8, shadow>`, `!sea.mem<!sea.ptr<64>, i16,
+  keyed, shadow>`; that is sea-bed's notation for the role, not MLIR's. -/
   | mem (index : Ty) (cell : Ty) (layout : String)
   /-- `!sea.struct<...>`: a register tuple of its fields. -/
   | struct (fields : Array Ty)
@@ -127,11 +133,62 @@ partial def programsOf (ops : Array Op) : Array Program :=
 partial def Ty.toString : Ty → String
   | .int w => s!"i{w}"
   | .ptr w => s!"!sea.ptr<{w}>"
+  | .key w => s!"!sea.key<{w}>"
   | .mem i c l => s!"!sea.mem<{i.toString}, {c.toString}" ++
       (if l.isEmpty then "" else s!", {l}") ++ ">"
   | .struct fs => "!sea.struct<" ++ ", ".intercalate (fs.toList.map Ty.toString) ++ ">"
   | .other t => t
 
 instance : ToString Ty := ⟨Ty.toString⟩
+
+/-- The static form of a memory other than the data byte memory
+(`SeaBed.Shallow.KMem`): its index (`!sea.ptr<64>`, or `!sea.key<64>`
+when `keyIdx`), its cell width, its layout (`keyed`, else exact) and its
+role (`shadow`, `SeaBed.Deep.Roles`). Its values are `KMem cell`; the
+rest says how an access reads its operands. -/
+structure MemForm where
+  keyIdx : Bool
+  cell : Nat
+  keyed : Bool
+  shadow : Bool
+  deriving Repr, BEq, DecidableEq, Hashable
+
+/-- The type of a memory of this form, with the shadow mark of
+`SeaBed.Deep.Roles`. -/
+def MemForm.ty (f : MemForm) : Ty :=
+  let l := if f.keyed then "keyed" else ""
+  .mem (if f.keyIdx then .key 64 else .ptr 64) (.int f.cell)
+    (if f.shadow then (if l.isEmpty then "shadow" else l ++ ", shadow") else l)
+
+/-- The form of a memory type, if sea-bed reads it as a `KMem`, or why
+not. The data byte memory `!sea.mem<!sea.ptr<64>, i8>` is a `Mem`, not
+a `KMem` (`.ok none`). sea-mlir's type verifier (`MemType::verify`,
+lib/Dialect/Sea/SeaDialect.cpp:44-79 at ad732ed) admits keyed cells of
+whole bytes and, for the exact layout, byte cells of a pointer index and
+any cell of a key index; word layouts (`aligned`, `unaligned`) and other
+indices are not modelled. -/
+def Ty.memForm (t : Ty) : Except String (Option MemForm) :=
+  match t with
+  | .mem idx (.int c) l => do
+    let (shadow, l) :=
+      if l == "shadow" then (true, "")
+      else if l.endsWith ", shadow" then (true, (l.dropEnd 8).toString)
+      else (false, l)
+    let keyIdx ← match idx with
+      | .ptr 64 => pure false
+      | .key 64 => pure true
+      | i => throw s!"a memory indexed by {i} (sea-bed reads !sea.ptr<64> and !sea.key<64>)"
+    let keyed ← match l with
+      | "" => pure false
+      | "keyed" => pure true
+      | "aligned" | "unaligned" => throw s!"the word layout {l} (not modelled)"
+      | _ => throw s!"the layout {l}"
+    if c == 0 then throw "a memory of i0 cells"
+    if keyed && c % 8 != 0 then throw s!"a keyed memory of i{c} cells (sea-mlir: whole bytes)"
+    if !keyed && !keyIdx && c != 8 then
+      throw s!"a pointer-indexed exact memory of i{c} cells (sea-mlir: i8)"
+    if !keyIdx && c == 8 && !keyed && !shadow then return none
+    return some { keyIdx, cell := c, keyed, shadow }
+  | t => throw s!"the type {t} is not a memory type sea-bed reads"
 
 end SeaBed.Deep

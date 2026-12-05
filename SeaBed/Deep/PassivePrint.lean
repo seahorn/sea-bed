@@ -299,6 +299,8 @@ def pureValue (op : PureOp) (args : List Nat) : M (String × Ty) := do
     | .mem =>
       let x ← getMem a; let y ← getMem b; let c ← getBool c
       return (s!"@SeaBed.Passive.selectMem {c} {x} {y}", .mem)
+    | .kmem _ | .key =>
+      fail "a select of a keyed, shadow or key-indexed memory or of a key cannot be printed"
   | .zext src w, [a] => let a ← getBv src a; return (s!"@BitVec.setWidth {src} {w} {a}", .bv w)
   | .sext src w, [a] =>
     let a ← getBv src a; return (s!"@BitVec.signExtend {src} {w} {a}", .bv w)
@@ -351,6 +353,9 @@ def pureValue (op : PureOp) (args : List Nat) : M (String × Ty) := do
     let m ← getMem m; let p ← getPtr p; return (s!"@SeaBed.Mem.isModified {m} {p}", .bool)
   | .resetModified, [m, p] =>
     let m ← getMem m; let p ← getPtr p; return (s!"@SeaBed.Mem.resetModified {m} {p}", .mem)
+  | .memConst, _ | .kmemConst _, _ =>
+    fail "sea.mem.const (the passive printer covers memories from sea.mem.nondet)"
+  | .shadowKey, _ => fail "sea.shadow.key (the passive printer covers byte data memories)"
   | _, _ => fail s!"{reprStr op} with {args.length} operands"
 
 /-- What the value of an op with an effect is: a value, or a pointer
@@ -415,6 +420,9 @@ def effValue (op : EffOp) (args : List Nat) (t : String) : M EffRes := do
   | .memhavoc site tracked, [m, p, n] =>
     let m ← getMem m; let p ← getPtr p; let n ← get64 false n
     return .val s!"@SeaBed.Passive.memhavoc o {site} {m} {p} {n} {boolText tracked}" .mem
+  | .kmemNondet .., _ | .kload .., _ | .kstore .., _ | .kmemset .., _ | .kmemmove .., _
+  | .kmemhavoc .., _ =>
+    fail "a keyed, shadow or key-indexed memory (the passive printer covers byte data memories)"
   | _, _ => fail s!"{reprStr op} with {args.length} operands"
 
 /-- The guard of an op with an effect, as `EffOp.guard` without the

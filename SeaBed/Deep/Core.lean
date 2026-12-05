@@ -4,6 +4,8 @@
 import SeaBed.Shallow.Ops
 import SeaBed.Shallow.MemOps
 import SeaBed.Shallow.Loop
+import SeaBed.Shallow.KMem
+import SeaBed.Deep.Syntax
 import SeaBed.Deep.Trace
 
 /-!
@@ -64,6 +66,11 @@ inductive Val where
   /-- No value: a slot that nothing has written. Every operand test
   fails on it, so reading it ends the run as `stuck`. -/
   | poison
+  /-- A memory of `c`-bit cells other than the data byte memory: a
+  keyed, shadow or key-indexed memory (`SeaBed.Shallow.KMem`). -/
+  | kmem (c : Nat) (m : KMem c)
+  /-- A `!sea.key<64>`. -/
+  | key (k : Key)
 
 /-- The default value is `poison`, so that a read of a slot that was
 never written, or of a slot out of range (`env[i]!`), is `stuck` and not
@@ -76,7 +83,9 @@ instance : Repr Val where
     | .bv w x => s!"Val.bv {w} {x.toNat}#{w}"
     | .ptr p => s!"Val.ptr {reprArg p}"
     | .mem _ => "Val.mem _"
-    | .poison => "Val.poison") n
+    | .poison => "Val.poison"
+    | .kmem c _ => s!"Val.kmem {c} _"
+    | .key k => s!"Val.key {reprArg k}") n
 
 /-- Equality of values that a program can hold as a constant (memories
 are never equal). -/
@@ -85,6 +94,7 @@ instance : BEq Val where
     | .bool a, .bool b => a == b
     | .bv w x, .bv w' y => w == w' && x.toNat == y.toNat
     | .ptr p, .ptr q => p == q
+    | .key k, .key k' => k == k'
     | _, _ => false
 
 /-- An environment: the value of each slot. -/
@@ -126,6 +136,15 @@ when `w = 1`, as the generator does where an `i1` meets a bit-vector op
   | .mem m => .ok m
   | _ => .error .stuck
 
+/-- The value as a memory of `c`-bit cells. -/
+@[inline] def getKMem (c : Nat) : Val → Except Outcome (KMem c)
+  | .kmem c' m => if h : c' = c then .ok (h ▸ m) else .error .stuck
+  | _ => .error .stuck
+
+@[inline] def getKey : Val → Except Outcome Key
+  | .key k => .ok k
+  | _ => .error .stuck
+
 /-- An integer constant of width `w` as a value: `i1` is a `Bool`, and
 the literal is written as the generator writes it (`bvLit`). -/
 def ofInt (w : Nat) (v : Int) : Val :=
@@ -140,6 +159,8 @@ def render (t : ObjTable) : Val → String
   | .ptr p => TraceValue.render t p
   | .mem _ => "<mem>"
   | .poison => "<poison>"
+  | .kmem .. => "<mem>"
+  | .key k => TraceValue.render t k
 
 end Val
 
@@ -200,6 +221,9 @@ def OvfK.eval {w : Nat} : OvfK → BitVec w → BitVec w → Bool
 /-- The kind of a value, for `sea.select`. -/
 inductive Kind where
   | bool | bv (w : Nat) | ptr | mem
+  /-- A memory of the form `f` (`Val.kmem f.cell`). -/
+  | kmem (f : MemForm)
+  | key
   deriving Repr, BEq
 
 /-- An op without an effect: its result is a function of its operands.
@@ -243,6 +267,13 @@ inductive PureOp where
   | ptrNe
   | isModified
   | resetModified
+  /-- `sea.mem.const %v` of a data byte memory (`Mem.const`). -/
+  | memConst
+  /-- `sea.mem.const %v [shadow]` of a memory of the form `f`
+  (`KMem.const`). -/
+  | kmemConst (f : MemForm)
+  /-- `sea.shadow.key %b, %o` (`Key.ofPtr`). -/
+  | shadowKey
   deriving Repr, BEq
 
 /-- A term `x * stride` of `sea.ptr.index`, `x` alone for stride 1, as
@@ -288,6 +319,14 @@ def PureOp.eval (op : PureOp) (args : List Val) : Except Outcome Val :=
     let x ← a.getMem
     let y ← b.getMem
     return .mem (if (← c.getBool) then x else y)
+  | .select (.kmem f), [c, a, b] => do
+    let x ← a.getKMem f.cell
+    let y ← b.getKMem f.cell
+    return .kmem f.cell (if (← c.getBool) then x else y)
+  | .select .key, [c, a, b] => do
+    let x ← a.getKey
+    let y ← b.getKey
+    return .key (if (← c.getBool) then x else y)
   | .zext src w, [a] => do return .bv w ((← a.getBv src).setWidth w)
   | .sext src w, [a] => do return .bv w ((← a.getBv src).signExtend w)
   | .truncBool src, [a] => do return .bool ((← a.getBv src).getLsbD 0)
@@ -317,6 +356,9 @@ def PureOp.eval (op : PureOp) (args : List Val) : Except Outcome Val :=
   | .ptrNe, [a, b] => do return .bool ((← a.getPtr) != (← b.getPtr))
   | .isModified, [m, p] => do return .bool ((← m.getMem).isModified (← p.getPtr))
   | .resetModified, [m, p] => do return .mem ((← m.getMem).resetModified (← p.getPtr))
+  | .memConst, [v] => do return .mem (Mem.const (← v.getBv 8))
+  | .kmemConst f, [v] => do return .kmem f.cell (KMem.const (← v.getBv f.cell))
+  | .shadowKey, [b, o] => do return .key (Key.ofPtr (← b.getPtr) (← o.getBv 65))
   | _, _ => throw .stuck
 
 /-! ## Ops with an effect -/
@@ -363,12 +405,52 @@ inductive EffOp where
   | memNondetAt (c : Ctx) (site : Nat)
   /-- `sea.memhavoc` read at the context `c`. -/
   | memhavocAt (c : Ctx) (site : Nat) (tracked : Bool)
+  /-- `sea.mem.nondet` of a memory of the form `f`, at its own context
+  if it has one. -/
+  | kmemNondet (f : MemForm) (site : Nat) (c : Option Ctx)
+  /-- `sea.load` of `n` cells of a memory of the form `f`, as an integer. -/
+  | kload (f : MemForm) (n : Nat)
+  /-- `sea.store` of `n` cells of an integer. -/
+  | kstore (f : MemForm) (n : Nat)
+  | kmemset (f : MemForm)
+  | kmemmove (f : MemForm)
+  | kmemhavoc (f : MemForm) (site : Nat) (c : Option Ctx)
   deriving Repr, BEq
 
 /-- Whether the op is a site with a context of its own (`nondetAt`, ...). -/
 def EffOp.ownCtx : EffOp → Bool
   | .nondetAt .. | .nondetBoolAt .. | .memNondetAt .. | .memhavocAt .. => true
+  | .kmemNondet _ _ c | .kmemhavoc _ _ c => c.isSome
   | _ => false
+
+namespace MemForm
+
+/-- The address of an access: a key for a key-indexed memory, else a
+pointer, `shadow` or `data` as the role says. -/
+@[inline] def addr (f : MemForm) (v : Val) : Except Outcome KAddr :=
+  if f.keyIdx then KAddr.key <$> v.getKey
+  else if f.shadow then KAddr.shadow <$> v.getPtr
+  else KAddr.data <$> v.getPtr
+
+/-- The length of a range op as a number: an index-width integer, 64
+bits for a pointer index (`Val.getU64`), 129 for a key. -/
+@[inline] def len (f : MemForm) (v : Val) : Except Outcome Nat :=
+  if f.keyIdx then BitVec.toNat <$> v.getBv 129 else BitVec.toNat <$> v.getU64
+
+/-- The cell a memset writes from its value: a keyed memory repeats the
+byte across the cell (`APInt::getSplat`, I:1871-1877 at sea-mlir
+ad732ed), the exact layout's value is the cell. -/
+@[inline] def memsetCell (f : MemForm) (v : Val) : Except Outcome (BitVec f.cell) :=
+  if f.keyed then (fun b => (BitVec.replicate (f.cell / 8) b).setWidth f.cell) <$> v.getBv 8
+  else v.getBv f.cell
+
+/-- Run `x` at the op's own context `c`, if it has one. -/
+@[inline] def atCtx? (c : Option Ctx) (x : Sea α) : Sea α :=
+  match c with
+  | some c => Sea.atCtx c x
+  | none => x
+
+end MemForm
 
 /-- Lift a result of an operand test into `Sea`. -/
 @[inline] def liftE (x : Except Outcome α) : Sea α := fun _ t =>
@@ -441,6 +523,34 @@ def EffOp.denote (op : EffOp) (args : List Val) (k : Val → Sea β) : Sea β :=
     let x ← Sea.atCtx c
       (Sea.memhavoc site (← liftE m.getMem) (← liftE p.getPtr) (← liftE n.getU64) tracked)
     k (.mem x)
+  | .kmemNondet f site c, [] => do
+    let x ← MemForm.atCtx? c (Sea.kmemNondet f.cell site); k (.kmem f.cell x)
+  | .kload f n, [m, p] => do
+    let x ← Sea.kload n (← liftE (m.getKMem f.cell)) (← liftE (f.addr p))
+    k (.bv (f.cell * n) x)
+  | .kstore f n, [m, p, v] => do
+    let m ← liftE (m.getKMem f.cell)
+    let a ← liftE (f.addr p)
+    let x ← Sea.kstore n m a (← liftE (v.getBv (f.cell * n)))
+    k (.kmem f.cell x)
+  | .kmemset f, [m, p, v, n] => do
+    let m ← liftE (m.getKMem f.cell)
+    let a ← liftE (f.addr p)
+    let v ← liftE (f.memsetCell v)
+    let x ← Sea.kmemset m a v (← liftE (f.len n))
+    k (.kmem f.cell x)
+  | .kmemmove f, [m, p, src, q, n] => do
+    let m ← liftE (m.getKMem f.cell)
+    let a ← liftE (f.addr p)
+    let src ← liftE (src.getKMem f.cell)
+    let b ← liftE (f.addr q)
+    let x ← Sea.kmemmove m a src b (← liftE (f.len n))
+    k (.kmem f.cell x)
+  | .kmemhavoc f site c, [m, p, n] => do
+    let m ← liftE (m.getKMem f.cell)
+    let a ← liftE (f.addr p)
+    let x ← MemForm.atCtx? c (Sea.kmemhavoc site m a (← liftE (f.len n)))
+    k (.kmem f.cell x)
   | _, _ => throw .stuck
 
 /-- The op's computation of its result. -/
@@ -475,6 +585,8 @@ def Kind.T : Kind → Type
   | .bv w => BitVec w
   | .ptr => Ptr
   | .mem => Mem
+  | .kmem f => KMem f.cell
+  | .key => Key
 
 /-- A tuple of the kinds `ks`, right-nested. -/
 def Kinds.T : List Kind → Type
@@ -493,6 +605,8 @@ def Kind.toVal : (k : Kind) → k.T → Val
   | .bv w, x => .bv w x
   | .ptr, p => .ptr p
   | .mem, m => .mem m
+  | .kmem f, m => .kmem f.cell m
+  | .key, k => .key k
 
 /-- A value of kind `k`, or `stuck`. -/
 def Kind.ofVal : (k : Kind) → Val → Except Outcome k.T
@@ -500,6 +614,8 @@ def Kind.ofVal : (k : Kind) → Val → Except Outcome k.T
   | .bv w, v => v.getBv w
   | .ptr, v => v.getPtr
   | .mem, v => v.getMem
+  | .kmem f, v => v.getKMem f.cell
+  | .key, v => v.getKey
 
 def Kinds.toVals : (ks : List Kind) → Kinds.T ks → List Val
   | [], _ => []

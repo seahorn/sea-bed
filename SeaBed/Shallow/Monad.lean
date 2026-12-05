@@ -231,8 +231,15 @@ a site and a context (`Ctx`); a loop-free program reads at the context
   program.
 * `cellAt c site obj off` is the byte at offset `off` of object `obj` in
   the memory made by `sea.mem.nondet [site]` at context `c`, sea-run's key
-  `<site>@<obj>+<off>` for `c = []` (I:1393-1421). This slice has exact
-  `i8` memories only, so a cell is a byte.
+  `<site>@<obj>+<off>` for `c = []` (I:1393-1421): the byte memories
+  `!sea.mem<!sea.ptr<64>, i8>` (`Mem`).
+* `wcellAt c site w obj off` is the `w`-bit cell at offset `off` of
+  object `obj` in a memory of `w`-bit cells made by `sea.mem.nondet
+  [site]` or havocked by `sea.memhavoc [site]` (`KMem`,
+  `SeaBed.Shallow.KMem`), with the same key. The offset is a number: a
+  shadow memory has offsets past 2^64 - 1. A site makes one memory, so
+  a program reads one of `cellAt` and `wcellAt` for it, and an input
+  file gives both from the same key (`Oracle.ofInputs`).
 
 The ops read through `Oracle.scalar` and `Oracle.cell`, the view at `[]`.
 A loop body runs on the oracle shifted by its iteration's context
@@ -249,6 +256,9 @@ structure Oracle where
   /-- The byte of a `sea.mem.nondet [site]` memory at a context, object and
   offset. -/
   cellAt : Ctx → Nat → ObjId → BitVec 64 → BitVec 8
+  /-- The `w`-bit cell of a `sea.mem.nondet [site]` or `sea.memhavoc
+  [site]` memory of `w`-bit cells at a context, object and offset. -/
+  wcellAt : Ctx → Nat → (w : Nat) → ObjId → Nat → BitVec w
 
 /-- The value of scalar site `site` at the current context (`[]` of this
 oracle's view). -/
@@ -257,16 +267,20 @@ def Oracle.scalar (o : Oracle) (site : Nat) (w : Nat) : BitVec w := o.scalarAt [
 /-- The cells of memory site `site` at the current context. -/
 def Oracle.cell (o : Oracle) (site : Nat) : ObjId → BitVec 64 → BitVec 8 := o.cellAt [] site
 
+/-- The `w`-bit cells of memory site `site` at the current context. -/
+def Oracle.wcell (o : Oracle) (site w : Nat) : ObjId → Nat → BitVec w := o.wcellAt [] site w
+
 /-- An oracle from its view at context `[]`: every context reads the same
-values. Used by examples, where only `[]` is read. -/
+values, and every cell of a memory other than the byte data memory
+(`wcellAt`) is 0. Used by examples, where only `[]` is read. -/
 def Oracle.ofFlat (scalar : Nat → (w : Nat) → BitVec w)
     (cell : Nat → ObjId → BitVec 64 → BitVec 8) : Oracle :=
-  ⟨fun _ => scalar, fun _ => cell⟩
+  ⟨fun _ => scalar, fun _ => cell, fun _ _ w _ _ => 0#w⟩
 
 /-- The oracle seen under context `d`: key `(c, site)` of the result is key
 `(d ++ c, site)` of `o`. -/
 def Oracle.shift (d : Ctx) (o : Oracle) : Oracle :=
-  ⟨fun c => o.scalarAt (d ++ c), fun c => o.cellAt (d ++ c)⟩
+  ⟨fun c => o.scalarAt (d ++ c), fun c => o.cellAt (d ++ c), fun c => o.wcellAt (d ++ c)⟩
 
 @[simp] theorem Oracle.shift_nil (o : Oracle) : o.shift [] = o := rfl
 
@@ -275,7 +289,7 @@ theorem Oracle.shift_shift (d e : Ctx) (o : Oracle) : (o.shift d).shift e = o.sh
 
 /-- The all-zero oracle: every nondet value and every memory cell is 0, at
 every context, as sea-run's `missing=zero` option gives them. -/
-def Oracle.zero : Oracle := ⟨fun _ _ w => 0#w, fun _ _ _ _ => 0⟩
+def Oracle.zero : Oracle := ⟨fun _ _ w => 0#w, fun _ _ _ _ => 0, fun _ _ w _ _ => 0#w⟩
 
 /-! ## The monad -/
 

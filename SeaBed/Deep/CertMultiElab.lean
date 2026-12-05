@@ -87,6 +87,9 @@ def kindE : SeaBed.Deep.Kind → Expr
   | .bv w => mkApp (mkConst ``SeaBed.Deep.Kind.bv) (mkRawNatLit w)
   | .ptr => mkConst ``SeaBed.Deep.Kind.ptr
   | .mem => mkConst ``SeaBed.Deep.Kind.mem
+  -- not reached: the state kinds of a loop, and programs with loops or
+  -- `KMem` ops are refused before (`certifyProg`, `effOpE`)
+  | .kmem _ | .key => mkConst ``SeaBed.Deep.Kind.mem
 
 def kindsE (ks : List SeaBed.Deep.Kind) : Expr := mkList (mkConst ``SeaBed.Deep.Kind) (ks.map kindE)
 

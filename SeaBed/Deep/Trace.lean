@@ -3,6 +3,7 @@
 
 import SeaBed.Shallow.Memory
 import SeaBed.Shallow.Loop
+import SeaBed.Shallow.KMem
 import SeaBed.Deep.Inputs
 
 /-!
@@ -129,6 +130,26 @@ instance : TraceValue (BitVec w) := ⟨fun _ v => toString v.toNat⟩
 
 /-- A pointer is printed as its token. -/
 instance : TraceValue Ptr := ⟨Ptr.seaRunToken⟩
+
+/-- sea-run's number of an object: its index in sea-run's object list,
+0 for null and `i` for the `i`-th object made in the run (`newObject`,
+I:1011-1028 at sea-mlir ad732ed; `sea.shadow.key` reads it into a key,
+I:2629-2645). sea-bed's table
+lists the objects newest first, in the order sea-run makes them, so the
+number is the count of objects up to and including this one. -/
+def ObjTable.seaRunIndex (t : ObjTable) (id : ObjId) : Option Nat :=
+  match id with
+  | .null => some 0
+  | _ => (t.objs.findIdx? (·.id == id)).map (t.objs.length - ·)
+
+/-- A key `!sea.key<64>` is printed as sea-run prints it, the unsigned
+decimal of `(obj << 65) | off` with sea-run's object number. A key of an
+object that is not in the table cannot arise in sea-run; it is printed
+with the suffix ` ?`. -/
+instance : TraceValue Key := ⟨fun t k =>
+  match t.seaRunIndex k.obj with
+  | some n => toString (n * 2 ^ 65 + k.off.toNat)
+  | none => s!"{k.off.toNat} ?"⟩
 
 /-! ## The trace monad -/
 

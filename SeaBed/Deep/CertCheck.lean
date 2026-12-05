@@ -109,11 +109,15 @@ private def predE : Sea.Pred → Expr
   | .ult => mkConst ``Sea.Pred.ult | .ule => mkConst ``Sea.Pred.ule
   | .ugt => mkConst ``Sea.Pred.ugt | .uge => mkConst ``Sea.Pred.uge
 
-private def kindE : Kind → Expr
-  | .bool => mkConst ``Kind.bool
-  | .bv w => mkApp (mkConst ``Kind.bv) (nat w)
-  | .ptr => mkConst ``Kind.ptr
-  | .mem => mkConst ``Kind.mem
+/-- Certificates cover the data byte memory only: keyed, shadow and
+key-indexed memories and keys have no term here. -/
+private def kindE : Kind → Except String Expr
+  | .bool => .ok (mkConst ``Kind.bool)
+  | .bv w => .ok (mkApp (mkConst ``Kind.bv) (nat w))
+  | .ptr => .ok (mkConst ``Kind.ptr)
+  | .mem => .ok (mkConst ``Kind.mem)
+  | .kmem _ => .error "a keyed, shadow or key-indexed memory"
+  | .key => .error "a shadow key"
 
 /-- The term of a constant: a `Bool` or a bit vector. -/
 def valE : Val → Except String Expr
@@ -122,6 +126,8 @@ def valE : Val → Except String Expr
   | .ptr _ => .error "a pointer constant"
   | .mem _ => .error "a memory constant"
   | .poison => .error "a poison constant"
+  | .kmem .. => .error "a memory constant"
+  | .key _ => .error "a key constant"
 
 def pureOpE : PureOp → Except String Expr
   | .const v => return mkApp (mkConst ``PureOp.const) (← valE v)
@@ -130,7 +136,7 @@ def pureOpE : PureOp → Except String Expr
   | .ovf k w => return mkApp2 (mkConst ``PureOp.ovf) (ovfKE k) (nat w)
   | .icmp p w => return mkApp2 (mkConst ``PureOp.icmp) (predE p) (nat w)
   | .boolCmp ne => return mkApp (mkConst ``PureOp.boolCmp) (boolE ne)
-  | .select k => return mkApp (mkConst ``PureOp.select) (kindE k)
+  | .select k => return mkApp (mkConst ``PureOp.select) (← kindE k)
   | .zext src w => return mkApp2 (mkConst ``PureOp.zext) (nat src) (nat w)
   | .sext src w => return mkApp2 (mkConst ``PureOp.sext) (nat src) (nat w)
   | .truncBool src => return mkApp (mkConst ``PureOp.truncBool) (nat src)
@@ -153,8 +159,14 @@ def pureOpE : PureOp → Except String Expr
   | .ptrNe => return mkConst ``PureOp.ptrNe
   | .isModified => return mkConst ``PureOp.isModified
   | .resetModified => return mkConst ``PureOp.resetModified
+  | .memConst | .kmemConst _ | .shadowKey =>
+    throw "sea.mem.const or sea.shadow.key (not covered by certificates)"
 
-def effOpE : EffOp → Expr
+def effOpE : EffOp → Except String Expr
+  | .kmemNondet .. | .kload .. | .kstore .. | .kmemset _ | .kmemmove _ | .kmemhavoc .. =>
+    throw "an access to a keyed, shadow or key-indexed memory (not covered by certificates)"
+  | op => .ok (effOpE' op)
+where effOpE' : EffOp → Expr
   | .nondet w site => mkApp2 (mkConst ``EffOp.nondet) (nat w) (nat site)
   | .nondetBool site => mkApp (mkConst ``EffOp.nondetBool) (nat site)
   | .assume => mkConst ``EffOp.assume
@@ -181,6 +193,9 @@ def effOpE : EffOp → Expr
   | .memNondetAt c site => mkApp2 (mkConst ``EffOp.memNondetAt) (ctxE c) (nat site)
   | .memhavocAt c site tracked =>
     mkApp3 (mkConst ``EffOp.memhavocAt) (ctxE c) (nat site) (boolE tracked)
+  -- not reached: `effOpE` refuses the `KMem` ops first (a term of another
+  -- op would only make the comparison fail)
+  | _ => mkConst ``EffOp.assume
 
 def optNatE : Option Nat → Expr
   | some d => mkApp2 (mkConst ``Option.some [u0]) natT (nat d)
@@ -191,7 +206,7 @@ def instrE' : Instr → Except String Expr
     let opE ← pureOpE op
     return mkApp5 (mkConst ``Instr.pure) (nat d) opE (listNatE args) (boolE tr) (mkStrLit loc)
   | .eff d op args tr loc =>
-    return mkApp5 (mkConst ``Instr.eff) (optNatE d) (effOpE op) (listNatE args) (boolE tr)
+    return mkApp5 (mkConst ``Instr.eff) (optNatE d) (← effOpE op) (listNatE args) (boolE tr)
       (mkStrLit loc)
 
 /-- The term of a terminator; a loop terminator has none (certificates

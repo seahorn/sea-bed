@@ -3,6 +3,7 @@
 
 import SeaBed.Deep.Gen
 import SeaBed.Deep.Denote
+import SeaBed.Deep.Roles
 
 /-!
 # From the syntax to the core: resolve and check
@@ -163,7 +164,11 @@ def decodeOp (op : Op) : GenM Decoded := do
     | .int 1 => return .pure (.select .bool)
     | .int w => return .pure (.select (.bv w))
     | .ptr _ => return .pure (.select .ptr)
-    | .mem .. => return .pure (.select .mem)
+    | .key _ => return .pure (.select .key)
+    | .mem .. =>
+      match rty.memForm with
+      | .ok (some f) => return .pure (.select (.kmem f))
+      | _ => return .pure (.select .mem)
     | t => problem s!"sea.select of {t}"; return .none
   | "sea.zext" | "sea.sext" =>
     let w ← intWidth rty name
@@ -253,8 +258,24 @@ def decodeOp (op : Op) : GenM Decoded := do
   | "sea.malloc" => checkU64 (o 0); noObjCtx op; return .eff (.malloc (← siteOf op))
   | "sea.mem.nondet" =>
     let s ← siteOf op
-    return .eff (match ← ctxOf op with | some c => .memNondetAt c s | none => .memNondet s)
+    let c ← ctxOf op
+    match rty.memForm with
+    | .ok (some f) =>
+      if f.keyIdx then problem keyedInputs
+      return .eff (.kmemNondet f s c)
+    | _ => return .eff (match c with | some c => .memNondetAt c s | none => .memNondet s)
+  | "sea.mem.const" =>
+    match rty.memForm with
+    | .ok (some f) => return .pure (.kmemConst f)
+    | .ok none => return .pure .memConst
+    | .error m => problem s!"unsupported memory: {m}"; return .none
+  | "sea.shadow.key" =>
+    if rty != .key 64 then problem s!"sea.shadow.key of {rty}"
+    return .pure .shadowKey
   | "sea.load" =>
+    if let some f ← memFormOf (o 0) then
+      let some n ← kAccessCells f rty | return .none
+      return .eff (.kload f n)
     match rty with
     | .ptr 64 => return .eff .loadPtr
     | .int w =>
@@ -264,6 +285,10 @@ def decodeOp (op : Op) : GenM Decoded := do
   | "sea.store" =>
     needInplace op
     let tr := op.hasAttr "tracked"
+    if let some f ← memFormOf (o 0) then
+      noKTracked op
+      let some n ← kAccessCells f (← tyOf (o 2)) | return .none
+      return .eff (.kstore f n)
     match ← tyOf (o 2) with
     | .ptr 64 => return .eff (.storePtr tr)
     | .int w =>
@@ -272,22 +297,40 @@ def decodeOp (op : Op) : GenM Decoded := do
     | t => problem s!"sea.store of {t}"; return .none
   | "sea.memset" =>
     needInplace op
+    if let some f ← memFormOf (o 0) then
+      noKTracked op
+      return .eff (.kmemset f)
     if (← tyOf (o 2)) != .int 8 then problem "sea.memset of a non-i8 value"
     checkU64 (o 3)
     return .eff (.memset (op.hasAttr "tracked"))
   | "sea.memmove" =>
     needInplace op
+    if let some f ← memFormOf (o 0) then
+      noKTracked op
+      return .eff (.kmemmove f)
     checkU64 (o 4)
     return .eff (.memmove (op.hasAttr "tracked"))
   | "sea.memhavoc" =>
     needInplace op
-    checkU64 (o 2)
     let s ← siteOf op
+    let c ← ctxOf op
+    if let some f ← memFormOf (o 0) then
+      noKTracked op
+      if f.keyIdx then problem keyedInputs
+      return .eff (.kmemhavoc f s c)
+    checkU64 (o 2)
     let tr := op.hasAttr "tracked"
-    return .eff (match ← ctxOf op with | some c => .memhavocAt c s tr | none => .memhavoc s tr)
-  | "sea.mem.is_modified" => return .pure .isModified
+    return .eff (match c with | some c => .memhavocAt c s tr | none => .memhavoc s tr)
+  | "sea.mem.is_modified" =>
+    if let some _ ← memFormOf (o 0) then
+      noKTrackedOp name
+      return .none
+    return .pure .isModified
   | "sea.mem.reset_modified" =>
     needInplace op
+    if let some _ ← memFormOf (o 0) then
+      noKTrackedOp name
+      return .none
     return .pure .resetModified
   | _ =>
     problem s!"unsupported op {name}"
@@ -317,12 +360,26 @@ instance : ToString TyP where
 def boolTy : Ty := .int 1
 def ptrTy : Ty := .ptr 64
 def memTy : Ty := .mem (.ptr 64) (.int 8) ""
+def keyTy : Ty := .key 64
 
 def Kind.ty : Kind → Ty
   | .bool => boolTy
   | .bv w => .int w
   | .ptr => ptrTy
   | .mem => memTy
+  | .kmem f => f.ty
+  | .key => keyTy
+
+/-- The type of the address of an access to a memory of the form `f`. -/
+def MemForm.addrTy (f : MemForm) : Ty := if f.keyIdx then keyTy else ptrTy
+
+/-- The type of a range op's length on a memory of the form `f`: the
+index width (sea-mlir's `verifyAccess`). -/
+def MemForm.lenTy (f : MemForm) : Ty := .int (if f.keyIdx then 129 else 64)
+
+/-- The type of a memset's value: one index unit (sea-mlir's
+`getUnitType`), a byte on a keyed memory, the cell on the exact layout. -/
+def MemForm.unitTy (f : MemForm) : Ty := .int (if f.keyed then 8 else f.cell)
 
 /-- The types of a pure op's operands and of its result: those its
 `PureOp.eval` tests. -/
@@ -353,6 +410,9 @@ def PureOp.sig : PureOp → List TyP × Ty
   | .ptrEq | .ptrNe => ([.is ptrTy, .is ptrTy], boolTy)
   | .isModified => ([.is memTy, .is ptrTy], boolTy)
   | .resetModified => ([.is memTy, .is ptrTy], memTy)
+  | .memConst => ([.is (.int 8)], memTy)
+  | .kmemConst f => ([.is (.int f.cell)], f.ty)
+  | .shadowKey => ([.is ptrTy, .is (.int 65)], keyTy)
 
 /-- The types of an op's operands and of its results (none or one):
 those its `EffOp.denote` tests. -/
@@ -379,6 +439,12 @@ def EffOp.sig : EffOp → List TyP × List Ty
   | .nondetBoolAt _ _ => ([], [boolTy])
   | .memNondetAt _ _ => ([], [memTy])
   | .memhavocAt _ _ _ => ([.is memTy, .is ptrTy, .upTo64], [memTy])
+  | .kmemNondet f _ _ => ([], [f.ty])
+  | .kload f n => ([.is f.ty, .is f.addrTy], [.int (f.cell * n)])
+  | .kstore f n => ([.is f.ty, .is f.addrTy, .is (.int (f.cell * n))], [f.ty])
+  | .kmemset f => ([.is f.ty, .is f.addrTy, .is f.unitTy, .is f.lenTy], [f.ty])
+  | .kmemmove f => ([.is f.ty, .is f.addrTy, .is f.ty, .is f.addrTy, .is f.lenTy], [f.ty])
+  | .kmemhavoc f _ _ => ([.is f.ty, .is f.addrTy, .is f.lenTy], [f.ty])
 
 /-- Check that the operands and results of `op` have the types `ps` and
 `rs`. -/
@@ -411,7 +477,11 @@ def tyKind : Ty → Option Kind
   | .int 1 => some .bool
   | .int w => some (.bv w)
   | .ptr 64 => some .ptr
-  | .mem (.ptr 64) (.int 8) "" => some .mem
+  | .key 64 => some .key
+  | t@(.mem ..) => match t.memForm with
+    | .ok none => some .mem
+    | .ok (some f) => some (.kmem f)
+    | .error _ => none
   | _ => none
 
 /-- A summary block of a `sea.loop`, resolved (`SumRegion`): its values
@@ -450,8 +520,10 @@ structure CheckResult where
 
 /-- Resolve and check a program (see the module docstring). -/
 def checkProgram (p : Program) : CheckResult := Id.run do
+  let (p, roleProblems) := markShadow p
   let flat := flatten p
   let act : GenM (Option Prog × Nat) := do
+    for m in roleProblems do problem m
     for m in flat.problems do problem m
     let mut infos : Std.HashMap String BlockInfo := {}
     for r in flat.regions do
@@ -575,7 +647,7 @@ def checkProgram (p : Program) : CheckResult := Id.run do
     -- the values a trace logs: integers first, then pointers (sea-run's
     -- `bindArgs`)
     let intsThenPtrs (xs : Array (String × ((String × Ty) × String))) : Array (String × String) :=
-      (xs.filter (fun (_, ((_, t), _)) => t matches .int _) ++
+      (xs.filter (fun (_, ((_, t), _)) => (t matches .int _) || (t matches .key _)) ++
         xs.filter (fun (_, ((_, t), _)) => t matches .ptr _)).map fun (v, (_, l)) => (v, l)
     let mut blocks : Array CBlock := #[]
     for r in flat.regions do
@@ -619,7 +691,7 @@ def checkProgram (p : Program) : CheckResult := Id.run do
         -- `sea.loop.next`), not on entry to the block
         let args := b.args.zip (b.argLocs.map locText)
         let obs ← if headOf.contains b.label then pure #[] else
-          (args.filter (fun ((_, t), _) => t matches .int _) ++
+          (args.filter (fun ((_, t), _) => (t matches .int _) || (t matches .key _)) ++
             args.filter (fun ((_, t), _) => t matches .ptr _)).mapM fun ((n, _), l) => do
               return (← sl n, l)
         let term := b.ops.back?.getD default
@@ -659,7 +731,8 @@ def checkProgram (p : Program) : CheckResult := Id.run do
               | none => pure ()
             let obs := intsThenPtrs (st.zip (ha.extract 0 lp.nIter)) ++
               ((ins.zip (ha.extract lp.nIter ha.size)).filter (fun (_, ((_, t), _)) =>
-                (t matches .int _) || (t matches .ptr _))).map fun (v, (_, l)) => (v, l)
+                (t matches .int _) || (t matches .key _) || (t matches .ptr _))).map
+                  fun (v, (_, l)) => (v, l)
             pure (.loop (← st.toList.mapM sl) (← ins.toList.mapM sl) (← st.toList.mapM kindOf)
               (← ins.toList.mapM kindOf) exitK (← idx lp.head) (← lp.exits.toList.mapM idx)
               (← obs.toList.mapM fun (v, l) => return (← sl v, l)) (sums[k]?.join))

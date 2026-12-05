@@ -3,6 +3,7 @@
 
 import SeaBed.Deep.Syntax
 import SeaBed.Deep.Regions
+import SeaBed.Deep.Roles
 import SeaBed.Shallow.Monad
 import Std.Data.HashMap
 import Std.Data.HashSet
@@ -66,10 +67,13 @@ compare with.
 
 `iN` is `BitVec N`, except `i1`, which is `Bool` (the conditions of
 `sea.assume`, `sea.assert`, `sea.cond_br` and `sea.select`, as in
-`SeaBed.Examples`). `!sea.ptr<64>` is `Ptr` and
-`!sea.mem<!sea.ptr<64>, i8>` is `Mem`. Any other type, and any op the
-generator does not know, makes the program unsupported; the generator
-then reports every such op and emits nothing.
+`SeaBed.Examples`). `!sea.ptr<64>` is `Ptr`,
+`!sea.mem<!sea.ptr<64>, i8>` is `Mem`, `!sea.key<64>` is `Key`, and a
+keyed, shadow or key-indexed memory of `iC` cells is `KMem C`
+(`SeaBed.Shallow.KMem`; the shadow role comes from `markShadow`,
+`SeaBed.Deep.Roles`). Any other type, and any op the generator does not
+know, makes the program unsupported; the generator then reports every
+such op and emits nothing.
 -/
 
 namespace SeaBed.Deep
@@ -90,8 +94,22 @@ def leanTy : Ty → Option String
   | .int 1 => some "Bool"
   | .int w => some s!"BitVec {w}"
   | .ptr 64 => some "Ptr"
-  | .mem (.ptr 64) (.int 8) "" => some "Mem"
+  | .key 64 => some "Key"
+  | t@(.mem ..) => match t.memForm with
+    | .ok none => some "Mem"
+    | .ok (some f) => some s!"(KMem {f.cell})"
+    | .error _ => none
   | _ => none
+
+/-- Whether a Lean type of `leanTy` is a memory, which a trace does not
+log. -/
+def isMemLeanTy (t : String) : Bool := t == "Mem" || t.startsWith "(KMem "
+
+/-- The address of an access to a memory of the form `f` as a Lean
+term (`KAddr`). -/
+def kaddrLit (f : MemForm) (a : String) : String :=
+  if f.keyIdx then s!"(KAddr.key {a})" else if f.shadow then s!"(KAddr.shadow {a})"
+  else s!"(KAddr.data {a})"
 
 /-! ## Statements -/
 
@@ -276,6 +294,48 @@ def noObjCtx (op : Op) : GenM Unit := do
   if op.hasAttr "ctx" then
     problem s!"{op.name} with a ctx (sea-run names its object by site and context; sea-bed's objects have no context)"
 
+/-- The form of a memory operand that sea-bed reads as a `KMem`, or none
+for the data byte memory (`Mem`); a problem for any other type. -/
+def memFormOf (v : String) : GenM (Option MemForm) := do
+  match (← tyOf v).memForm with
+  | .ok f => return f
+  | .error m => problem s!"unsupported memory %{v}: {m}"; return none
+
+/-- The number of cells of a load or store of a value of type `t` from a
+memory of the form `f`: a positive multiple of the cell width, one cell
+on a keyed memory (sea-mlir's `verifyCellValue`,
+lib/Dialect/Sea/SeaOps.cpp:1010-1027 at ad732ed). A pointer value is
+refused: `KMem` holds integer cells (`SeaBed.Shallow.KMem`). -/
+def kAccessCells (f : MemForm) (t : Ty) : GenM (Option Nat) := do
+  match t with
+  | .int w =>
+    if w == 0 || w % f.cell != 0 || (f.keyed && w != f.cell) then
+      problem s!"an access of i{w} to a memory of i{f.cell} cells{if f.keyed then " (keyed: one cell)" else ""}"
+      return none
+    return some (w / f.cell)
+  | .ptr _ =>
+    problem s!"a pointer in a memory of type {f.ty} (sea-bed models integer cells only there)"
+    return none
+  | t => problem s!"an access of {t} to a memory of type {f.ty}"; return none
+
+/-- Modification tracking of a keyed, shadow or key-indexed memory is not
+modelled (sea-mlir refuses it of a shadow memory in sea-lower-shadow,
+`shadow.tracked`). -/
+def noKTracked (op : Op) : GenM Unit := do
+  if op.hasAttr "tracked" then
+    problem s!"{op.name} tracked on a keyed, shadow or key-indexed memory (modification tracking is not modelled there)"
+
+/-- `sea.mem.is_modified` or `sea.mem.reset_modified` of a keyed, shadow
+or key-indexed memory (see `noKTracked`). -/
+def noKTrackedOp (name : String) : GenM Unit :=
+  problem s!"{name} of a keyed, shadow or key-indexed memory (modification tracking is not modelled there)"
+
+/-- A `sea.mem.nondet` or `sea.memhavoc` of a key-indexed memory: sea-run
+keys its inputs by the 129-bit key, which holds sea-run's object number,
+not the object's name, and sea-bed's oracle is keyed by names. -/
+def keyedInputs : String :=
+  "sea.mem.nondet or sea.memhavoc of a key-indexed memory (sea-run keys its inputs by the key's integer, with its object number; not modelled)"
+
 /-- The statement of one non-terminator op. -/
 def opStmt (op : Op) : GenM Stmt := do
   let a (i : Nat) : String := valName (op.operands[i]?.getD "?")
@@ -394,8 +454,23 @@ def opStmt (op : Op) : GenM Stmt := do
     noObjCtx op; return .bind x lty s!"Sea.alloca {← asU64 (o 0)} {← siteOf op}"
   | "sea.malloc" =>
     noObjCtx op; return .bind x lty s!"Sea.malloc {← asU64 (o 0)} {← siteOf op}"
-  | "sea.mem.nondet" => return .bind x lty (← atOwnCtx op s!"Sea.memNondet {← siteOf op}")
+  | "sea.mem.nondet" =>
+    if let .ok (some f) := rty.memForm then
+      if f.keyIdx then problem keyedInputs
+      return .bind x lty (← atOwnCtx op s!"Sea.kmemNondet {f.cell} {← siteOf op}")
+    return .bind x lty (← atOwnCtx op s!"Sea.memNondet {← siteOf op}")
+  | "sea.mem.const" =>
+    match rty.memForm with
+    | .ok (some _) => return .pure x lty s!"KMem.const {a 0}"
+    | .ok none => return .pure x lty s!"Mem.const {a 0}"
+    | .error m => problem s!"unsupported memory: {m}"; return .eff ""
+  | "sea.shadow.key" =>
+    if rty != .key 64 then problem s!"sea.shadow.key of {rty}"
+    return .pure x lty s!"Key.ofPtr {a 0} {a 1}"
   | "sea.load" =>
+    if let some f ← memFormOf (o 0) then
+      let some n ← kAccessCells f rty | return .eff ""
+      return .bind x lty s!"Sea.kload {n} {a 0} {kaddrLit f (a 1)}"
     match rty with
     | .ptr 64 => return .bind x lty s!"Sea.loadPtr {a 0} {a 1}"
     | .int w =>
@@ -404,6 +479,10 @@ def opStmt (op : Op) : GenM Stmt := do
     | t => problem s!"sea.load of {t}"; return .eff ""
   | "sea.store" =>
     needInplace op
+    if let some f ← memFormOf (o 0) then
+      noKTracked op
+      let some n ← kAccessCells f (← tyOf (o 2)) | return .eff ""
+      return .bind x lty s!"Sea.kstore {n} {a 0} {kaddrLit f (a 1)} {a 2}"
     let st ← match ← tyOf (o 2) with
       | .ptr 64 => pure s!"Sea.storePtr {a 0} {a 1} {a 2}"
       | .int w => do
@@ -415,18 +494,34 @@ def opStmt (op : Op) : GenM Stmt := do
     return .bind x lty st
   | "sea.memset" =>
     needInplace op
+    if let some f ← memFormOf (o 0) then
+      noKTracked op
+      let v := if f.keyed then s!"((BitVec.replicate {f.cell / 8} {a 2}).setWidth {f.cell})" else a 2
+      return .bind x lty s!"Sea.kmemset {a 0} {kaddrLit f (a 1)} {v} {a 3}.toNat"
     if (← tyOf (o 2)) != .int 8 then problem "sea.memset of a non-i8 value"
     return .bind x lty s!"Sea.memset {a 0} {a 1} {a 2} {← asU64 (o 3)}{trackedArg op}"
   | "sea.memmove" =>
     needInplace op
+    if let some f ← memFormOf (o 0) then
+      noKTracked op
+      return .bind x lty
+        s!"Sea.kmemmove {a 0} {kaddrLit f (a 1)} {a 2} {kaddrLit f (a 3)} {a 4}.toNat"
     return .bind x lty s!"Sea.memmove {a 0} {a 1} {a 2} {a 3} {← asU64 (o 4)}{trackedArg op}"
   | "sea.memhavoc" =>
     needInplace op
+    if let some f ← memFormOf (o 0) then
+      noKTracked op
+      if f.keyIdx then problem keyedInputs
+      return .bind x lty
+        (← atOwnCtx op s!"Sea.kmemhavoc {← siteOf op} {a 0} {kaddrLit f (a 1)} {a 2}.toNat")
     return .bind x lty
       (← atOwnCtx op s!"Sea.memhavoc {← siteOf op} {a 0} {a 1} {← asU64 (o 2)}{trackedArg op}")
-  | "sea.mem.is_modified" => return .pure x lty s!"{a 0}.isModified {a 1}"
+  | "sea.mem.is_modified" =>
+    if let some _ ← memFormOf (o 0) then noKTrackedOp name
+    return .pure x lty s!"{a 0}.isModified {a 1}"
   | "sea.mem.reset_modified" =>
     needInplace op
+    if let some _ ← memFormOf (o 0) then noKTrackedOp name
     return .pure x lty s!"{a 0}.resetModified {a 1}"
   | _ =>
     problem s!"unsupported op {name}"
@@ -587,9 +682,9 @@ effect records its location, and logs its value unless it is a memory
 plain program. A value that is not logged this way makes the traces of
 a run differ in length, which the conformance driver reports. -/
 def Stmt.traced (loc : String) : Stmt → Stmt
-  | .pure x t e => if t == "Mem" then .pure x t e else .bind x t s!"Sea.val {repr loc} ({e})"
+  | .pure x t e => if isMemLeanTy t then .pure x t e else .bind x t s!"Sea.val {repr loc} ({e})"
   | .bind x t e =>
-    let f := if t == "Mem" then "Sea.step" else "Sea.traced"
+    let f := if isMemLeanTy t then "Sea.step" else "Sea.traced"
     .bind x t s!"{f} {repr loc} ({e})"
   | .eff e => .eff s!"Sea.step {repr loc} ({e})"
   | .assume c => .eff s!"Sea.step {repr loc} (Sea.assume {c})"
@@ -906,12 +1001,14 @@ as sea-run does, which ignores summaries. The generator writes Lean,
 not `sea.loop` source, so there is nothing to round-trip. -/
 def genProgram (p : Program) (modName : String) (trace : Bool := false) (split : Nat := 0)
     (tailClosure : Bool := false) (loopFuel : Nat := 1000000) : GenResult := Id.run do
+  let (p, roleProblems) := markShadow p
   let flat := flatten p
   let hasLoops := !flat.loops.isEmpty
   -- a site with a context of its own reads under `Sea.atCtx`
   let hasCtx := flat.regions.any fun r => r.blocks.any fun b => b.ops.any (·.hasAttr "ctx")
   let fuelArgs : Array String := if hasLoops then #["fuel"] else #[]
   let act : GenM (Option String × Nat × Nat) := do
+    for m in roleProblems do problem m
     for m in flat.problems do problem m
     let mut infos : Std.HashMap String BlockInfo := {}
     for r in flat.regions do
@@ -1009,7 +1106,7 @@ def genProgram (p : Program) (modName : String) (trace : Bool := false) (split :
         if trace && !headOf.contains b.label then
           -- sea-run binds the integer arguments first, then the pointers
           let args := b.args.zip (b.argLocs.map locText)
-          for ((n, _), l) in args.filter (fun ((_, t), _) => t matches .int _) ++
+          for ((n, _), l) in args.filter (fun ((_, t), _) => (t matches .int _) || (t matches .key _)) ++
               args.filter (fun ((_, t), _) => t matches .ptr _) do
             ss := ss.push (.observe l (valName n))
             vs := vs.push (#[n], #[])
@@ -1078,7 +1175,7 @@ def genProgram (p : Program) (modName : String) (trace : Bool := false) (split :
       let st := (lp.op.operands.extract 0 lp.nIter).zip (ha.extract 0 lp.nIter)
       let ins := (lp.op.operands.extract lp.nIter lp.op.operands.size).zip
         (ha.extract lp.nIter ha.size)
-      let isInt := fun (((_, t), _) : (String × Ty) × String) => t matches .int _
+      let isInt := fun (((_, t), _) : (String × Ty) × String) => (t matches .int _) || (t matches .key _)
       let isPtr := fun (((_, t), _) : (String × Ty) × String) => t matches .ptr _
       return (st.filter (isInt ·.2) ++ st.filter (isPtr ·.2) ++
         ins.filter (fun (_, a) => isInt a || isPtr a)).map fun (v, (_, l)) => (v, l)
@@ -1086,7 +1183,7 @@ def genProgram (p : Program) (modName : String) (trace : Bool := false) (split :
     -- integers, then its pointers
     let nextObs (k : Nat) (vs : Array String) : Array (String × String) :=
       let st := vs.zip ((headArgs k).extract 0 (flat.loops[k]!).nIter)
-      (st.filter (fun (_, ((_, t), _)) => t matches .int _) ++
+      (st.filter (fun (_, ((_, t), _)) => (t matches .int _) || (t matches .key _)) ++
         st.filter (fun (_, ((_, t), _)) => t matches .ptr _)).map fun (v, (_, l)) => (v, l)
     let observeLines (ind : String) (obs : Array (String × String)) : String :=
       String.join (obs.toList.map fun (v, l) => s!"Sea.observe {repr l} {valName v}\n{ind}")

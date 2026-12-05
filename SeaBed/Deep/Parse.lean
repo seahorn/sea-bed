@@ -207,6 +207,9 @@ partial def ty : P Ty := do
     if name == "sea.ptr" then
       expect "<"; let w ← nat; expect ">"
       return .ptr w
+    if name == "sea.key" then
+      expect "<"; let w ← nat; expect ">"
+      return .key w
     if name == "sea.mem" then
       expect "<"
       let i ← ty
