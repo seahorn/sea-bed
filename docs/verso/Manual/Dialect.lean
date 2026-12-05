@@ -198,7 +198,13 @@ effect on the state, the status, the nondet inputs or the run's location,
 so the checker drops them once their operands are known values. Their
 output is not compared with `sea-run`'s (a known gap in the conformance
 harness, not semantics). Inside a `sea.loop` summary region they are
-refused, as `sea-mlir` refuses them there.
+refused, as `sea-mlir` refuses them there. The attribute-level print
+verifier rules of `sea-mlir` (a non-empty tag, weak versus strong
+exclusivity, value names need types, format names, struct-leaf operands,
+the operand shape of `sea.print.mem` and the match of its address and
+memory, a hexdump needs `i8`, the operand type classes) are not checked
+by sea-bed: `sea-mlir` rejects such files before any run, and sea-bed
+drops the op.
 
 Types are left out with them: `!sea.addr`, pointers and keys of other
 widths, memories with a word layout (`aligned`, `unaligned`) or with other

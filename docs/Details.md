@@ -127,7 +127,8 @@ memory-safety violations are outcomes, not assumptions.
   (no effect on the state, status, inputs or run location); the generator
   and the checker drop them after checking that their operands are
   defined, and the conformance harness does not compare their output (a
-  known gap, not semantics).
+  known gap, not semantics). sea-run counts each print as a step, so
+  `--max-steps` can cut a run with prints sooner (not a semantic outcome).
 - `SeaBed/Shallow/KMem.lean`: the memories other than the byte data
   memory, as one value type `KMem c` of `c`-bit cells keyed by object
   and offset, and their accesses, after sea-run at sea-mlir ad732ed:

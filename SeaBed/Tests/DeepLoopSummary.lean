@@ -212,6 +212,15 @@ def refused (text msg : String) : Bool :=
       \"sea.assert\"(%s0) : (i1) -> ()
       \"sea.yield\"(%s0) : (i1) -> ()" ++ ", {\n    }"))
   "sea.assert not allowed in a sea.loop summary (inv) of loop 0: an op with effects"
+-- a print op, weak or strong, is an op with effects too
+#guard refused (loopWith (region "%a0: i32" "      \"sea.print.mem\"() <{addr = \"p\", mem = \"m\", tag = \"w\", type = i8}> : () -> ()
+      %s0 = \"sea.const\"() <{value = true}> : () -> i1
+      \"sea.yield\"(%s0) : (i1) -> ()" ++ ", {\n    }"))
+  "sea.print.mem not allowed in a sea.loop summary (inv) of loop 0: an op with effects"
+#guard refused (loopWith (region "%a0: i32" "      \"sea.print\"() <{tag = \"w\"}> : () -> ()
+      %s0 = \"sea.const\"() <{value = true}> : () -> i1
+      \"sea.yield\"(%s0) : (i1) -> ()" ++ ", {\n    }"))
+  "sea.print not allowed in a sea.loop summary (inv) of loop 0: an op with effects"
 #guard refused (loopWith (region "%a0: i32" "      %s0 = \"sea.add\"(%a0, %a0) <{nsw}> : (i32, i32) -> i32
       %s1 = \"sea.icmp\"(%a0, %s0) <{predicate = 7 : i64}> : (i32, i32) -> i1
       \"sea.yield\"(%s1) : (i1) -> ()" ++ ", {\n    }"))

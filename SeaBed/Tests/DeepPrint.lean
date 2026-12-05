@@ -5,6 +5,7 @@ import SeaBed.Deep.Parse
 import SeaBed.Deep.Check
 import SeaBed.Deep.Inputs
 import SeaBed.Deep.Denote
+import SeaBed.Deep.Gen
 
 /-!
 # The print ops are no-ops
@@ -22,7 +23,8 @@ program is the same text without the print lines.
 
 The statuses and values below are those of `sea-run --missing=zero
 --trace` on the printed text, with and without `--input-file` `0=5`;
-a print of an undefined operand is refused.
+a print of an undefined operand is refused, as is a print with results,
+regions or successors, or a scope or end with an operand.
 -/
 
 namespace SeaBed.Tests.DeepPrint
@@ -77,6 +79,30 @@ def runOf (text : String) (o : Oracle) : Option (Array String × String) :=
     (l.values.map fun s => " = ".intercalate ((s.splitOn " = ").drop 1),
      match r with | .ok _ => "halted" | .error e => e.seaRunStatus)
 
+/-- The values with their locations, the location of the last step, and
+the status of a run. -/
+def traceOf (text : String) (o : Oracle) : Option (Array String × String × String) :=
+  (checked text).map fun p =>
+    let (r, l) := p.runTr o .empty {}
+    (l.values, l.last, match r with | .ok _ => "halted" | .error e => e.seaRunStatus)
+
+/-- The checker's problems with a program text. -/
+def problems (text : String) : Array String :=
+  match parsePrograms text with
+  | .ok #[p] => (checkProgram p).problems
+  | _ => #["parse"]
+
+/-- The Lean source `sea-bed-gen` writes for a program text. -/
+def genOf (text : String) : Option String :=
+  match parsePrograms text with
+  | .ok #[p] => (genProgram p "X").source
+  | _ => none
+
+/-- Refused by the checker and the generator, with a checker problem
+that starts with `msg`. -/
+def refused (text msg : String) : Bool :=
+  (problems text).any (·.startsWith msg) && (genOf text).isNone
+
 def five : Oracle :=
   match Inputs.parse "0=5\n" with
   | .ok i => Oracle.ofInputs i
@@ -101,10 +127,44 @@ def five : Oracle :=
     "halted")
 #guard runOf printedText five == runOf plainText five
 
+-- the locations, as sea-run's
+#guard (traceOf printedText Oracle.zero).map (·.2) == some ("27:5", "assert-failed")
+#guard (traceOf printedText Oracle.zero).map (·.1) ==
+  some #["3:10 = 0", "4:10 = 8", "5:10 = 100", "6:10 = &stack.1[0]",
+    "7:10 = &stack.1[100] oob", "22:10 = 0", "23:10 = 1", "25:10 = 0", "26:11 = 0"]
+#guard (traceOf printedText five).map (·.2) == some ("28:5", "halted")
+#guard (traceOf printedText five).map (·.1) ==
+  some #["3:10 = 5", "4:10 = 8", "5:10 = 100", "6:10 = &stack.1[0]",
+    "7:10 = &stack.1[100] oob", "22:10 = 5", "23:10 = 1", "25:10 = 0", "26:11 = 1"]
+
+-- the generator takes the printed program, and drops the prints
+#guard (genOf printedText).isSome
+#guard genOf printedText == genOf plainText
+
 /-- A strong print of a value that is not defined. -/
 def undefinedText : String :=
   printedText.replace "\"sea.print\"(%0)" "\"sea.print\"(%77)"
 
-#guard (checked undefinedText).isNone
+#guard refused undefinedText "value %77 has no known type"
+
+/-- A strong print of a value defined later in the block. -/
+def laterText : String :=
+  printedText.replace "\"sea.print\"(%0)" "\"sea.print\"(%7)"
+
+#guard refused laterText "value %7 is used before its definition"
+
+/-- A print with a result, which an assert uses. -/
+def resultText : String :=
+  printedText.replace "    \"sea.print\"() <{tag = \"tag\"}> : () -> ()"
+    "    %50 = \"sea.print\"() <{tag = \"r\"}> : () -> i1"
+
+#guard refused resultText "sea.print with results, regions or successors"
+
+/-- An end with an operand. -/
+def endOperandText : String :=
+  printedText.replace "\"sea.print.end\"() <{tag = \"s\"}> : () -> ()"
+    "\"sea.print.end\"(%0) <{tag = \"s\"}> : (i8) -> ()"
+
+#guard refused endOperandText "sea.print.end with operands"
 
 end SeaBed.Tests.DeepPrint

@@ -342,6 +342,7 @@ def decodeOp (op : Op) : GenM Decoded := do
     return .pure .resetModified
   | _ =>
     if printOps.contains name then
+      if let some m := printShapeProblem op then problem m
       for v in op.operands do discard (tyOf v)
       return .none
     problem s!"unsupported op {name}"

@@ -818,6 +818,16 @@ are defined values. -/
 def printOps : List String :=
   ["sea.print", "sea.print.mem", "sea.print.scope", "sea.print.end"]
 
+/-- Why a print op is refused although its operands are defined, if it
+is: sea-mlir requires zero results, regions and successors of every
+print op, and no operands on `sea.print.scope` and `sea.print.end`. -/
+def printShapeProblem (op : Op) : Option String :=
+  if !op.results.isEmpty || !op.regions.isEmpty || !op.successors.isEmpty then
+    some s!"{op.name} with results, regions or successors (sea-mlir: requires zero)"
+  else if (op.name == "sea.print.scope" || op.name == "sea.print.end") && !op.operands.isEmpty then
+    some s!"{op.name} with operands (sea-mlir: requires none)"
+  else none
+
 /-! ## Sites -/
 
 /-- The ops with a site (sea-mlir's `NondetSiteOpInterface`). -/
@@ -862,7 +872,7 @@ have none) but that have an effect, which sea-mlir's verifier refuses
 in a summary region as "an op with effects" (`summaryOpRefusal`; they
 are not memory-effect free). -/
 def summaryEffectOps : List String :=
-  ["sea.nondet", "sea.assume", "sea.assert", "sea.print", "sea.print.scope", "sea.print.end",
+  ["sea.nondet", "sea.assume", "sea.assert", "sea.print", "sea.print.mem", "sea.print.scope", "sea.print.end",
    "sea.tracking_on", "sea.tracking_off", "sea.free"]
 
 /-- The terminators of sea programs other than `sea.yield`. -/
@@ -1189,8 +1199,17 @@ def genProgram (p : Program) (modName : String) (trace : Bool := false) (split :
             problem s!"{op.name} with a ctx in a sea.loop body (sea-mlir's verifier refuses it: the context of a body site is computed when it runs)"
         if inBody && (b.ops.back?.map (·.name)) == some "sea.yield" then
           problem yieldInBody
+        -- a use in the block of a value the block defines later
+        let bdefs := (infos.get! b.label).defs
+        let mut bound : Std.HashSet String := Std.HashSet.ofArray (b.args.map (·.1))
+        for op in b.ops do
+          for v in op.operands do
+            if bdefs.contains v && !bound.contains v then
+              problem s!"value %{v} is used before its definition in block ^{b.label}"
+          for r in op.results do bound := bound.insert r
         for op in b.ops.pop do
           if printOps.contains op.name then
+            if let some m := printShapeProblem op then problem m
             for v in op.operands do discard (tyOf v)
             continue
           let st ← opStmt op
