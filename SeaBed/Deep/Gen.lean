@@ -1159,9 +1159,10 @@ def boxStmt (op : Op) (trace : Bool) : GenM Stmt := do
 /-- The sea ops that are not memory-effect free and have integer or no
 results, which sea-mlir refuses in a `sea.box.set` body as "an op with
 effects" (`boxSetBodyRefusal`, lib/Dialect/Sea/SeaOps.cpp at ad732ed),
-and the memory ops, which have effects too. -/
+and the memory updates and `sea.mem.nondet`, which have effects too
+(`sea.load` is pure in sea-mlir and is refused as a non-integer op). -/
 def boxSetEffectOps : List String :=
-  boxEffectOps ++ ["sea.load", "sea.store", "sea.memset", "sea.memmove", "sea.memhavoc",
+  boxEffectOps ++ ["sea.store", "sea.memset", "sea.memmove", "sea.memhavoc",
     "sea.mem.fill", "sea.mem.nondet", "sea.mem.reset_modified"]
 
 /-- Why `op` may not be in the body of a `sea.box.set`, or none:
@@ -1177,7 +1178,7 @@ def boxSetBodyRefusal (op : Op) (last : Bool) (tyOf' : String → Ty) : Option S
   else if !op.regions.isEmpty || !op.successors.isEmpty || nonYieldTerminators.contains op.name then
     some "control flow or a nested region"
   else if boxSetEffectOps.contains op.name then
-    some "an op with effects (nondet, assume, assert, load, store, print)"
+    some "an op with effects (nondet, assume, assert, store, print)"
   else if op.results.size != 1 then some "an op without one result"
   else if !(op.operands.all (isInt ∘ tyOf')) || !(op.resultTypes.all isInt) then
     some "a non-integer operand or result (a load, a pointer, address, key or struct op)"

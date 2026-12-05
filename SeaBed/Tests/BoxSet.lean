@@ -516,7 +516,7 @@ def accepted (text : String) : Bool := (problems text).isEmpty && (genProblems t
 #guard refused (setText (body := "      %v = \"sea.nondet\"() <{callee = \"x\", site = 3 : i64}> : () -> i8"))
   "sea.nondet not allowed in a sea.box.set body: an op with effects"
 #guard refused (setText (body := "      %v = \"sea.load\"(%m, %a) : (!sea.mem<!sea.ptr<64>, i8>, !sea.ptr<64>) -> i8"))
-  "sea.load not allowed in a sea.box.set body: an op with effects"
+  "sea.load not allowed in a sea.box.set body: a non-integer operand or result"
 #guard refused (setText (body := "      %v = \"sea.add\"(%k, %k) <{nsw}> : (i8, i8) -> i8"))
   "sea.add not allowed in a sea.box.set body: a no-wrap promise (nsw / nuw)"
 #guard refused (setText (body := "      %q = \"sea.ptr.add\"(%a, %t) : (!sea.ptr<64>, i64) -> !sea.ptr<64>
