@@ -99,7 +99,7 @@ covers. It accepts a program only if every value has one of these types:
 
 A memory whose chain of versions starts at `sea.mem.const %v shadow` is a
 shadow memory, of either index (below, "Memory"). Every op is one of the
-following 68, besides the container `sea.program`:
+following 69, besides the container `sea.program`:
 
 :::table +header
 *
@@ -137,7 +137,7 @@ following 68, besides the container `sea.program`:
   * `sea.alloca`, `sea.malloc`, `sea.global`, `sea.func_addr`
 *
   * Memory
-  * `sea.mem.nondet`, `sea.mem.const`, `sea.load`, `sea.store`, `sea.memset`, `sea.memmove`, `sea.memhavoc`, `sea.mem.is_modified`, `sea.mem.reset_modified`, `sea.shadow.key`
+  * `sea.mem.nondet`, `sea.mem.const`, `sea.load`, `sea.store`, `sea.memset`, `sea.memmove`, `sea.memhavoc`, `sea.mem.fill`, `sea.mem.is_modified`, `sea.mem.reset_modified`, `sea.shadow.key`
 :::
 
 The checker also requires what the definitions rely on: no cycle of blocks
@@ -159,7 +159,7 @@ the types each op expects.
 
 ## What is left out
 
-The 27 ops of the dialect that sea-bed does not cover are:
+The 26 ops of the dialect that sea-bed does not cover are:
 
 :::table +header
 *
@@ -178,10 +178,6 @@ The 27 ops of the dialect that sea-bed does not cover are:
   * Lifetime
   * `sea.free`
   * objects never die; there is no use after free
-*
-  * Memory
-  * `sea.mem.fill`
-  * not yet modelled
 *
   * Arithmetic and pointers
   * `sea.abs`, `sea.sdivo`, `sea.nego`, `sea.ptr.diff`
@@ -633,6 +629,10 @@ one as it was, and each read reads the version it is given.
   * [`Sea.memhavoc`](source/SeaBed/Shallow/MemOps.lean.html#L153)
   * `len` cells get the oracle's bytes for site `s`
 *
+  * `sea.mem.fill %m[%p], data`
+  * [`Sea.memFill`](source/SeaBed/Shallow/MemFill.lean.html#L98)
+  * cell `k` of the constant data at `p + k`, plain bits; the cells are checked as one range, with no cell limit
+*
   * `sea.mem.is_modified`
   * [`Mem.isModified`](source/SeaBed/Shallow/MemOps.lean.html#L71)
   * whether a `tracked` update wrote the object, in this version
@@ -642,7 +642,7 @@ one as it was, and each read reads the version it is given.
   * forget that the object was written; never fails
 :::
 
-A `tracked` store, memset, memmove or memhavoc also marks the object it
+A `tracked` store, memset, memmove, memhavoc or fill also marks the object it
 writes ([`Mem.track`](source/SeaBed/Shallow/MemOps.lean.html#L61)).
 
 A pointer stored in memory has no bits, so a cell records which piece of
@@ -650,6 +650,17 @@ which pointer it holds. A pointer load succeeds when its 8 cells hold the 8
 pieces of one pointer in order, or zero bits (the null pointer); anything
 else is `limit`. An integer load of a cell that holds a piece of a non-null
 pointer is `limit` as well.
+
+`sea.mem.fill` writes data that the program text holds, a 1-D dense
+integer attribute of the memory's cell type, as `sea-opt` prints it
+(`dense<[1, 2, -1]> : tensor<3xi8>`, the splat `dense<0> :
+tensor<4096xi8>`, and beyond 100 elements the hex form of the raw
+little-endian storage, `dense<"0x0102FF"> : tensor<3xi8>`). It is a
+memcpy from constant data, the form of an LLVM global initializer.
+`sea-run` checks its cells one by one, in order, and the first failing
+cell stops the run; the definition checks them as one range, which
+gives the same outcome for any number of cells below `2^64`
+([`checkCells_eq_checkRange`](source/SeaBed/Shallow/MemFill.lean.html#L227)).
 
 The range ops have the most cases, and the definitions list them in the
 order `sea-run` meets them. Here is `sea.memhavoc`, unfolded; the equation is
@@ -707,10 +718,18 @@ keyed by object and offset, and its ops are those of
   sea-bed follows sea-mlir's decision to refuse it). A `sea.select` of a key or
   of a keyed, shadow or key-indexed memory is refused: it is not valid MLIR.
 
+`sea.mem.fill` of these memories
+([`Sea.kmemFill`](source/SeaBed/Shallow/MemFill.lean.html#L143)) writes
+cell `k` of its data at cell `k` from its address, with the checks of the
+memory's other accesses: those of the byte memory for a keyed data memory,
+none for a shadow memory (whose cells past offset `2^64 - 1` do not wrap),
+and the offset limit for a key.
+
 The cells of a keyed data memory from `sea.mem.nondet`, and the cells
 `sea.memhavoc` gives any memory other than a key-indexed one, are
 the oracle's `wcellAt`, which an input file fills from the same lines as the
-bytes of a byte memory.
+bytes of a byte memory. A shadow memory may hold cells of the null
+object, which an input file names `null` (`2@null+0=5`), as `sea-run` does.
 
 The one place where sea-bed and `sea-run` differ by design is a read of an
 earlier version. `sea-run` executes each chain of memory versions in one
@@ -782,7 +801,7 @@ The outcomes, and the ops that produce them:
 *
   * `memError null`
   * `error`, memory safety
-  * an access through null or null plus an offset: load, store, `memset` and `memmove` of nonzero length, `memhavoc` at null plus a nonzero offset
+  * an access through null or null plus an offset: load, store, `mem.fill`, `memset` and `memmove` of nonzero length, `memhavoc` at null plus a nonzero offset
 *
   * `memError oob`
   * `error`, memory safety

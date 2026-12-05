@@ -254,7 +254,8 @@ kernel one instantiation per parameter of the structure.
 
 The commands `sea_cert_multi_prog` and `sea_cert_multi_file` handle loop-free
 programs (they refuse a `sea.loop`, a site with a `ctx` attribute, and, as
-the one-block commands do, the keyed, shadow and key-indexed memories),
+the one-block commands do, the keyed, shadow and key-indexed memories and
+`sea.mem.fill`),
 within the limits listed at the end of this section. The shallow side has one
 definition per block, and a branch is a call of the target's definition, as
 in the generated code of the earlier chapters. Here it is applied to the join

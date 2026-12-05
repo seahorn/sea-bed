@@ -218,8 +218,8 @@ therefore computes the type of every value and refuses a program in which an
 operand has the wrong type. The kind checks disappear from the text, which
 is why only three of the five checks above are printed. The printer covers
 the byte data memory only: it refuses `sea.mem.const`, `sea.shadow.key` and
-the ops of the other memories (`KMem`), which the passive form itself
-covers.
+the ops of the other memories (`KMem`), and it does not print
+`sea.mem.fill` yet; the passive form itself covers all of them.
 
 Every right-hand side lies in a small explicit fragment: a name, or a fully
 qualified function applied with `@` to names, literals and constants. Widths
