@@ -122,7 +122,12 @@ memory-safety violations are outcomes, not assumptions.
   `ptr.nondet`, `ptr.to_int`, `ptr.from_int`, `umin`/`umax`, `bswap`,
   the funnel shifts `fshl`/`fshr`; `memset`, `memmove`, `memhavoc`, and
   modification tracking (`tracked`, `mem.is_modified`,
-  `mem.reset_modified`).
+  `mem.reset_modified`). The print ops (`print`, `print.mem`,
+  `print.scope`, `print.end`) are accepted as no-ops, as sea-run runs them
+  (no effect on the state, status, inputs or run location); the generator
+  and the checker drop them after checking that their operands are
+  defined, and the conformance harness does not compare their output (a
+  known gap, not semantics).
 - `SeaBed/Shallow/KMem.lean`: the memories other than the byte data
   memory, as one value type `KMem c` of `c`-bit cells keyed by object
   and offset, and their accesses, after sea-run at sea-mlir ad732ed:

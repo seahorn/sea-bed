@@ -37,6 +37,7 @@ import SeaBed.Tests.DeepLoops
 import SeaBed.Tests.DeepLoopSummary
 import SeaBed.Tests.KeyedMem
 import SeaBed.Tests.MemFill
+import SeaBed.Tests.DeepPrint
 import SeaBed.Tests.Passive
 import SeaBed.Tests.PassiveElab
 import SeaBed.Tests.Cert

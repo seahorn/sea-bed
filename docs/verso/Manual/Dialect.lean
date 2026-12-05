@@ -159,7 +159,7 @@ the types each op expects.
 
 ## What is left out
 
-The 26 ops of the dialect that sea-bed does not cover are:
+The 22 ops of the dialect that sea-bed does not cover are:
 
 :::table +header
 *
@@ -187,14 +187,18 @@ The 26 ops of the dialect that sea-bed does not cover are:
   * `sea.box.all`, `sea.box.set`, `sea.yield`
   * not yet modelled; ops with a region
 *
-  * Printing
-  * `sea.print`, `sea.print.mem`, `sea.print.scope`, `sea.print.end`
-  * they show values in a counterexample; not modelled
-*
   * Tracking markers
   * `sea.tracking_on`, `sea.tracking_off`
   * removed by `--sea-apply-tracking` before sea-bed reads the program
 :::
+
+The print ops (`sea.print`, `sea.print.mem`, `sea.print.scope`,
+`sea.print.end`) are accepted as no-ops: `sea-mlir` runs them without
+effect on the state, the status, the nondet inputs or the run's location,
+so the checker drops them once their operands are known values. Their
+output is not compared with `sea-run`'s (a known gap in the conformance
+harness, not semantics). Inside a `sea.loop` summary region they are
+refused, as `sea-mlir` refuses them there.
 
 Types are left out with them: `!sea.addr`, pointers and keys of other
 widths, memories with a word layout (`aligned`, `unaligned`) or with other

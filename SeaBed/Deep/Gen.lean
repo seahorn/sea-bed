@@ -811,6 +811,13 @@ def forbiddenInLoop : List String :=
   ["sea.alloca", "sea.malloc", "sea.ptr.nondet", "sea.global", "sea.segment", "sea.halt",
    "sea.unreachable"]
 
+/-- The print ops. They write to sea-mlir's print resource and have no
+effect on the state, the status, the oracle or the run location, so the
+generator and the checker drop them after checking that their operands
+are defined values. -/
+def printOps : List String :=
+  ["sea.print", "sea.print.mem", "sea.print.scope", "sea.print.end"]
+
 /-! ## Sites -/
 
 /-- The ops with a site (sea-mlir's `NondetSiteOpInterface`). -/
@@ -1183,6 +1190,9 @@ def genProgram (p : Program) (modName : String) (trace : Bool := false) (split :
         if inBody && (b.ops.back?.map (·.name)) == some "sea.yield" then
           problem yieldInBody
         for op in b.ops.pop do
+          if printOps.contains op.name then
+            for v in op.operands do discard (tyOf v)
+            continue
           let st ← opStmt op
           ss := ss.push (if trace then st.traced (locText op.loc) else st)
           vs := vs.push (op.operands, op.results)
