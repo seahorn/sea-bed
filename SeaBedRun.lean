@@ -39,7 +39,8 @@ it: one call without it parses, checks and runs, and its exit code
 tells a parse error or an unsupported program from a run.
 
 A program with `sea.loop` runs with every loop cut after `--loop-fuel`
-iterations per entry (`Prog.runAt`; default 1000000, sea-run's default
+iterations per entry (`Prog.runAt`; every `sea.box.all` is also cut after
+`--loop-fuel` indices; default 1000000, sea-run's default
 `--max-steps`): a loop that runs out of fuel ends the run `blocked`
 (`Sea.loop`), reported as `status: assume-blocked`, with `at:` the
 `sea.loop.next` of its last iteration in a trace. Every iteration takes

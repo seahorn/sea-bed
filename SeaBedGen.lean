@@ -32,7 +32,7 @@ as a closure of the values it passes on (`SeaBed.Deep.genProgram`,
 `tailClosure`): the same program, which Lean compiles much faster when
 a block passes many values on to its successors. The default is off.
 
-A program with `sea.loop` gives defs that take the loop fuel first
+A program with `sea.loop` or `sea.box.all` gives defs that take the loop fuel first
 (`Sea.loop fuel`); the file's last `#eval`s run them with the fuel of
 `--loop-fuel` (default 1000000, sea-run's default `--max-steps`; see
 `sea-bed-run`).

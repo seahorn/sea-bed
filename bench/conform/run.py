@@ -45,7 +45,7 @@ gap: print output is not checked). A loop's summary regions (`inv`,
 `post j`, fa8f224) are checked by sea-bed and ignored by both runs, as
 sea-run ignores them.
 
-A program with sea.loop runs in Lean with every loop cut after a loop
+A program with sea.loop or sea.box.all runs in Lean with every loop (box) cut after a loop
 fuel of iterations per entry (sea-bed-gen and sea-bed-run --loop-fuel),
 where running out of fuel is `assume-blocked`; sea-run stops a run after
 --max-steps steps with `status: step-limit`, a cut-off, not a verdict.
@@ -588,7 +588,7 @@ def main():
         "lean_fuel": [] if args.max_steps is None else [f"--loop-fuel={args.max_steps}"],
     }
     if args.engine == "passive" and args.max_steps is not None:
-        die("--max-steps is not supported with --engine passive (it refuses loops)")
+        die("--max-steps is not supported with --engine passive (it refuses loops and boxes)")
     if args.engine == "gen" and not Path(cfg["gen"]).exists():
         die(f"{cfg['gen']} not found: run `lake build sea-bed-gen` or set SEA_BED_GEN")
     if args.engine != "gen" and not Path(cfg["run"]).exists():

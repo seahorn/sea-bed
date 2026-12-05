@@ -608,10 +608,6 @@ indices; `SeaBed/Shallow/Box.lean` gives its meaning:
   `evalPureOp`, which drops the pointer's object (keys `0, 1, ...`
   instead of `obj * 2^65 + off`); sea-bed keeps the key it has outside a
   box. `SeaBed/Tests/BoxAll.lean` pins sea-bed's run of such a program.
-- **Costs.** The evaluator runs a body in slots of its own, so an index
-  costs its ops and not a copy of the block's slots; on the largest box
-  program compared with sea-run (boxes of 4,096 indices), sea-bed-run
-  takes about 3 times sea-run's time.
 
 ### The passive form
 

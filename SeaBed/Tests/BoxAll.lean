@@ -6,6 +6,7 @@ import SeaBed.Deep.Check
 import SeaBed.Deep.Inputs
 import SeaBed.Deep.KernelRfl
 import SeaBed.Deep.GenGuard
+import SeaBed.Deep.Gen
 import SeaBed.Deep.PassivePrint
 import SeaBed.Deep.CertMultiElab
 
@@ -631,6 +632,11 @@ def keyCore : Prog := (checked keyText).getD { slots := 0, blocks := #[] }
 #guard (traceAt keyCore Oracle.zero).2 == ("19:5", "assert-failed")
 #guard ((traceAt keyCore Oracle.zero).1.filter (·.startsWith "14:13 = ")).toList ==
   (List.range 8).map fun i => s!"14:13 = {2 ^ 65 + i}"
+
+-- The generator imports `KMem` for a program with a keyed memory.
+#guard ((match parsePrograms keyText with
+  | .ok #[p] => (genProgram p "key").source
+  | _ => none).getD "").contains "import SeaBed.Shallow.KMem"
 
 /-! ## The checker's refusals
 

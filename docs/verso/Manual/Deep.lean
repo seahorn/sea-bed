@@ -296,7 +296,8 @@ true
 The executable `sea-bed-run` wraps the parser, the checker and `Prog.run`.
 It runs a file on the all-zero oracle and on each input file it is given,
 and prints the status of each run in `sea-run`'s words. With `--trace` it
-uses `Prog.runTr`, which also logs every integer and pointer value as it is
+uses `Prog.runTr`, which also logs every integer and pointer value (in a `sea.box.all` body only the
+integers, as `sea-run`) as it is
 computed, with the op's location. `Prog.runTr_fst` proves that tracing does
 not change the outcome.
 
