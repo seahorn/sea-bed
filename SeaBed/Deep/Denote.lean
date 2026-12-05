@@ -70,6 +70,16 @@ Two fuels: the block fuel above, structural and never exhausted by a
 checked program, and the loop fuel `lf`, which bounds the iterations of
 each loop entry and ends the run `blocked` when exhausted, as `Sea.loop`
 does. `sea-bed-run --loop-fuel` sets it.
+
+## Boxes
+
+A block that ends in `sea.box.all` (`Term.box`) runs `Sea.boxAll1 lf` or
+`Sea.boxAll2 lf` with its body (`BoxBody.denote`): at each index, the
+body's ops in its own slots, from the outer values it reads (`caps`,
+copied once per box by `BoxBody.base`) and the indices, and its yielded
+value. The box's value enters the next block. The loop fuel `lf` bounds
+the indices of each box, as `Sea.boxFrom` does; `CBlock.loopFree` is
+false for a box, as for a loop.
 -/
 
 namespace SeaBed.Deep
@@ -121,6 +131,44 @@ def Instr.denote {β : Type} (i : Instr) (env : Env) (k : Env → Sea β) : Sea 
 def denoteBody {β : Type} : List Instr → Env → (Env → Sea β) → Sea β
   | [], env, k => k env
   | i :: is, env, k => i.denote env fun env => denoteBody is env k
+
+/-! ## Boxes -/
+
+/-- A `sea.box.all` with the dimensions `dims` and the body `f` on the
+index values, every box cut after `lf` indices (`Sea.boxAll1`,
+`Sea.boxAll2`); the upper bounds are read from `env`. A box of another
+number of dimensions is `stuck` (the checker refuses it). -/
+def boxAllOf (lf : Nat) (dims : List BoxDim) (env : Env) (f : List (BitVec 64) → Sea Bool) :
+    Sea Bool :=
+  match dims with
+  | [d] =>
+    match env[d.ub]!.getBv 64 with
+    | .ok ub => Sea.boxAll1 lf d.lo d.step ub fun i => f [i]
+    | .error e => fun _ _ => .error e
+  | [d1, d2] =>
+    match env[d1.ub]!.getBv 64, env[d2.ub]!.getBv 64 with
+    | .ok u1, .ok u2 => Sea.boxAll2 lf d1.lo d1.step u1 d2.lo d2.step u2 fun i j => f [i, j]
+    | .error e, _ => fun _ _ => .error e
+    | .ok _, .error e => fun _ _ => .error e
+  | _ => fun _ _ => .error .stuck
+
+/-- The environment of a box body before its first index: the values it
+reads from the enclosing blocks, copied from `env`. -/
+@[inline] def BoxBody.base (bb : BoxBody) (env : Env) : Env :=
+  bindParams (List.range bb.caps.length) (env.gets bb.caps) (Array.replicate bb.slots default)
+
+/-- The environment of a box body at the index values `ks`, from its
+base `env`. -/
+@[inline] def BoxBody.bind (bb : BoxBody) (env : Env) (ks : List (BitVec 64)) : Env :=
+  bindParams bb.idx (ks.map (Val.bv 64)) env
+
+/-- The body of a box at the index values `ks`: its ops, from its base
+environment `env`, and the `i1` that `sea.yield` reads. -/
+def BoxBody.denote (bb : BoxBody) (env : Env) (ks : List (BitVec 64)) : Sea Bool :=
+  denoteBody bb.ops (bb.bind env ks) fun env' =>
+    match env'[bb.yield]!.getBool with
+    | .ok b => pure b
+    | .error e => fun _ _ => .error e
 
 /-! ## The ends of a block in a frame -/
 
@@ -191,6 +239,9 @@ def Prog.denoteBlocks (p : Prog) (lf : Nat) :
           | .ok _, .error e => fun _ _ => .error e
         | .next args _ _ => fr.next (env.gets args)
         | .exit j args _ => fr.exit j (env.gets args)
+        | .box dst dims bb _ next =>
+          boxAllOf lf dims env (bb.denote (bb.base env)) >>= fun v =>
+            p.denoteBlocks lf fuel fr next (env.set! dst (.bool v))
 
 /-- The denotation of a program with every loop cut after `lf`
 iterations (`Sea.loop lf`): its run from the entry block. The program
@@ -241,6 +292,16 @@ def runBody : List Instr → Env → Oracle → ObjTable → Except Outcome (Env
   | (.ok (e, t'), l') => k e t' l'
   | (.error e, l') => (.error e, l')
 
+/-- `BoxBody.denote` run with the oracle and the table as arguments. -/
+def BoxBody.run (bb : BoxBody) (env : Env) (ks : List (BitVec 64)) (o : Oracle) (t : ObjTable) :
+    Except Outcome (Bool × ObjTable) :=
+  match runBody bb.ops (bb.bind env ks) o t with
+  | .ok (env', t') =>
+    match env'[bb.yield]!.getBool with
+    | .ok b => .ok (b, t')
+    | .error e => .error e
+  | .error e => .error e
+
 /-- Run from block `b` in frame `fr`, at most `fuel` blocks, every loop at
 most `lf` iterations. A loop iterates by `Sea.loopFromTR`, a tail call
 per iteration. -/
@@ -279,6 +340,10 @@ def Prog.runBlocks (p : Prog) (lf : Nat) :
           | .ok _, .error e => .error e
         | .next args _ _ => fr.next (env.gets args) o t
         | .exit j args _ => fr.exit j (env.gets args) o t
+        | .box dst dims bb _ next =>
+          let base := bb.base env
+          afterLoop (boxAllOf lf dims env (fun ks o t => bb.run base ks o t) o t) fun v t' =>
+            p.runBlocks lf fuel fr next (env.set! dst (.bool v)) o t'
 
 /-- The evaluator with every loop cut after `lf` iterations. -/
 def Prog.runAt (p : Prog) (lf : Nat) (o : Oracle) (t : ObjTable) :
@@ -359,6 +424,17 @@ theorem match_andThen {α β : Type} (r : Except Outcome (α × ObjTable))
   | error e => rfl
   | ok r => obtain ⟨a, t'⟩ := r; exact h a t'
 
+theorem BoxBody.run_eq (bb : BoxBody) (env : Env) :
+    (fun ks o t => bb.run env ks o t) = bb.denote env := by
+  funext ks o t
+  simp only [BoxBody.run, BoxBody.denote, denoteBody_eq, andThen]
+  cases runBody bb.ops (bb.bind env ks) o t with
+  | error e => rfl
+  | ok r =>
+    obtain ⟨env', t'⟩ := r
+    simp only
+    cases env'[bb.yield]!.getBool <;> rfl
+
 theorem Prog.runBlocks_eq_denoteBlocks (p : Prog) (lf fuel : Nat) :
     ∀ (fr : Frame) (b : Nat) (env : Env) (o : Oracle) (t : ObjTable),
       p.runBlocks lf fuel fr b env o t = p.denoteBlocks lf fuel fr b env o t := by
@@ -411,6 +487,12 @@ theorem Prog.runBlocks_eq_denoteBlocks (p : Prog) (lf fuel : Nat) :
               | some d => exact ih ..
         | next args _ _ => rfl
         | exit j args _ => rfl
+        | box dst dims bb loc next =>
+          simp only
+          rw [BoxBody.run_eq, sea_bind_apply]
+          apply match_andThen
+          intro v t''
+          exact ih ..
 
 /-- The evaluator computes the denotation, at every loop fuel. -/
 theorem Prog.runAt_eq_denoteAt (p : Prog) (lf : Nat) : p.runAt lf = p.denoteAt lf := by
@@ -424,13 +506,14 @@ theorem Prog.run_eq_denote (p : Prog) : p.run = p.denote := by
 
 /-! ## Loop-free programs -/
 
-/-- A block that does not end in `sea.loop`. -/
+/-- A block that does not end in `sea.loop` or `sea.box.all`: the two
+terminators whose run depends on the loop fuel. -/
 def CBlock.loopFree (b : CBlock) : Bool :=
   match b.term with
-  | .loop .. => false
+  | .loop .. | .box .. => false
   | _ => true
 
-/-- A program without `sea.loop`. -/
+/-- A program without `sea.loop` and `sea.box.all`. -/
 def Prog.LoopFree (p : Prog) : Prop := ∀ blk ∈ p.blocks, blk.loopFree = true
 
 theorem Prog.denoteBlocks_loopFree {p : Prog} (h : p.LoopFree) (lf lf' fuel : Nat) :
@@ -450,6 +533,7 @@ theorem Prog.denoteBlocks_loopFree {p : Prog} (h : p.LoopFree) (lf lf' fuel : Na
       funext env'
       cases ht : blk.term with
       | loop => simp [CBlock.loopFree, ht] at hlf
+      | box => simp [CBlock.loopFree, ht] at hlf
       | br d args => exact ih ..
       | condBr c tb ta fb fa =>
         simp only
@@ -501,6 +585,33 @@ def logArgs (env : Env) (t : ObjTable) : List (Nat × String) → TraceLog → T
   | [], l => l
   | (s, loc) :: rest, l => logArgs env t rest (logValue l t loc env[s]!)
 
+/-- `BoxBody.run` with the trace: the index values are logged (`obs`),
+then the body's values. -/
+def BoxBody.runTr (bb : BoxBody) (env : Env) (ks : List (BitVec 64)) : SeaTr Bool :=
+  fun o t l =>
+    let env := bb.bind env ks
+    match runBodyTr bb.ops env o t (logArgs env t bb.obs l) with
+    | (.ok (env', t'), l') =>
+      (match env'[bb.yield]!.getBool with
+        | .ok b => .ok (b, t')
+        | .error e => .error e, l')
+    | (.error e, l') => (.error e, l')
+
+/-- `boxAllOf` with the trace (`SeaTr.boxAll1`, `SeaTr.boxAll2`). -/
+def boxAllOfTr (lf : Nat) (dims : List BoxDim) (env : Env) (f : List (BitVec 64) → SeaTr Bool) :
+    SeaTr Bool :=
+  match dims with
+  | [d] =>
+    match env[d.ub]!.getBv 64 with
+    | .ok ub => SeaTr.boxAll1 lf d.lo d.step ub fun i => f [i]
+    | .error e => fun _ _ l => (.error e, l)
+  | [d1, d2] =>
+    match env[d1.ub]!.getBv 64, env[d2.ub]!.getBv 64 with
+    | .ok u1, .ok u2 => SeaTr.boxAll2 lf d1.lo d1.step u1 d2.lo d2.step u2 fun i j => f [i, j]
+    | .error e, _ => fun _ _ l => (.error e, l)
+    | .ok _, .error e => fun _ _ l => (.error e, l)
+  | _ => fun _ _ l => (.error .stuck, l)
+
 /-- `Prog.runBlocks` with the trace. A loop logs the values it binds to
 its head's arguments on entry (`Term.loop`'s `obs`) and at each
 `sea.loop.next` (`Term.next`'s `obs`, after which the `sea.loop.next` is
@@ -541,6 +652,11 @@ def Prog.runBlocksTr (p : Prog) (lf : Nat) : (fuel : Nat) → (fr : Frame) → (
         | .next args obs loc =>
           (fr.next (env.gets args) o t, { logArgs env t obs l with last := loc })
         | .exit j args _ => (fr.exit j (env.gets args) o t, l)
+        | .box dst dims bb loc next =>
+          afterLoopTr (boxAllOfTr lf dims env (bb.runTr (bb.base env)) o t { l with last := loc })
+            fun v t' l' =>
+              p.runBlocksTr lf fuel fr next (env.set! dst (.bool v)) o t'
+                (logValue l' t' loc (.bool v))
 
 /-- The traced run of a program with every loop cut after `lf`
 iterations, in the trace monad. -/
@@ -584,6 +700,56 @@ theorem afterLoopTr_fst {E β : Type} (r : Except Outcome (E × ObjTable) × Tra
   cases r with
   | error e => rfl
   | ok r => obtain ⟨e, t⟩ := r; exact hk e t l
+
+theorem BoxBody.runTr_fst (bb : BoxBody) (env : Env) (ks : List (BitVec 64)) (o : Oracle)
+    (t : ObjTable) (l : TraceLog) : (bb.runTr env ks o t l).1 = bb.run env ks o t := by
+  simp only [BoxBody.runTr, BoxBody.run]
+  have h := runBodyTr_fst bb.ops (bb.bind env ks) o t (logArgs (bb.bind env ks) t bb.obs l)
+  revert h
+  cases runBodyTr bb.ops (bb.bind env ks) o t (logArgs (bb.bind env ks) t bb.obs l) with
+  | mk r l' =>
+    intro h
+    simp only at h
+    subst h
+    cases runBody bb.ops (bb.bind env ks) o t with
+    | error e => rfl
+    | ok r => obtain ⟨env', t'⟩ := r; rfl
+
+theorem boxAllOfTr_fst (lf : Nat) (dims : List BoxDim) (env : Env)
+    (f : List (BitVec 64) → SeaTr Bool) (g : List (BitVec 64) → Sea Bool)
+    (h : ∀ ks o t l, (f ks o t l).1 = g ks o t) (o : Oracle) (t : ObjTable) (l : TraceLog) :
+    (boxAllOfTr lf dims env f o t l).1 = boxAllOf lf dims env g o t := by
+  match dims with
+  | [d] =>
+    show ((match env[d.ub]!.getBv 64 with
+      | .ok ub => SeaTr.boxAll1 lf d.lo d.step ub fun i => f [i]
+      | .error e => fun _ _ l => (.error e, l)) o t l).1 = (match env[d.ub]!.getBv 64 with
+      | .ok ub => Sea.boxAll1 lf d.lo d.step ub fun i => g [i]
+      | .error e => fun _ _ => .error e) o t
+    cases env[d.ub]!.getBv 64 with
+    | error e => rfl
+    | ok ub =>
+      simp only [SeaTr.boxAll1, Sea.boxAll1, ← Sea.boxFromTR_eq]
+      exact SeaTr.boxFromTR_fst _ _ (fun k => h _) _ _ _ _ _ _ _
+  | [d1, d2] =>
+    show ((match env[d1.ub]!.getBv 64, env[d2.ub]!.getBv 64 with
+      | .ok u1, .ok u2 => SeaTr.boxAll2 lf d1.lo d1.step u1 d2.lo d2.step u2 fun i j => f [i, j]
+      | .error e, _ => fun _ _ l => (.error e, l)
+      | .ok _, .error e => fun _ _ l => (.error e, l)) o t l).1 =
+      (match env[d1.ub]!.getBv 64, env[d2.ub]!.getBv 64 with
+      | .ok u1, .ok u2 => Sea.boxAll2 lf d1.lo d1.step u1 d2.lo d2.step u2 fun i j => g [i, j]
+      | .error e, _ => fun _ _ => .error e
+      | .ok _, .error e => fun _ _ => .error e) o t
+    cases env[d1.ub]!.getBv 64 with
+    | error e => rfl
+    | ok u1 =>
+      cases env[d2.ub]!.getBv 64 with
+      | error e => rfl
+      | ok u2 =>
+        simp only [SeaTr.boxAll2, Sea.boxAll2, ← Sea.boxFromTR_eq]
+        exact SeaTr.boxFromTR_fst _ _ (fun k => h _) _ _ _ _ _ _ _
+  | [] => rfl
+  | _ :: _ :: _ :: _ => rfl
 
 theorem Prog.runBlocksTr_fst (p : Prog) (lf fuel : Nat) :
     ∀ (fr : Frame) (b : Nat) (env : Env) (o : Oracle) (t : ObjTable) (l : TraceLog),
@@ -643,6 +809,13 @@ theorem Prog.runBlocksTr_fst (p : Prog) (lf fuel : Nat) :
                 | some d => exact ih ..
           | next args _ _ => rfl
           | exit j args _ => rfl
+          | box dst dims bb loc next =>
+            simp only
+            apply afterLoopTr_fst _ _ _ _
+              (boxAllOfTr_fst lf dims env' _ (fun ks o t => bb.run (bb.base env') ks o t)
+                (fun ks o t l => bb.runTr_fst (bb.base env') ks o t l) o t' _)
+            intro v t'' l''
+            exact ih ..
 
 /-- The traced run has the outcome of the denotation, at every loop
 fuel: the trace only observes. -/

@@ -81,8 +81,11 @@ def mainPassive (p : SeaBed.Deep.Program) (out name : String) : IO UInt32 := do
     | IO.println "gen: unsupported"
       for m in r.problems.toList.eraseDups do IO.println s!"  {m}"
       return 2
-  if core.blocks.any (!·.loopFree) then
+  if core.blocks.any (·.term matches .loop ..) then
     IO.println "gen: unsupported\n  passive: a sea.loop (the passive form covers loop-free programs)"
+    return 2
+  if core.blocks.any (!·.loopFree) then
+    IO.println "gen: unsupported\n  passive: a sea.box.all (the passive form covers programs whose run does not depend on the loop fuel)"
     return 2
   if core.blocks.any (·.body.any fun | .eff _ op _ _ _ => op.ownCtx | _ => false) then
     IO.println "gen: unsupported\n  passive: a site with a ctx attribute (the passive printer covers sites read at the run's context)"

@@ -769,6 +769,9 @@ theorem runBlocks_sim (p : Prog) (hlf : p.LoopFree) (o : Oracle) (lf fuel : Nat)
         | loop =>
           have := hlf _ (Array.getElem_mem hd)
           simp [CBlock.loopFree, hterm] at this
+        | box =>
+          have := hlf _ (Array.getElem_mem hd)
+          simp [CBlock.loopFree, hterm] at this
         | next => rfl
         | exit => rfl
         | condBr c tb ta fb fa =>

@@ -210,8 +210,8 @@ def instrE' : Instr → Except String Expr
     return mkApp5 (mkConst ``Instr.eff) (optNatE d) (← effOpE op) (listNatE args) (boolE tr)
       (mkStrLit loc)
 
-/-- The term of a terminator; a loop terminator has none (certificates
-cover loop-free programs). -/
+/-- The term of a terminator; a loop terminator and `sea.box.all` have
+none (certificates cover loop-free programs without boxes). -/
 def termE' : SeaBed.Deep.Term → Except String Expr
   | .br d as => return mkApp2 (mkConst ``Term.br) (nat d) (listNatE as)
   | .condBr c t ta f fa =>
@@ -219,6 +219,7 @@ def termE' : SeaBed.Deep.Term → Except String Expr
   | .halt loc => return mkApp (mkConst ``Term.halt) (mkStrLit loc)
   | .unreachable loc => return mkApp (mkConst ``Term.unreachable) (mkStrLit loc)
   | .loop .. | .next .. | .exit .. => throw "a sea.loop"
+  | .box .. => throw "a sea.box.all"
 
 def blockE (b : CBlock) : Except String Expr := do
   let pairT := mkApp2 (mkConst ``Prod [u0, u0]) natT (mkConst ``String)

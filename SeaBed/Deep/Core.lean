@@ -6,6 +6,7 @@ import SeaBed.Shallow.MemOps
 import SeaBed.Shallow.Loop
 import SeaBed.Shallow.KMem
 import SeaBed.Shallow.MemFill
+import SeaBed.Shallow.Box
 import SeaBed.Deep.Syntax
 import SeaBed.Deep.Trace
 
@@ -738,6 +739,33 @@ def SumRegion.eval (r : SumRegion) (args : List Val) : Except Outcome Bool := do
     | .eff .. => throw .stuck
   env[r.result]!.getBool
 
+/-- A dimension of a `sea.box.all`: its constant lower bound and step,
+and the slot of its `i64` upper bound. -/
+structure BoxDim where
+  lo : BitVec 64
+  step : BitVec 64
+  ub : Nat
+  deriving Repr, BEq, Inhabited
+
+/-- The body of a `sea.box.all`, resolved: one block of ops over slots of
+its own, numbered from 0 in the body (`slots` of them), as a summary
+region's (`SumRegion`). The values of the enclosing blocks that the body
+reads are copied in once, when the box starts: `caps` are their slots in
+the program, and slot `i < caps.length` of the body holds `caps[i]`.
+`idx` are the slots of the index arguments, `obs` those a trace logs at
+every index (slot and location: every index, in order, as sea-run binds
+them), `ops` the body's ops and `yield` the slot `sea.yield` reads. With
+slots of its own, an index runs on an environment of the body's size,
+not of the program's. -/
+structure BoxBody where
+  slots : Nat
+  caps : List Nat
+  idx : List Nat
+  obs : List (Nat × String)
+  ops : List Instr
+  yield : Nat
+  deriving Repr, BEq, Inhabited
+
 /-- The terminator of a block. Successors are block indices; the
 operands passed are slots.
 
@@ -758,6 +786,13 @@ head without passing a nested `loop`.
   as sea-run binds the state again.
 * `exit j args loc`: `sea.loop.exit j`.
 
+* `box dst dims body loc next`: `sea.box.all` (`SeaBed.Shallow.Box`) with
+  the dimensions `dims` and the body `body`, at `loc`; its `i1` result
+  goes to slot `dst`, and the run continues at block `next` (no
+  arguments). The checker ends a block at each box op and continues the
+  ops after it in a block of their own, so that the box is cut by the
+  loop fuel, which the denotation has at its terminators.
+
 `loop`'s last field is the loop's summary (`inv` and `post j` regions),
 if it has one. The denotation ignores it, as sea-run does: a summary
 is a contract for the verifier (`sea-summarize-loops`), not part of
@@ -772,6 +807,7 @@ inductive Term where
       (exits : List Nat) (obs : List (Nat × String)) (summary : Option LoopSum)
   | next (args : List Nat) (obs : List (Nat × String)) (loc : String)
   | exit (j : Nat) (args : List Nat) (loc : String)
+  | box (dst : Nat) (dims : List BoxDim) (body : BoxBody) (loc : String) (next : Nat)
   deriving Repr, BEq, Inhabited
 
 /-- A block: the slots of its arguments, the arguments a trace logs on

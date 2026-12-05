@@ -52,6 +52,14 @@ verifier checks them (`flatten`, `checkSummary`), resolved
 sea-mlir's program verifier, a second site op with the same site and
 `ctx` is refused (`checkSiteKeys`).
 
+A `sea.box.all` is checked as sea-mlir's verifier checks it
+(`checkBoxAll`) and ends its block in the core: the block is split after
+it, the box becomes the terminator `Term.box`, and the ops after it a new
+block, appended after all others, so that the denotation can cut the box
+by the loop fuel. Its body is compiled with slots of its own (`BoxBody`):
+first the outer values it reads, then its index arguments and its
+results.
+
 A site op with a `ctx` attribute (sea-unroll's copies; an entry may be
 the summary entry `*`, `-1` in the generic form) reads at that
 context, as sea-run does (`EffOp.nondetAt`, `nondetBoolAt`,
@@ -544,7 +552,10 @@ def checkProgram (p : Program) : CheckResult := Id.run do
     -- regions of loops included
     let mut defined : Std.HashSet String := {}
     let sumBlocks := flat.loops.flatMap fun lp => (#[lp.inv] ++ lp.posts).filterMap id
-    for b in flat.regions.flatMap (·.blocks) ++ sumBlocks do
+    -- and the bodies of boxes
+    let boxBlocks := (flat.regions.flatMap (·.blocks)).flatMap fun b =>
+      b.ops.filterMap fun op => if op.name == "sea.box.all" then boxBody? op else none
+    for b in flat.regions.flatMap (·.blocks) ++ sumBlocks ++ boxBlocks do
       for v in b.args.map (·.1) ++ b.ops.flatMap (·.results) do
         if defined.contains v then problem s!"value %{v} is defined twice"
         defined := defined.insert v
@@ -656,6 +667,10 @@ def checkProgram (p : Program) : CheckResult := Id.run do
       (xs.filter (fun (_, ((_, t), _)) => (t matches .int _) || (t matches .key _)) ++
         xs.filter (fun (_, ((_, t), _)) => t matches .ptr _)).map fun (v, (_, l)) => (v, l)
     let mut blocks : Array CBlock := #[]
+    -- the blocks that continue a block after each of its boxes, indexed
+    -- after the program's blocks (`Term.box`)
+    let nBase := index.size
+    let mut conts : Array CBlock := #[]
     for r in flat.regions do
       for b in r.blocks do
         if !reach.contains b.label then continue
@@ -663,7 +678,7 @@ def checkProgram (p : Program) : CheckResult := Id.run do
         -- a use in the block of a value the block defines later
         let mut seen : Std.HashSet String := Std.HashSet.ofArray (b.args.map (·.1))
         for op in b.ops do
-          for v in op.operands do
+          for v in opUses op do
             if bi.defs.contains v && !seen.contains v then
               problem s!"value %{v} is used before its definition in block ^{b.label}"
           for r in op.results do seen := seen.insert r
@@ -675,7 +690,53 @@ def checkProgram (p : Program) : CheckResult := Id.run do
               problem s!"{op.name} with a ctx in a sea.loop body (sea-mlir's verifier refuses it: the context of a body site is computed when it runs)"
           if (b.ops.back?.map (·.name)) == some "sea.yield" then problem yieldInBody
         let mut body : Array Instr := #[]
+        -- the parts of the block before each box, with the box
+        let mut parts : Array (Array Instr × Term) := #[]
         for op in b.ops.pop do
+          if op.name == "sea.box.all" then
+            let next := nBase + conts.size + parts.size
+            match ← checkBoxAll op (fun o => discard (decodeOp o)) with
+            | none => pure ()
+            | some (bounds, bb) =>
+              let dims ← (bounds.zip op.operands).toList.mapM fun ((lo, st), ub) => do
+                return { lo := BitVec.ofInt 64 lo, step := BitVec.ofInt 64 st, ub := ← sl ub }
+              -- the body's own slots: the values it reads from outside
+              -- (`caps`), then its arguments and results
+              let outer := boxOuterUses bb
+              let mut lslot : Std.HashMap String Nat := {}
+              for v in outer do lslot := lslot.insert v lslot.size
+              for (n, _) in bb.args do lslot := lslot.insert n lslot.size
+              for o in bb.ops do
+                for r in o.results do lslot := lslot.insert r lslot.size
+              let lsl (v : String) : GenM Nat := do
+                match lslot.get? v with
+                | some i => return i
+                | none => problem s!"value %{v} has no slot in its sea.box.all body"; return 0
+              let mut ops : Array Instr := #[]
+              for o in bb.ops.pop do
+                let args ← o.operands.toList.mapM lsl
+                -- sea-run logs the integers a box body computes, not its
+                -- pointers (`Stmt.tracedBox`)
+                let traced := match o.resultTypes[0]? with
+                  | some (.mem ..) | some (.ptr _) | none => false
+                  | _ => true
+                match ← decodeOp o with
+                | .pure pop =>
+                  checkSig o pop.sig.1 [pop.sig.2]
+                  if let some r := o.results[0]? then
+                    ops := ops.push (.pure (← lsl r) pop args traced (locText o.loc))
+                | .eff eop =>
+                  checkSig o eop.sig.1 eop.sig.2
+                  ops := ops.push (.eff (← o.results[0]?.mapM lsl) eop args traced (locText o.loc))
+                | .none => pure ()
+              let idx ← bb.args.toList.mapM (lsl ·.1)
+              let obs := idx.zip (bb.argLocs.toList.map locText)
+              let yield ← lsl ((bb.ops.back?.bind (·.operands[0]?)).getD "?")
+              parts := parts.push (body, .box (← sl ((op.results[0]?).getD "?")) dims
+                { slots := lslot.size, caps := ← outer.toList.mapM sl, idx, obs, ops := ops.toList,
+                  yield } (locText op.loc) next)
+            body := #[]
+            continue
           let d ← decodeOp op
           let loc := locText op.loc
           let args ← op.operands.toList.mapM sl
@@ -769,11 +830,17 @@ def checkProgram (p : Program) : CheckResult := Id.run do
                   problem s!"sea.loop.exit {j} passes values of types {got}, expected the arguments of exit {j}, {as.toList.map (·.2)}"
                 pure (.exit j.toNat (← term.operands.toList.mapM sl) (locText term.loc))
           | n, _ => do problem s!"unsupported terminator {n}"; pure (.halt "")
+        -- the block up to its first box, and a block of its own for the
+        -- ops after each box
+        let all := parts.push (body, t)
+        let (body0, t0) := all[0]!
         blocks := blocks.push
-          { params := ← b.args.toList.mapM (sl ·.1), observe := obs.toList, body := body.toList,
-            term := t }
+          { params := ← b.args.toList.mapM (sl ·.1), observe := obs.toList, body := body0.toList,
+            term := t0 }
+        for (bd, tm) in all.extract 1 all.size do
+          conts := conts.push { params := [], observe := [], body := bd.toList, term := tm }
     if !(← get).errors.isEmpty then return (none, nOrder)
-    return (some { slots := slot.size, blocks }, nOrder)
+    return (some { slots := slot.size, blocks := blocks ++ conts }, nOrder)
   let ((prog, nb), st) := act.run {}
   return { prog, problems := st.errors, blocks := nb }
 

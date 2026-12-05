@@ -135,8 +135,11 @@ def main (args : List String) : IO UInt32 := do
   let inputs := ((← IO.getEnv "SEA_BED_INPUTS").getD "").splitOn "\n"
     |>.filter (!·.trimAscii.isEmpty)
   if passive then
-    if p.blocks.any (!·.loopFree) then
+    if p.blocks.any (·.term matches .loop ..) then
       IO.println "run: unsupported\n  a sea.loop (the passive form covers loop-free programs)"
+      return 2
+    if p.blocks.any (!·.loopFree) then
+      IO.println "run: unsupported\n  a sea.box.all (the passive form covers programs whose run does not depend on the loop fuel)"
       return 2
     let pp := passivize p
     let mut runs := 1

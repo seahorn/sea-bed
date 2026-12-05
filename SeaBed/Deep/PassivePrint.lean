@@ -591,6 +591,8 @@ def printPassive (p : PassiveProg) (ns : String) : Except String String := do
       | .unreachable _ => return ([], "unreachable")
       | .loop .. | .next .. | .exit .. =>
         fail "a sea.loop (the passive form covers loop-free programs)"
+      | .box .. =>
+        fail "a sea.box.all (the passive form covers programs whose run does not depend on the loop fuel)"
     let ((edges, how), st') ← match (run.run ctx).run st with
       | .ok r => pure r
       | .error e => throw e

@@ -27,6 +27,10 @@ written as `do` code over the shallow embedding, following the recipe of
   blocks it branches to), so each `def` only refers to earlier ones. A
   cycle of blocks (a CFG loop) is not handled; a `sea.loop` is (see
   `genProgram`, "Loops"), its body blocks emitted as defs of their own.
+* A `sea.box.all` is a `let` of `Sea.boxAll1` or `Sea.boxAll2` with the
+  loop fuel, the box's bounds and its body as a `do` block that ends in
+  `pure` of the yielded value (see "Boxes"); its body is checked as
+  sea-mlir's verifier checks it (`checkBoxAll`).
 * Every join (a block with several predecessors) gets its contract as a
   statement, `bbN_spec : Prop`, with the default precondition `bbN_pre`
   of the recipe. The statement is not proved here.
@@ -129,6 +133,10 @@ inductive Stmt where
   | term (e : String)
   /-- Trace mode: log the block argument `x`, at `loc`. -/
   | observe (loc : String) (x : String)
+  /-- `let x : Bool ← e`: a `sea.box.all`, whose `e` spans several lines
+  (its body, indented by 4) and is written as it is in trace mode
+  (`boxStmt`). -/
+  | box (x : String) (e : String)
 
 /-- The generator's state for one program: the type of every value, the
 assert counter, and the problems found. -/
@@ -632,6 +640,30 @@ def succsOf (op : Op) : GenM (Array (String × Array String)) := do
   | "sea.loop" => return op.successors.map (·, #[])
   | n => problem s!"unsupported terminator {n}"; return #[]
 
+/-- The body block of a `sea.box.all`, if it has one region of one block. -/
+def boxBody? (op : Op) : Option Block :=
+  match op.regions with
+  | #[#[bb]] => some bb
+  | _ => none
+
+/-- The values the body of a `sea.box.all` reads from outside the body
+(`sea.box.all` is not isolated from above), in order of first use. -/
+def boxOuterUses (bb : Block) : Array String := Id.run do
+  let mut inner : Std.HashSet String := Std.HashSet.ofArray (bb.args.map (·.1))
+  let mut out : Array String := #[]
+  for o in bb.ops do
+    for v in o.operands do
+      if !inner.contains v && !out.contains v then out := out.push v
+    for r in o.results do inner := inner.insert r
+  return out
+
+/-- The values an op reads: its operands, and for a `sea.box.all` the
+values its body reads from outside the body. -/
+def opUses (op : Op) : Array String :=
+  match boxBody? op with
+  | some bb => op.operands ++ (boxOuterUses bb).filter (!op.operands.contains ·)
+  | none => op.operands
+
 def blockInfo (b : Block) : GenM BlockInfo := do
   let mut defs : Std.HashSet String := {}
   for (n, t) in b.args do
@@ -640,7 +672,14 @@ def blockInfo (b : Block) : GenM BlockInfo := do
   let mut uses : Array String := #[]
   let mut seen : Std.HashSet String := {}
   for op in b.ops do
-    for v in op.operands do
+    -- the types of a box body's values; they are not defined in the
+    -- block (they are local to the body)
+    if let some bb := boxBody? op then
+      for (n, t) in bb.args do modify fun s => { s with types := s.types.insert n t }
+      for o in bb.ops do
+        for (r, t) in o.results.zip o.resultTypes do
+          modify fun s => { s with types := s.types.insert r t }
+    for v in opUses op do
       if !seen.contains v then
         seen := seen.insert v
         uses := uses.push v
@@ -690,6 +729,7 @@ def Stmt.line : Stmt → String
   | .check k c => s!"Sea.check {k} {c}"
   | .term e => e
   | .observe l x => s!"Sea.observe {repr l} {x}"
+  | .box x e => s!"let {x} : Bool ← {e}"
 
 /-- The default precondition of a join from its statements: the weakest
 precondition of its leading pure ops, assumes and asserts for the
@@ -978,6 +1018,139 @@ sea-mlir's verifier words it. -/
 def yieldInBody : String :=
   "sea.yield in a sea.loop body (the body ends with sea.loop.next or sea.loop.exit; sea.yield ends a summary region)"
 
+/-! ## Boxes -/
+
+/-- The sea ops that are not memory-effect free and have no memory
+result, which sea-mlir refuses in a `sea.box.all` body as "an op with
+effects" (`boxBodyRefusal`, lib/Dialect/Sea/SeaOps.cpp at ad732ed). -/
+def boxEffectOps : List String :=
+  ["sea.nondet", "sea.struct.nondet", "sea.assume", "sea.assert", "sea.alloca", "sea.malloc",
+   "sea.free", "sea.ptr.nondet", "sea.print", "sea.print.mem", "sea.print.scope", "sea.print.end",
+   "sea.tracking_on", "sea.tracking_off"]
+
+/-- Why `op` may not be in the body of a `sea.box.all`, or none: sea-mlir's
+`boxBodyRefusal` (SeaOps.cpp at ad732ed), in its order. `last` says
+whether the op ends the body. A read of a dialect lowered to sea
+(`seaimp.load`), which sea-mlir admits, is an op of another dialect
+here: sea-bed does not read `seaimp`. -/
+def boxBodyRefusal (op : Op) (last : Bool) : Option String :=
+  if op.name == "sea.yield" then
+    if last then none else some "a sea.yield before the end"
+  else if !op.regions.isEmpty then some "a nested region"
+  else if !op.successors.isEmpty || nonYieldTerminators.contains op.name then
+    some "control flow"
+  else if !op.name.startsWith "sea." then some "an op of another dialect"
+  else if ["sea.segment", "sea.global", "sea.func_addr"].contains op.name then
+    some "an op that names an object (define it outside the box)"
+  else if op.resultTypes.any (· matches .mem ..) then
+    some "a memory result (no stores, havocs or memories in a box)"
+  else if boxEffectOps.contains op.name then
+    some "an op with effects (store, nondet, assume, assert, allocation, print)"
+  else none
+
+/-- The dense `i64` array attribute `key` of a box op, or a problem. -/
+def boxArray (op : Op) (key : String) : GenM (Array Int) := do
+  match op.attr? key with
+  | some (.array (.int 64) vs) => return vs
+  | _ => problem s!"sea.box.all without an i64 array {key}"; return #[]
+
+/-- Check a `sea.box.all` as sea-mlir's op definition and verifier do
+(`BoxAllOp::verifyRegions`, SeaOps.cpp at ad732ed): one region of one
+block; 1 or 2 dimensions, each with a lower bound in `[0, 2^63)`, a step
+in `[1, 2^63)` and an `i64` upper bound; an `i1` result; a body whose
+arguments are one `i64` per dimension, that ends with `sea.yield` of an
+`i1`, and whose ops are allowed (`boxBodyRefusal`) and defined before
+their uses. `decode` checks an allowed op further (that sea-bed covers
+it). Returns the lower bounds and steps when the checks pass. -/
+def checkBoxAll (op : Op) (decode : Op → GenM Unit) :
+    GenM (Option (Array (Int × Int) × Block)) := do
+  let n0 := (← get).errors.size
+  let some bb := boxBody? op
+    | problem "sea.box.all needs one region of one block"; return none
+  let n := op.operands.size
+  let lo ← boxArray op "lowerBounds"
+  let st ← boxArray op "steps"
+  if n < 1 || n > 2 then
+    problem s!"sea.box.all needs 1 to 2 dimensions, got {n}"; return none
+  if lo.size != n || st.size != n then
+    problem "sea.box.all needs one lower bound, step and upper bound per dimension"; return none
+  for d in [0:n] do
+    if lo[d]! < 0 then
+      problem s!"sea.box.all: lower bound of dimension {d} must be in [0, 2^63), got {lo[d]!}"
+    if st[d]! < 1 then
+      problem s!"sea.box.all: step of dimension {d} must be in [1, 2^63), got {st[d]!}"
+  for v in op.operands do
+    let t ← tyOf v
+    if t != .int 64 then problem s!"sea.box.all: upper bound %{v} of type {t}, expected i64"
+  if op.resultTypes.toList != [.int 1] then
+    problem s!"sea.box.all with results of types {op.resultTypes.toList}, expected [i1]"
+  if bb.args.size != n || !(bb.args.all (·.2 == .int 64)) then
+    problem "sea.box.all: body needs one i64 argument per dimension"; return none
+  match bb.ops.back? with
+  | some y =>
+    if y.name != "sea.yield" then problem "sea.box.all: body must end with sea.yield"; return none
+    if y.operands.size != 1 || !y.results.isEmpty || (← tyOf y.operands[0]!) != .int 1 then
+      problem "sea.box.all: body must yield an i1"; return none
+  | none => problem "sea.box.all: body must end with sea.yield"; return none
+  let mut defined : Std.HashSet String := Std.HashSet.ofArray (bb.args.map (·.1))
+  let mut ok := true
+  for (o, i) in bb.ops.zipIdx do
+    if let some why := boxBodyRefusal o (i + 1 == bb.ops.size) then
+      problem s!"{o.name} not allowed in a sea.box.all body: {why}"
+      ok := false
+    for v in o.operands do
+      if bb.ops.any (·.results.contains v) && !defined.contains v then
+        problem s!"value %{v} is used before its definition in a sea.box.all body"
+        ok := false
+    for r in o.results do defined := defined.insert r
+  if !ok then return none
+  for o in bb.ops.pop do decode o
+  if (← get).errors.size != n0 then return none
+  return some (lo.zip st, bb)
+
+/-- A statement of a box body in trace mode: as `Stmt.traced`, except
+that a pointer result is not logged. sea-run's interpreter logs a
+pointer when the next op of the program starts (`afterValue`), which
+the ops of a box body do not do (`execBodyOp`, lib/Interp/Interpreter.cpp
+at ad732ed); integers are logged where they are defined, also in a
+box body. -/
+def Stmt.tracedBox (loc : String) : Stmt → Stmt
+  | .pure x "Ptr" e => .pure x "Ptr" e
+  | .bind x "Ptr" e => .bind x "Ptr" s!"Sea.step {repr loc} ({e})"
+  | s => s.traced loc
+
+/-- The statement of a `sea.box.all` (checked by `checkBoxAll`):
+
+    let x : Bool ← Sea.boxAll1 fuel lo step ub fun i => do
+      <body>
+      pure y
+
+(`Sea.boxAll2 fuel lo1 step1 ub1 lo2 step2 ub2 fun i j => do` for two
+dimensions), with the loop fuel `fuel` of the program's defs. In trace
+mode, `Sea.boxTraced "<loc>" (SeaTr.boxAll1 ... fun i => do ...)`, whose
+body logs the indices on entry (`Sea.observe`) and the values of its
+ops (`Stmt.tracedBox`). -/
+def boxStmt (op : Op) (trace : Bool) : GenM Stmt := do
+  let some (bounds, bb) ← checkBoxAll op (fun o => discard (opStmt o)) | return .eff ""
+  let x := valName (op.results[0]?.getD "_")
+  let mut ss : Array Stmt := #[]
+  if trace then
+    for ((n, _), l) in bb.args.zip (bb.argLocs.map locText) do
+      ss := ss.push (.observe l (valName n))
+  for o in bb.ops.pop do
+    let st ← opStmt o
+    ss := ss.push (if trace then st.tracedBox (locText o.loc) else st)
+  let y := valName ((bb.ops.back?.bind (·.operands[0]?)).getD "?")
+  let dimArgs := String.join ((bounds.zip op.operands).toList.map fun ((lo, st), ub) =>
+    s!" {bvLit lo 64} {bvLit st 64} {valName ub}")
+  let m := if trace then "SeaTr" else "Sea"
+  let idx := " ".intercalate (bb.args.toList.map (valName ·.1))
+  let head := s!"{m}.boxAll{bounds.size} fuel{dimArgs} fun {idx} => do"
+  let body := String.join ((ss.map (·.line)).push s!"pure {y}" |>.toList.map ("\n    " ++ ·))
+  if trace then
+    return .box x s!"Sea.boxTraced {repr (locText op.loc)} ({head}{body})"
+  return .box x (head ++ body)
+
 /-- The Lean type of a tuple of values of the types `ts`, as `Kinds.T`
 nests it: `Unit`, the one type, or `A × B × C`. -/
 def tupleTy (ts : Array Ty) : String :=
@@ -1088,7 +1261,11 @@ def genProgram (p : Program) (modName : String) (trace : Bool := false) (split :
   let hasLoops := !flat.loops.isEmpty
   -- a site with a context of its own reads under `Sea.atCtx`
   let hasCtx := flat.regions.any fun r => r.blocks.any fun b => b.ops.any (·.hasAttr "ctx")
-  let fuelArgs : Array String := if hasLoops then #["fuel"] else #[]
+  let hasBoxes := flat.regions.any fun r => r.blocks.any fun b =>
+    b.ops.any (·.name == "sea.box.all")
+  -- the defs take the loop fuel when a loop or a box is cut by it
+  let usesFuel := hasLoops || hasBoxes
+  let fuelArgs : Array String := if usesFuel then #["fuel"] else #[]
   let act : GenM (Option String × Nat × Nat) := do
     for m in roleProblems do problem m
     for m in flat.problems do problem m
@@ -1212,15 +1389,18 @@ def genProgram (p : Program) (modName : String) (trace : Bool := false) (split :
             if let some m := printShapeProblem op then problem m
             for v in op.operands do discard (tyOf v)
             continue
-          let st ← opStmt op
-          ss := ss.push (if trace then st.traced (locText op.loc) else st)
-          vs := vs.push (op.operands, op.results)
+          if op.name == "sea.box.all" then
+            ss := ss.push (← boxStmt op trace)
+          else
+            let st ← opStmt op
+            ss := ss.push (if trace then st.traced (locText op.loc) else st)
+          vs := vs.push (opUses op, op.results)
         stmts := stmts.insert b.label ss
         vals := vals.insert b.label vs
     if !(← get).errors.isEmpty then return (none, order.size, 0)
     let types := (← get).types
     let tyStr (v : String) : String := (leanTy (types.getD v (.other "?"))).getD "?"
-    let fuelParam : Array String := if hasLoops then #["(fuel : Nat)"] else #[]
+    let fuelParam : Array String := if usesFuel then #["(fuel : Nat)"] else #[]
     let params (l : String) : Array String :=
       let bi := infos.get! l
       fuelParam ++
@@ -1413,6 +1593,7 @@ def genProgram (p : Program) (modName : String) (trace : Bool := false) (split :
       "import SeaBed.Shallow.MemOps",
       "import SeaBed.Shallow.MemFill"] ++
       (if hasLoops || hasCtx then #["import SeaBed.Shallow.Loop"] else #[]) ++
+      (if hasBoxes then #["import SeaBed.Shallow.Box"] else #[]) ++
       (if hasKMem then #["import SeaBed.Shallow.KMem"] else #[]) ++ #[
       "import SeaBed.Deep.Inputs"] ++
       (if trace then #["import SeaBed.Deep.Trace"] else #[]) ++ #[
@@ -1425,9 +1606,14 @@ def genProgram (p : Program) (modName : String) (trace : Bool := false) (split :
       "",
       "open SeaBed Std.WP Lean.Order",
       ""]
-    let run0 := if hasLoops then s!"({blockName entry.label} {loopFuel})" else blockName entry.label
-    let fuelNote := if hasLoops then
+    let run0 := if usesFuel then s!"({blockName entry.label} {loopFuel})" else blockName entry.label
+    let fuelNote := if hasLoops && hasBoxes then
+        #[s!"-- Every loop runs at most {loopFuel} iterations, and every sea.box.all at most",
+          s!"-- {loopFuel} indices (sea-bed-gen --loop-fuel)."]
+      else if hasLoops then
         #[s!"-- Every loop runs at most {loopFuel} iterations (sea-bed-gen --loop-fuel)."]
+      else if hasBoxes then
+        #[s!"-- Every sea.box.all evaluates at most {loopFuel} indices (sea-bed-gen --loop-fuel)."]
       else #[]
     let footer := if trace then #[
       "-- The traced runs: the all-zero oracle (sea-run's `--missing=zero`), then",

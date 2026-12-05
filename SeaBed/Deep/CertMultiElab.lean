@@ -94,8 +94,8 @@ def kindE : SeaBed.Deep.Kind → Expr
 def kindsE (ks : List SeaBed.Deep.Kind) : Expr := mkList (mkConst ``SeaBed.Deep.Kind) (ks.map kindE)
 
 /-- The term of a terminator. A `sea.loop` has none (its summary has
-no encoding here): a program with a loop is refused before
-(`certifyProg`), and `termE!` fails on one. `sea.loop.next` and
+no encoding here), nor has a `sea.box.all`: a program with either is
+refused before (`certifyProg`), and `termE!` fails on one. `sea.loop.next` and
 `sea.loop.exit` are written. -/
 def termE : SeaBed.Deep.Term → Except String Expr
   | .br d as => .ok <| mkApp2 (mkConst ``SeaBed.Deep.Term.br) (mkRawNatLit d) (listNat as)
@@ -104,6 +104,7 @@ def termE : SeaBed.Deep.Term → Except String Expr
   | .halt loc => .ok <| mkApp (mkConst ``SeaBed.Deep.Term.halt) (mkStrLit loc)
   | .unreachable loc => .ok <| mkApp (mkConst ``SeaBed.Deep.Term.unreachable) (mkStrLit loc)
   | .loop .. => .error "sea_cert: a sea.loop (certificates cover loop-free programs)"
+  | .box .. => .error "sea_cert: a sea.box.all (certificates cover loop-free programs without boxes)"
   | .next as obs loc => .ok <| mkApp3 (mkConst ``SeaBed.Deep.Term.next) (listNat as) (obsE obs)
       (mkStrLit loc)
   | .exit j as loc => .ok <| mkApp3 (mkConst ``SeaBed.Deep.Term.exit) (mkRawNatLit j)
@@ -412,6 +413,8 @@ def finishBlock (cx : Ctx) (b : Nat) : B (Expr × Expr) := do
     return (p, chkE s.kcur (mkApp4 (mkConst ``cond [l1]) excT sc.val e₁ e₂))
   | .loop .. | .next .. | .exit .. =>
     throwError "sea_cert: a sea.loop (certificates cover loop-free programs)"
+  | .box .. =>
+    throwError "sea_cert: a sea.box.all (certificates cover loop-free programs without boxes)"
 
 /-- The spec of block `b` for `certifyBlock`. -/
 def blockSpec (cx : Ctx) (b : Nat) : MetaM Spec := do
@@ -468,8 +471,10 @@ def blockTop (cx : Ctx) (b : Nat) (bc : BlockCert) : MetaM (Expr × Expr × Expr
 when there is one (the kernel then checks that `<ns>.A` unfolds to it),
 else about `<ns>.A`. -/
 def certifyProg (ns : Name) (p : Prog) (userTerm : Option Expr := none) : CommandElabM Unit := do
-  if p.blocks.any (!·.loopFree) then
+  if p.blocks.any (·.term matches .loop ..) then
     throwError "sea_cert: the program has a sea.loop; certificates cover loop-free programs"
+  if p.blocks.any (!·.loopFree) then
+    throwError "sea_cert: the program has a sea.box.all; certificates cover programs whose run does not depend on the loop fuel"
   if p.blocks.any (·.body.any fun | .eff _ op _ _ _ => op.ownCtx | _ => false) then
     throwError "sea_cert: the program has a site with a ctx attribute; certificates cover sites read at the run's context"
   let K := max 1 (sea_cert.chunk.get (← getOptions))

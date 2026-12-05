@@ -1154,8 +1154,10 @@ def certifyBlock (ns : Name) (body : Array Instr) (lo hi : Nat) (spec : Spec) (K
 def certify (ns : Name) (p : Prog) (userTerm : Option Expr := none) : CommandElabM Unit := do
   let some blk := p.blocks[0]? | throwError "sea_cert: no block"
   unless p.blocks.size == 1 do throwError "sea_cert: one block only (multi-block is not covered)"
-  if p.blocks.any (!·.loopFree) then
+  if p.blocks.any (·.term matches .loop ..) then
     throwError "sea_cert: the program has a sea.loop; certificates cover loop-free programs"
+  if p.blocks.any (!·.loopFree) then
+    throwError "sea_cert: the program has a sea.box.all; certificates cover programs whose run does not depend on the loop fuel"
   if p.blocks.any (·.body.any fun | .eff _ op _ _ _ => op.ownCtx | _ => false) then
     throwError "sea_cert: the program has a site with a ctx attribute; certificates cover sites read at the run's context"
   let .halt loc := blk.term | throwError "sea_cert: a block that ends in halt only"
