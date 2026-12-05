@@ -78,7 +78,11 @@ not a cycle: the blocks of its body become blocks of the core, after the
 program's own, and the loop ends the block it is in. Its summary regions,
 `inv` and `post j`, are checked as `sea-mlir`'s verifier checks them and kept
 in the loop's terminator, each a block of pure ops with slots of its own; the
-denotation does not run them, as `sea-run` does not. It also checks types:
+denotation does not run them, as `sea-run` does not. A `sea.box.all` also
+ends its block, and the ops after it form a new block of the core, after the
+others; its body is kept in the terminator (`Term.box`) with slots of its own,
+into which the run copies the outer values the body reads.
+It also checks types:
 the kind and width of every operand and result, the arguments of every
 branch, and that every use of a value is dominated by its definition.
 
@@ -296,8 +300,9 @@ uses `Prog.runTr`, which also logs every integer and pointer value as it is
 computed, with the op's location. `Prog.runTr_fst` proves that tracing does
 not change the outcome.
 
-With a `sea.loop`, the evaluator is `Prog.runAt lf` and the traced one
-`Prog.runTrAt lf`, with every loop cut after `lf` iterations per entry;
+With a `sea.loop` or a `sea.box.all`, the evaluator is `Prog.runAt lf` and
+the traced one `Prog.runTrAt lf`, with every loop cut after `lf` iterations
+per entry and every box after `lf` indices;
 `sea-bed-run --loop-fuel` sets `lf` (default 1,000,000).
 
 {docstring SeaBed.Deep.Prog.runAt_eq_denoteAt}

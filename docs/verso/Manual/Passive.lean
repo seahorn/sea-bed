@@ -156,8 +156,9 @@ chapter says that it computes the outcome of the denotation.
 
 {docstring SeaBed.Deep.passivize_sound}
 
-The theorem's only hypothesis is that the program has no `sea.loop`
-(`p.LoopFree`). It holds for every such `Prog`, including programs the checker
+The theorem's only hypothesis is that the program has no `sea.loop` and no
+`sea.box.all` (`p.LoopFree`), the terminators whose run depends on the loop
+fuel. It holds for every such `Prog`, including programs the checker
 would reject, because the `stuck` cases are checks too and the
 renaming handles slots written twice or read before they are written. The
 right-hand side drops the final object table with `.map (·.1)`, since the
@@ -219,7 +220,9 @@ operand has the wrong type. The kind checks disappear from the text, which
 is why only three of the five checks above are printed. The printer covers
 the byte data memory only: it refuses `sea.mem.const`, `sea.shadow.key` and
 the ops of the other memories (`KMem`), and it does not print
-`sea.mem.fill` yet; the passive form itself covers all of them.
+`sea.mem.fill` yet; the passive form itself covers all of them. Like the
+passive form, it refuses a `sea.loop` and a `sea.box.all`, whose run depends
+on the loop fuel.
 
 Every right-hand side lies in a small explicit fragment: a name, or a fully
 qualified function applied with `@` to names, literals and constants. Widths

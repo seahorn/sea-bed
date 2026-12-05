@@ -99,7 +99,7 @@ covers. It accepts a program only if every value has one of these types:
 
 A memory whose chain of versions starts at `sea.mem.const %v shadow` is a
 shadow memory, of either index (below, "Memory"). Every op is one of the
-following 69, besides the container `sea.program`:
+following 71, besides the container `sea.program`:
 
 :::table +header
 *
@@ -111,6 +111,9 @@ following 69, besides the container `sea.program`:
 *
   * Loops
   * `sea.loop`, `sea.loop.next`, `sea.loop.exit`
+*
+  * Boxes
+  * `sea.box.all`, `sea.yield`
 *
   * Checks and inputs
   * `sea.assume`, `sea.assert`, `sea.nondet`
@@ -143,7 +146,8 @@ following 69, besides the container `sea.program`:
 The checker also requires what the definitions rely on: no cycle of blocks
 (a CFG loop; a `sea.loop` is not one), loop bodies that create no object
 (`sea.alloca`, `sea.malloc`, `sea.ptr.nondet`, `sea.global`, `sea.segment`)
-and do not end the run (`sea.halt`, `sea.unreachable`), loop ops whose
+and do not end the run (`sea.halt`, `sea.unreachable`), boxes and box
+bodies as `sea-mlir`'s verifier allows them (below), loop ops whose
 values have the types of the loop's state and exits, loop summaries as
 `sea-mlir`'s verifier allows them (below), no `ctx` attribute on a
 site in a loop body or on an `alloca`, `malloc` or `ptr.nondet` (elsewhere a
@@ -159,7 +163,7 @@ the types each op expects.
 
 ## What is left out
 
-The 22 ops of the dialect that sea-bed does not cover are:
+The 20 ops of the dialect that sea-bed does not cover are:
 
 :::table +header
 *
@@ -184,8 +188,8 @@ The 22 ops of the dialect that sea-bed does not cover are:
   * not yet modelled
 *
   * Boxes
-  * `sea.box.all`, `sea.box.set`, `sea.yield`
-  * not yet modelled; ops with a region
+  * `sea.box.set`
+  * not yet modelled; an op with a region
 *
   * Tracking markers
   * `sea.tracking_on`, `sea.tracking_off`
@@ -240,9 +244,10 @@ is null (`--addr0-is-null`), and `sea.memhavoc` of the null pointer does
 nothing (`--memhavoc-null=noop`, which sea-mlir names an open decision of
 the semantics). It has no step limit: `sea-run` stops a run after
 `--max-steps` steps with `status: step-limit`, a cut-off and not a verdict,
-while sea-bed cuts each `sea.loop` after a loop fuel of iterations per entry
-(`sea-bed-run --loop-fuel`, default 1,000,000, `sea-run`'s default step
-limit), as `blocked`. An iteration takes `sea-run` at least one step, so a
+while sea-bed cuts each `sea.loop` after a loop fuel of iterations per entry,
+and each `sea.box.all` after a loop fuel of indices (`sea-bed-run
+--loop-fuel`, default 1,000,000, `sea-run`'s default step limit), as
+`blocked`. An iteration or an index takes `sea-run` at least one step, so a
 run that `sea-run` completes is not cut by sea-bed.
 
 # How to read a definition
@@ -358,6 +363,39 @@ site with a `ctx`.
   * `sea.loop.exit j`
   * [`Term.exit`](source/SeaBed/Deep/Core.lean.html), `LoopStep.exit`
   * leave the loop by exit `j`, with these values as its successor's arguments
+:::
+
+A `sea.box.all` is the conjunction of its body over a box of one or two
+`i64` indices: dimension `d` ranges over `lo + step * t` for `t` below the
+trip count, `0` if `ub ≤ lo` and `(ub - lo - 1) / step + 1` otherwise
+(unsigned, the upper bound exclusive), and an empty box is `true`. As in
+`sea-run`, the body runs at every index, row-major (the last dimension
+fastest), with no short cut at a false index, so an error of the body at
+any index ends the run. The checker refuses what `sea-mlir`'s verifier
+refuses: other than one or two dimensions, a lower bound outside
+`[0, 2^63)`, a step outside `[1, 2^63)`, body arguments other than one
+`i64` per dimension, a body that does not end in `sea.yield` of an `i1`, and
+in the body an op with a region, an op with effects (a site, an
+assumption, an assertion, a store), an op that names an object, an op with
+a memory result, and a load of a memory defined in the body. The body may
+read the values and memories of the block around it. A box ends its block in
+the core (`Term.box`), so that the run can cut it: the box runs at most a
+loop fuel of indices, and a box that needs more ends the run `blocked` at the
+first index beyond the fuel, after the indices before it.
+
+:::table +header
+*
+  * sea op
+  * Lean
+  * Meaning
+*
+  * `sea.box.all`
+  * [`Term.box`](source/SeaBed/Deep/Core.lean.html), [`Sea.boxAll1`, `Sea.boxAll2`](source/SeaBed/Shallow/Box.lean.html)
+  * the conjunction of the body over the box, at most a loop fuel of indices, then `blocked`
+*
+  * `sea.yield %c`
+  * `BoxBody.yield`
+  * the body's value at an index
 :::
 
 ## Assumptions, assertions and inputs

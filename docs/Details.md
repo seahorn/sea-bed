@@ -129,6 +129,10 @@ memory-safety violations are outcomes, not assumptions.
   defined, and the conformance harness does not compare their output (a
   known gap, not semantics). sea-run counts each print as a step, so
   `--max-steps` can cut a run with prints sooner (not a semantic outcome).
+- `SeaBed/Shallow/Box.lean`: the `sea.box.all` op (sea-mlir's
+  BoxAll.md), the conjunction of a body over a box of one or two `i64`
+  indices, row-major, cut by a fuel of indices (`Sea.boxAll1`,
+  `Sea.boxAll2`, `Sea.boxFrom`); see "Boxes" below.
 - `SeaBed/Shallow/KMem.lean`: the memories other than the byte data
   memory, as one value type `KMem c` of `c`-bit cells keyed by object
   and offset, and their accesses, after sea-run at sea-mlir ad732ed:
@@ -224,6 +228,15 @@ memory-safety violations are outcomes, not assumptions.
   the inputs, an assert failing in iteration 2, a loop that does not
   exit), on inputs keyed by context; the checker's refusals in a loop
   body; and the context rules of input files.
+- `SeaBed/Tests/BoxAll.lean`: three programs with `sea.box.all` (one
+  dimension over a byte memory, two boxes in a block with two
+  dimensions, a box in a `sea.loop` over a keyed memory), each with its
+  denotation proved equal to the generated program and its traces
+  checked against `sea-run --trace`; the cut of a box by the loop fuel;
+  the `sea.shadow.key` program on which sea-run ad732ed differs; the
+  refusals of sea-mlir's box verifier, of the passive printer and of the
+  certificates; and the lemmas of `SeaBed/Shallow/Box.lean` on small
+  boxes.
 - `SeaBed/Tests/KeyedMem.lean`: four programs on keyed, shadow and
   key-indexed memories (a keyed memory with inputs, a shadow memory with
   range ops past the end of an object and through a branch, a
@@ -252,7 +265,7 @@ Not yet: `sea.free`, CFG loops (a cycle of blocks) in the deep
 embedding, word layouts (`aligned`, `unaligned`), memories indexed by
 `!sea.ptr<w>` with `w` other than 64 or by `!sea.addr`, pointers in the
 cells of a keyed or shadow memory, the inputs of key-indexed memories,
-the `sea.box` ops, placement, structs, and proofs of
+`sea.box.set`, placement, structs, and proofs of
 generated programs beyond the examples.
 
 ## The deep embedding
@@ -537,6 +550,68 @@ iterations in 2.7 s. `kernel_rfl` checks each loop program of
 body with a load from a memory input and a havoc of its state memory
 took 29 s, and dropping the input's load brought it to 2 s; why is not
 known.
+
+### Boxes
+
+sea-mlir's `sea.box.all` (BoxAll.md at ad732ed) is an `i1` op with one
+region, the conjunction of its body over a box of one or two `i64`
+indices; `SeaBed/Shallow/Box.lean` gives its meaning:
+
+- **Meaning.** Dimension `d` ranges over `lo + step * t` for `t` below
+  the trip count `Sea.boxTrips` (0 if `ub <=u lo`, else
+  `(ub - lo - 1) /u step + 1`; `lo` in `[0, 2^63)` and `step` in
+  `[1, 2^63)` are attributes, `ub` an `i64` value); the box is their
+  product, row-major (the last dimension fastest). `Sea.boxFrom` runs
+  the body at every index with no short cut at a false one, as sea-run's
+  `execBoxAll`: an error of the body at any index ends the run, also
+  after a false index. An empty box is `true` (`Sea.boxAll1_empty`,
+  `Sea.boxAll2_empty`).
+- **Cut by the loop fuel.** A nondet upper bound gives up to `2^64`
+  indices (`2^128` in two dimensions). `Sea.boxAll1 fuel` and
+  `Sea.boxAll2 fuel` run at most `fuel` indices, and a box that needs
+  more ends the run `blocked` when it reaches the first index beyond
+  the fuel, not before, so the errors of the indices before it are the
+  run's, as in sea-run. The deep embedding passes the loop fuel `lf`;
+  since an index takes sea-run at least one step, a box that sea-run
+  completes is not cut, and a box sea-run stops at its step limit is
+  `cut` in run.py. Once the fuel covers the box it does not matter
+  (`Sea.boxFrom_fuel_enough`).
+- **A terminator in the core.** The checker splits a block at each
+  `sea.box.all`: the box becomes the block's terminator (`Term.box`,
+  with the dimensions, the body and the next block), and the ops after
+  it a new block of the core, after the program's blocks and the loop
+  bodies. The body (`BoxBody`) has slots of its own: the outer values it
+  reads (`caps`, copied once per box), the index arguments and its
+  results. Being a terminator gives the denotation the loop fuel, and
+  keeps `Prog.runAt_eq_denoteAt`, `Prog.runTrAt_fst` and
+  `core.denoteAt = bb0` by `kernel_rfl` as they are. `CBlock.loopFree`
+  is false for a box, so the passive form and the certificates refuse
+  it, as they refuse a loop.
+- **Checked as sea-mlir's verifier.** The checker and the generator
+  refuse (`checkBoxAll` in `SeaBed/Deep/Gen.lean`, after
+  `BoxAllOp::verifyRegions` and `boxBodyRefusal` in sea-mlir's
+  SeaOps.cpp): other than 1 or 2 dimensions, a lower bound or step out of
+  range, body arguments other than one `i64` per dimension, a body that
+  does not end in `sea.yield` of an `i1`, and in the body a `sea.yield`
+  before the end, an op with a region, control flow, an op of another
+  dialect, an op that names an object (`global`, `func_addr`,
+  `segment`), a memory result, an op with effects (sites, `assume`,
+  `assert`, stores and the other memory updates, object creation), and
+  a load of a memory defined in the box. A body op sea-bed does not
+  cover elsewhere is refused as there. `sea.box.set` stays unsupported.
+- **Traces.** As sea-run, the traced run logs a body's index arguments
+  at each index and its integer results; the pointer results of a body
+  op are not logged (sea-run's `execBodyOp` does not log them), and the
+  box's value is logged at the box after the last index.
+- **sea-run ad732ed differs on `sea.shadow.key` in a body.** sea-run
+  evaluates a body's `sea.shadow.key` of an abstract pointer by
+  `evalPureOp`, which drops the pointer's object (keys `0, 1, ...`
+  instead of `obj * 2^65 + off`); sea-bed keeps the key it has outside a
+  box. `SeaBed/Tests/BoxAll.lean` pins sea-bed's run of such a program.
+- **Costs.** The evaluator runs a body in slots of its own, so an index
+  costs its ops and not a copy of the block's slots; on the largest box
+  program compared with sea-run (boxes of 4,096 indices), sea-bed-run
+  takes about 3 times sea-run's time.
 
 ### The passive form
 
