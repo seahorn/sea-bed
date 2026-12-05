@@ -216,7 +216,10 @@ passive form holds `Val`s and tests their kinds; the text declares `v9` a
 `BitVec 64` and applies `Mem.writeBytes` to it directly. The printer
 therefore computes the type of every value and refuses a program in which an
 operand has the wrong type. The kind checks disappear from the text, which
-is why only three of the five checks above are printed.
+is why only three of the five checks above are printed. The printer covers
+the byte data memory only: it refuses `sea.mem.const`, `sea.shadow.key` and
+the ops of the other memories (`KMem`), which the passive form itself
+covers.
 
 Every right-hand side lies in a small explicit fragment: a name, or a fully
 qualified function applied with `@` to names, literals and constants. Widths

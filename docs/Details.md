@@ -20,7 +20,8 @@ memory-safety violations are outcomes, not assumptions.
   and each cell of a `sea.mem.nondet` memory, keyed as sea-run's `--input`
   and by a loop context (`Ctx`, a list of `CtxEntry`: `iter n` or
   `summary`); the ops read at context `[]` (`Oracle.scalar`,
-  `Oracle.cell`), and an input file gives the keys at `[]`. The ops
+  `Oracle.cell`, and `Oracle.wcell` for the `w`-bit cells of the other
+  memories, below), and an input file gives the keys at `[]`. The ops
   `nondet`, `assume` and `check` (`sea.assert`) come with `@[spec]`
   triples for `vcgen`. `Sea.Safe p` is the safety triple, and
   `Sea.benign_of_safe` shows that a safe program never ends in anything but
@@ -122,6 +123,24 @@ memory-safety violations are outcomes, not assumptions.
   the funnel shifts `fshl`/`fshr`; `memset`, `memmove`, `memhavoc`, and
   modification tracking (`tracked`, `mem.is_modified`,
   `mem.reset_modified`).
+- `SeaBed/Shallow/KMem.lean`: the memories other than the byte data
+  memory, as one value type `KMem c` of `c`-bit cells keyed by object
+  and offset, and their accesses, after sea-run at sea-mlir ad732ed:
+  keyed memories (`!sea.mem<!sea.ptr<64>, iC, keyed>`, a cell at every
+  byte address, independent of its neighbours; an access is one whole
+  cell, memset repeats its byte across the cell); shadow memories (a
+  memory whose Mem-SSA chain starts at `sea.mem.const %v shadow`: no
+  null, bounds or liveness check, and offsets that do not wrap, cell `j`
+  of an access at `p` is offset `p.off + j` in 65 bits); and
+  key-indexed memories (`!sea.mem<!sea.key<64>, iC>`), whose index is a
+  `Key`, the value of `sea.shadow.key %b, %o`: the pair (object of `b`,
+  `o`), which sea-run prints as `obj * 2^65 + o`. The addresses of an
+  access are `KAddr` (`data`, `shadow` or `key`), the checks are guards
+  (`KGuard`) and the values total functions (`KTotal`), as in the
+  passive form; read-over-write lemmas as for `Mem`. Cells hold
+  integers only. A key whose offset reaches 2^65 is a `limit` error
+  (sea-run carries it into its next object number, which sea-bed's
+  objects do not have; no key of sea-lower-shadow reaches it).
 - `SeaBed/Deep`: a parser of MLIR's generic form into a small generic AST
   (`Syntax.lean`, `Parse.lean`), and the generator `sea-bed-gen`
   (`Gen.lean`, `SeaBedGen.lean`), which writes a sea program as a shallow
@@ -186,6 +205,15 @@ memory-safety violations are outcomes, not assumptions.
   the inputs, an assert failing in iteration 2, a loop that does not
   exit), on inputs keyed by context; the checker's refusals in a loop
   body; and the context rules of input files.
+- `SeaBed/Tests/KeyedMem.lean`: four programs on keyed, shadow and
+  key-indexed memories (a keyed memory with inputs, a shadow memory with
+  range ops past the end of an object and through a branch, a
+  key-indexed memory, the no-wrap rule), each with its denotation proved
+  equal to the generated program and its traces checked against
+  `sea-run --trace`; a shadow memory in a `sea.loop`; the refusals of
+  sea-mlir's shadow-memory verifier and of the forms sea-bed does not
+  model; and the refusals of the certificate builder and the passive
+  printer.
 - `SeaBed/Tests/DeepLoopSummary.lean`: a loop with summary regions (an
   `inv` and a `post`) and sites read at `[*]` and `[2, *]`: the summary
   is kept in the core and evaluates, the denotation and the generator
@@ -194,8 +222,11 @@ memory-safety violations are outcomes, not assumptions.
   (`loop-summary-invalid.mlir`).
 
 Not yet: `sea.free`, CFG loops (a cycle of blocks) in the deep
-embedding, word layouts, placement, structs, and proofs of generated
-programs beyond the examples.
+embedding, word layouts (`aligned`, `unaligned`), memories indexed by
+`!sea.ptr<w>` with `w` other than 64 or by `!sea.addr`, pointers in the
+cells of a keyed or shadow memory, the inputs of key-indexed memories,
+`sea.mem.fill` and the `sea.box` ops, placement, structs, and proofs of
+generated programs beyond the examples.
 
 ## The deep embedding
 
@@ -220,7 +251,7 @@ The choices, and why:
 
 - **Values are dynamically typed.** The environment is an array of
   `Val`, a sum of the shallow types (`Bool` for `i1`, `BitVec w`, `Ptr`,
-  `Mem`) and `poison`, the value of a slot nothing has written. The
+  `Mem`, `KMem c`, `Key`) and `poison`, the value of a slot nothing has written. The
   checker checks the types the denotation relies on: the kind and width
   of every operand and result of an op, the number and types of the
   values a branch passes, the `i1` condition of `sea.cond_br`, that
@@ -293,6 +324,54 @@ says nothing about the op that computes it (the programs of
 `SeaBed/Tests/DeepOps.lean` use every value for that reason). The Certificates section
 below gives that equation for large programs; how to prove the safety of
 the resulting term for the large benchmark programs is open.
+
+### Keyed, shadow and key-indexed memories
+
+The byte data memory `!sea.mem<!sea.ptr<64>, i8>` is a `Mem`, as
+before; every other memory sea-bed reads is a `KMem c`
+(`SeaBed/Shallow/KMem.lean`), and the ops on it are their own
+constructors of the core (`EffOp.kload`, `kstore`, `kmemset`,
+`kmemmove`, `kmemhavoc`, `kmemNondet`; `PureOp.kmemConst`,
+`shadowKey`). Each carries the memory's static form (`MemForm`: index,
+cell width, keyed, shadow), so a `KMem` value does not carry it.
+
+- **The shadow role is computed, then written into the type.** A
+  shadow memory has the MLIR type of a data memory; the role belongs to
+  the value. `SeaBed/Deep/Roles.lean` (`markShadow`) computes it as
+  sea-mlir's `MemoryRoles` does: classes of memory values linked by
+  updates, branches, `sea.loop` operands, `next` and `exit`, and summary
+  arguments; a class is shadow when its roots are shadow
+  `sea.mem.const`s. It refuses, with sea-mlir's kinds,
+  `shadow.mixed-chain`, `shadow.memmove-mixed` and
+  `shadow.pointer-cell`, and then marks the type of every shadow value
+  with `shadow` after its layout, so that the checker and the generator,
+  which work from types, need nothing else. It also links the operands
+  and the result of a `sea.select` of memories, which sea-mlir's
+  verifier does not admit, so a select of a shadow and a data memory is
+  refused too. A program without a shadow `sea.mem.const` is left as it
+  is.
+- **Which forms.** `Ty.memForm` admits keyed memories of whole-byte
+  cells and exact memories (byte cells for a pointer index, any cell for
+  a key index), as sea-mlir's type verifier does, with a 64-bit pointer
+  or key index. Word layouts are refused: `aligned` needs the alignment
+  of objects, which the object table does not hold, and `unaligned`
+  depends on which cells sea-run's in-place buffer holds, including
+  cells it cached from reads.
+- **What is refused besides.** Pointers in the cells of a `KMem` (the
+  cells hold integers; sea-mlir refuses them in shadow memories);
+  `tracked`, `sea.mem.is_modified` and `sea.mem.reset_modified` on a
+  `KMem`; and `sea.mem.nondet` and `sea.memhavoc` of a key-indexed
+  memory, whose inputs sea-run keys by the 129-bit key, that is by its
+  object number, where sea-bed's oracle is keyed by object names.
+- **Inputs.** The cells of a keyed data memory from `sea.mem.nondet` or
+  `sea.memhavoc` are the oracle's `wcellAt`, which an input file fills
+  from the same `<site>@<obj>+<off>` lines as byte cells.
+- **Traces.** A key prints as sea-run prints it, `n * 2^65 + off`, with
+  `n` sea-run's number of the object (`ObjTable.seaRunIndex`).
+- **The passive form covers them**: each new op has its guard and value
+  and its case of `EffOp.eval_eq_guard`, and `passivize_sound` is
+  unchanged. The passive printer and the certificate builder do not
+  cover them yet, and refuse a program with any of them with a message.
 
 ### Loops
 
@@ -607,7 +686,8 @@ Scope: one block, ending in `halt`; every op of the core (`PureOp`,
 lengths and offsets narrower than 64 bits or `i1`, indices of
 `sea.ptr.index`, `i1` operands of `sea.icmp`, `sea.zext` and `sea.sext`.
 Not covered, with a message: `sea.concat` and `sea.extract` of an `i1`,
-`sea.ptr.index` with more than two indices. `SeaBed/Tests/CertOps.lean`
+`sea.ptr.index` with more than two indices, and the keyed, shadow and
+key-indexed memories (`KMem`) with `sea.shadow.key`. `SeaBed/Tests/CertOps.lean`
 certifies two programs that together use every op and checks that every constructor of
 `PureOp` and `EffOp` and every step lemma occurs in a test certificate.
 

@@ -90,10 +90,15 @@ covers. It accepts a program only if every value has one of these types:
   `BitVec N`;
 * `!sea.ptr<64>`, an abstract pointer;
 * `!sea.mem<!sea.ptr<64>, i8>`, an exact byte memory: one byte per cell,
-  without a layout.
+  without a layout;
+* `!sea.mem<!sea.ptr<64>, iC, keyed>` for `C` a multiple of 8, a keyed
+  memory: a `C`-bit cell at every byte address;
+* `!sea.key<64>`, the key of a shadow cell, and `!sea.mem<!sea.key<64>,
+  iC>` and `!sea.mem<!sea.key<64>, iC, keyed>`, the memories it indexes.
 
-and every op is one of the following 66, besides the container
-`sea.program`:
+A memory whose chain of versions starts at `sea.mem.const %v shadow` is a
+shadow memory, of either index (below, "Memory"). Every op is one of the
+following 68, besides the container `sea.program`:
 
 :::table +header
 *
@@ -131,7 +136,7 @@ and every op is one of the following 66, besides the container
   * `sea.alloca`, `sea.malloc`, `sea.global`, `sea.func_addr`
 *
   * Memory
-  * `sea.mem.nondet`, `sea.load`, `sea.store`, `sea.memset`, `sea.memmove`, `sea.memhavoc`, `sea.mem.is_modified`, `sea.mem.reset_modified`
+  * `sea.mem.nondet`, `sea.mem.const`, `sea.load`, `sea.store`, `sea.memset`, `sea.memmove`, `sea.memhavoc`, `sea.mem.is_modified`, `sea.mem.reset_modified`, `sea.shadow.key`
 :::
 
 The checker also requires what the definitions rely on: no cycle of blocks
@@ -144,7 +149,10 @@ site in a loop body or on an `alloca`, `malloc` or `ptr.nondet` (elsewhere a
 `ctx` makes a site read at that context, as in `sea-run`), one site op per
 site and context, an entry block without
 arguments, every memory update marked
-`inplace` (as `sea-run` requires), loads and stores of whole bytes, sizes,
+`inplace` (as `sea-run` requires), loads and stores of whole bytes (of
+whole cells, and of one cell in a keyed memory), integer cells only in the
+memories other than the byte data memory, no modification tracking there,
+shadow memories as `sea-mlir`'s verifier allows them (below), sizes,
 lengths and indices of at most 64 bits, and operands and branch arguments of
 the types each op expects.
 
@@ -171,16 +179,16 @@ The 27 ops of the dialect that sea-bed does not cover are:
   * objects never die; there is no use after free
 *
   * Memory
-  * `sea.mem.const`, `sea.mem.fill`
+  * `sea.mem.fill`
   * not yet modelled
 *
   * Arithmetic and pointers
   * `sea.abs`, `sea.sdivo`, `sea.nego`, `sea.ptr.diff`
   * not yet modelled
 *
-  * Bounded conjunctions
-  * `sea.box.all`, `sea.yield`
-  * not yet modelled; an op with a region
+  * Boxes
+  * `sea.box.all`, `sea.box.set`, `sea.yield`
+  * not yet modelled; ops with a region
 *
   * Printing
   * `sea.print`, `sea.print.mem`, `sea.print.scope`, `sea.print.end`
@@ -191,8 +199,10 @@ The 27 ops of the dialect that sea-bed does not cover are:
   * removed by `--sea-apply-tracking` before sea-bed reads the program
 :::
 
-Types are left out with them: `!sea.addr`, pointers of other widths,
-memories with other cells or with a word or keyed layout, and structs. The
+Types are left out with them: `!sea.addr`, pointers and keys of other
+widths, memories with a word layout (`aligned`, `unaligned`) or with other
+indices, pointer-indexed exact memories of cells wider than a byte (which
+`sea-mlir` does not admit either), and structs. The
 `seaimp` dialect, which is lowered to `sea`, is not covered either.
 
 Nothing outside the fragment is approximated. The checker reports every op
@@ -242,7 +252,8 @@ the shallow embedding describes the monad; three facts suffice here.
   object and offset.
 * A run keeps a table of the objects allocated so far, with their sizes.
   Memory is not part of this state: a `!sea.mem` is an ordinary Lean value,
-  of type `Mem`, passed from op to op as the SSA value it is.
+  of type `Mem` (or `KMem c`, below), passed from op to op as the SSA value
+  it is.
 * A run that does not halt ends with an `Outcome`: `blocked`, `failed`,
   `memError`, `limit` or `stuck`.
 
@@ -661,6 +672,39 @@ example (site : Nat) (m : Mem) (p : Ptr) (len : BitVec 64) (tracked : Bool) :
 Null plus a nonzero offset fails at the first cell with `memError null`.
 `sea-run` checks only the first and the last cell of a havoc, and so does
 the definition.
+
+## Keyed, shadow and key-indexed memories
+
+Every memory other than the byte data memory is a value of type
+[`KMem c`](source/SeaBed/Shallow/KMem.lean.html#L90), with `c`-bit cells
+keyed by object and offset, and its ops are those of
+[`KMem.lean`](source/SeaBed/Shallow/KMem.lean.html#L238), after `sea-run`:
+
+* *Keyed* (`!sea.mem<!sea.ptr<64>, iC, keyed>`): a cell at every byte
+  address, independent of its neighbours, so a store at `p + 1` leaves the
+  cell at `p` as it was. A load or store is one whole cell, `sea.memset`
+  repeats its byte across each cell, and a range op of `n` bytes acts on
+  the `n` cells from its start. The checks are those of the byte memory.
+* *Shadow* (a chain from `sea.mem.const %v shadow`): no null, bounds or
+  liveness check, and offsets that do not wrap: cell `j` of an access at
+  `p` is offset `p.off + j` of `p`'s object in 65 bits. A shadow memory has
+  the type of a data memory; sea-bed computes the role of each memory value
+  as `sea-mlir` does (`markShadow` in
+  [`Roles.lean`](source/SeaBed/Deep/Roles.lean.html#L1)) and refuses, with
+  `sea-mlir`'s kinds, a chain that is shadow on one path and data on another
+  (`shadow.mixed-chain`), a memmove between the two (`shadow.memmove-mixed`)
+  and a pointer in a shadow cell (`shadow.pointer-cell`).
+* *Key-indexed* (`!sea.mem<!sea.key<64>, iC>`): indexed by
+  [`Key`](source/SeaBed/Shallow/KMem.lean.html#L78), the value of
+  `sea.shadow.key %b, %o`, the pair of `b`'s object and the 65-bit offset
+  `o`; `sea-run` prints it as `n * 2^65 + o`, `n` its number of the object.
+  An offset that reaches `2^65` is `limit`. Inputs of such memories
+  (`sea.mem.nondet`, `sea.memhavoc`) are refused: `sea-run` keys them by its
+  object numbers.
+
+The cells of a keyed data memory from `sea.mem.nondet` or `sea.memhavoc` are
+the oracle's `wcellAt`, which an input file fills from the same lines as the
+bytes of a byte memory.
 
 The one place where sea-bed and `sea-run` differ by design is a read of an
 earlier version. `sea-run` executes each chain of memory versions in one
