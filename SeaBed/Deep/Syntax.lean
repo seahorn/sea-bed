@@ -160,6 +160,14 @@ def MemForm.ty (f : MemForm) : Ty :=
   .mem (if f.keyIdx then .key 64 else .ptr 64) (.int f.cell)
     (if f.shadow then (if l.isEmpty then "shadow" else l ++ ", shadow") else l)
 
+/-- The type of a range op's length on a memory of the form `f`: the
+index width (sea-mlir's `verifyAccess`). -/
+def MemForm.lenTy (f : MemForm) : Ty := .int (if f.keyIdx then 129 else 64)
+
+/-- The type of a memset's value: one index unit (sea-mlir's
+`getUnitType`), a byte on a keyed memory, the cell on the exact layout. -/
+def MemForm.unitTy (f : MemForm) : Ty := .int (if f.keyed then 8 else f.cell)
+
 /-- The form of a memory type, if sea-bed reads it as a `KMem`, or why
 not. The data byte memory `!sea.mem<!sea.ptr<64>, i8>` is a `Mem`, not
 a `KMem` (`.ok none`). sea-mlir's type verifier (`MemType::verify`,
@@ -183,7 +191,7 @@ def Ty.memForm (t : Ty) : Except String (Option MemForm) :=
       | "keyed" => pure true
       | "aligned" | "unaligned" => throw s!"the word layout {l} (not modelled)"
       | _ => throw s!"the layout {l}"
-    if c == 0 then throw "a memory of i0 cells"
+    if c ≤ 1 then throw s!"a memory of i{c} cells (not modelled)"
     if keyed && c % 8 != 0 then throw s!"a keyed memory of i{c} cells (sea-mlir: whole bytes)"
     if !keyed && !keyIdx && c != 8 then
       throw s!"a pointer-indexed exact memory of i{c} cells (sea-mlir: i8)"

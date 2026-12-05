@@ -272,7 +272,8 @@ inductive PureOp where
   /-- `sea.mem.const %v [shadow]` of a memory of the form `f`
   (`KMem.const`). -/
   | kmemConst (f : MemForm)
-  /-- `sea.shadow.key %b, %o` (`Key.ofPtr`). -/
+  /-- `sea.shadow.key %b, %o` (`Sea.shadowKey`): `limit` unless `%b` is
+  an object start. -/
   | shadowKey
   deriving Repr, BEq
 
@@ -358,7 +359,11 @@ def PureOp.eval (op : PureOp) (args : List Val) : Except Outcome Val :=
   | .resetModified, [m, p] => do return .mem ((← m.getMem).resetModified (← p.getPtr))
   | .memConst, [v] => do return .mem (Mem.const (← v.getBv 8))
   | .kmemConst f, [v] => do return .kmem f.cell (KMem.const (← v.getBv f.cell))
-  | .shadowKey, [b, o] => do return .key (Key.ofPtr (← b.getPtr) (← o.getBv 65))
+  | .shadowKey, [b, o] => do
+    let p ← b.getPtr
+    -- a base that is not an object start is a `limit` (`Sea.shadowKey`)
+    if p.off != 0 then throw .limit
+    return .key (Key.ofPtr p (← o.getBv 65))
   | _, _ => throw .stuck
 
 /-! ## Ops with an effect -/

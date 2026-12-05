@@ -82,7 +82,9 @@ structure Key where
 
 /-- `sea.shadow.key %b, %o : !sea.ptr<64>, i65 -> !sea.key<64>`
 (I:2629-2645): the object of `b` and the offset `o`. The offset of `b`
-is not part of the key: sea-run reads only `b`'s object. -/
+is not part of the key: sea-run (ad732ed) reads only `b`'s object. See
+`Sea.shadowKey` for the op, which refuses a `b` that is not an object
+start. -/
 def Key.ofPtr (b : Ptr) (o : BitVec 65) : Key := ⟨b.obj, o⟩
 
 /-- A memory of `c`-bit cells keyed by (object, offset): a keyed, shadow
@@ -269,6 +271,15 @@ def kmemmove (m : KMem c) (a : KAddr) (src : KMem c) (b : KAddr) (len : Nat) :
 values for the site (I:1895-1918). -/
 def kmemhavoc (site : Nat) (m : KMem c) (a : KAddr) (len : Nat) : Sea (KMem c) :=
   fun o t => (KGuard.memhavoc t a len).map fun _ => (KTotal.memhavoc (o.wcell site c) m a len, t)
+
+/-- `sea.shadow.key %b, %o`: the key `Key.ofPtr b o` when `b` is the
+start of its object (offset 0), else a `limit` error. sea-mlir's op
+contract (SeaOps.td) requires the base to be an object start, since the
+key is built from the object alone and the offset of `b` would be lost;
+sea-run ad732ed still ignores that offset, which sea-mlir has decided to
+refuse, and sea-bed gives such a base no meaning. -/
+def shadowKey (b : Ptr) (o : BitVec 65) : Sea Key :=
+  fun _ t => if b.off = 0 then .ok (Key.ofPtr b o, t) else .error .limit
 
 end Sea
 

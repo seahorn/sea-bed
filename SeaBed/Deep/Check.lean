@@ -164,10 +164,10 @@ def decodeOp (op : Op) : GenM Decoded := do
     | .int 1 => return .pure (.select .bool)
     | .int w => return .pure (.select (.bv w))
     | .ptr _ => return .pure (.select .ptr)
-    | .key _ => return .pure (.select .key)
+    | .key _ => problem keySelect; return .none
     | .mem .. =>
       match rty.memForm with
-      | .ok (some f) => return .pure (.select (.kmem f))
+      | .ok (some _) => problem keySelect; return .none
       | _ => return .pure (.select .mem)
     | t => problem s!"sea.select of {t}"; return .none
   | "sea.zext" | "sea.sext" =>
@@ -372,14 +372,6 @@ def Kind.ty : Kind → Ty
 
 /-- The type of the address of an access to a memory of the form `f`. -/
 def MemForm.addrTy (f : MemForm) : Ty := if f.keyIdx then keyTy else ptrTy
-
-/-- The type of a range op's length on a memory of the form `f`: the
-index width (sea-mlir's `verifyAccess`). -/
-def MemForm.lenTy (f : MemForm) : Ty := .int (if f.keyIdx then 129 else 64)
-
-/-- The type of a memset's value: one index unit (sea-mlir's
-`getUnitType`), a byte on a keyed memory, the cell on the exact layout. -/
-def MemForm.unitTy (f : MemForm) : Ty := .int (if f.keyed then 8 else f.cell)
 
 /-- The types of a pure op's operands and of its result: those its
 `PureOp.eval` tests. -/

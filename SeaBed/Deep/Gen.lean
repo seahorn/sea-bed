@@ -336,6 +336,20 @@ not the object's name, and sea-bed's oracle is keyed by names. -/
 def keyedInputs : String :=
   "sea.mem.nondet or sea.memhavoc of a key-indexed memory (sea-run keys its inputs by the key's integer, with its object number; not modelled)"
 
+/-- A `sea.select` of a key or of a keyed, shadow or key-indexed memory:
+sea-mlir's `SelectOp` takes only bit vectors, addresses, pointers and
+structs (SeaOps.td), so it is not valid MLIR. (`PureOp.select` has the
+kinds `.key` and `.kmem`, which no checked program reaches.) -/
+def keySelect : String :=
+  "sea.select of a key or of a keyed, shadow or key-indexed memory (not valid in sea-mlir)"
+
+/-- A report when the length operand `v` of a range op on a memory of
+the form `f` is not of its index width (`MemForm.lenTy`), as the checker
+reports it. -/
+def checkLen (name : String) (f : MemForm) (v : String) : GenM Unit := do
+  let t ← tyOf v
+  if t != f.lenTy then problem s!"{name}: operand %{v} of type {t}, expected {f.lenTy}"
+
 /-- The statement of one non-terminator op. -/
 def opStmt (op : Op) : GenM Stmt := do
   let a (i : Nat) : String := valName (op.operands[i]?.getD "?")
@@ -368,7 +382,10 @@ def opStmt (op : Op) : GenM Stmt := do
     if (← tyOf (o 0)) == .int 1 && (p == "eq" || p == "ne") then
       return .pure x lty (cmpExpr p (a 0) (a 1))
     return .pure x lty (cmpExpr p (← asBv (o 0)) (← asBv (o 1)))
-  | "sea.select" => return .pure x lty s!"if {a 0} then {a 1} else {a 2}"
+  | "sea.select" =>
+    if rty matches .key _ then problem keySelect
+    if let .ok (some _) := rty.memForm then problem keySelect
+    return .pure x lty s!"if {a 0} then {a 1} else {a 2}"
   | "sea.zext" | "sea.sext" =>
     let w ← intWidth rty name
     let f := if name == "sea.zext" then "setWidth" else "signExtend"
@@ -466,7 +483,7 @@ def opStmt (op : Op) : GenM Stmt := do
     | .error m => problem s!"unsupported memory: {m}"; return .eff ""
   | "sea.shadow.key" =>
     if rty != .key 64 then problem s!"sea.shadow.key of {rty}"
-    return .pure x lty s!"Key.ofPtr {a 0} {a 1}"
+    return .bind x lty s!"Sea.shadowKey {a 0} {a 1}"
   | "sea.load" =>
     if let some f ← memFormOf (o 0) then
       let some n ← kAccessCells f rty | return .eff ""
@@ -496,6 +513,10 @@ def opStmt (op : Op) : GenM Stmt := do
     needInplace op
     if let some f ← memFormOf (o 0) then
       noKTracked op
+      checkLen op.name f (o 3)
+      let vt ← tyOf (o 2)
+      if vt != f.unitTy then
+        problem s!"{op.name}: operand %{o 2} of type {vt}, expected {f.unitTy}"
       let v := if f.keyed then s!"((BitVec.replicate {f.cell / 8} {a 2}).setWidth {f.cell})" else a 2
       return .bind x lty s!"Sea.kmemset {a 0} {kaddrLit f (a 1)} {v} {a 3}.toNat"
     if (← tyOf (o 2)) != .int 8 then problem "sea.memset of a non-i8 value"
@@ -504,6 +525,7 @@ def opStmt (op : Op) : GenM Stmt := do
     needInplace op
     if let some f ← memFormOf (o 0) then
       noKTracked op
+      checkLen op.name f (o 4)
       return .bind x lty
         s!"Sea.kmemmove {a 0} {kaddrLit f (a 1)} {a 2} {kaddrLit f (a 3)} {a 4}.toNat"
     return .bind x lty s!"Sea.memmove {a 0} {a 1} {a 2} {a 3} {← asU64 (o 4)}{trackedArg op}"
@@ -512,6 +534,7 @@ def opStmt (op : Op) : GenM Stmt := do
     if let some f ← memFormOf (o 0) then
       noKTracked op
       if f.keyIdx then problem keyedInputs
+      checkLen op.name f (o 2)
       return .bind x lty
         (← atOwnCtx op s!"Sea.kmemhavoc {← siteOf op} {a 0} {kaddrLit f (a 1)} {a 2}.toNat")
     return .bind x lty

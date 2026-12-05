@@ -353,7 +353,8 @@ cell width, keyed, shadow), so a `KMem` value does not carry it.
 - **Which forms.** `Ty.memForm` admits keyed memories of whole-byte
   cells and exact memories (byte cells for a pointer index, any cell for
   a key index), as sea-mlir's type verifier does, with a 64-bit pointer
-  or key index. Word layouts are refused: `aligned` needs the alignment
+  or key index; a cell is at least 2 bits wide (`i1` cells are not
+  modelled: a load would give a bit vector where `i1` is a Boolean). Word layouts are refused: `aligned` needs the alignment
   of objects, which the object table does not hold, and `unaligned`
   depends on which cells sea-run's in-place buffer holds, including
   cells it cached from reads.
@@ -363,8 +364,20 @@ cell width, keyed, shadow), so a `KMem` value does not carry it.
   `KMem`; and `sea.mem.nondet` and `sea.memhavoc` of a key-indexed
   memory, whose inputs sea-run keys by the 129-bit key, that is by its
   object number, where sea-bed's oracle is keyed by object names.
-- **Inputs.** The cells of a keyed data memory from `sea.mem.nondet` or
-  `sea.memhavoc` are the oracle's `wcellAt`, which an input file fills
+- **`sea.shadow.key`.** The base must be an object start (offset 0);
+  any other base is a `limit` error at the op (`Sea.shadowKey`).
+  sea-mlir's op contract does not allow it, since the offset of the base
+  is not part of the key. sea-run ad732ed still ignores that offset and
+  goes on; the refusal follows sea-mlir's decision, and sea-run will
+  follow it.
+- **`sea.select`.** A select of a key or of a keyed, shadow or
+  key-indexed memory is refused: sea-mlir's `SelectOp` takes only bit
+  vectors, addresses, pointers and structs. (`PureOp.select` still has
+  the kinds, which no checked program reaches.) The layout `shadow`
+  in an input type is refused too: it is sea-bed's own mark.
+- **Inputs.** The cells of a keyed data memory from `sea.mem.nondet`, and the
+  cells `sea.memhavoc` gives any `KMem` other than a key-indexed one,
+  are the oracle's `wcellAt`, which an input file fills
   from the same `<site>@<obj>+<off>` lines as byte cells.
 - **Traces.** A key prints as sea-run prints it, `n * 2^65 + off`, with
   `n` sea-run's number of the object (`ObjTable.seaRunIndex`).

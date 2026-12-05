@@ -425,9 +425,9 @@ def bb0 : Sea Unit := do
   let v3 : BitVec 65 := (BitVec.ofInt 65 (-1))
   let v4 : BitVec 32 := 7#32
   let v5 : Ptr ← Sea.alloca v0 0
-  let v6 : Key := Key.ofPtr v5 v1
-  let v7 : Key := Key.ofPtr v5 v2
-  let v8 : Key := Key.ofPtr v5 v3
+  let v6 : Key ← Sea.shadowKey v5 v1
+  let v7 : Key ← Sea.shadowKey v5 v2
+  let v8 : Key ← Sea.shadowKey v5 v3
   let v9 : (KMem 32) := KMem.const v4
   let v10 : BitVec 64 := 72623859790382856#64
   let v11 : (KMem 32) ← Sea.kstore 2 v9 (KAddr.key v6) v10
@@ -770,6 +770,217 @@ def keyHavocText : String := "\"builtin.module\"() ({
 #guard refused keyNondetText "sea.mem.nondet or sea.memhavoc of a key-indexed memory"
 #guard refused keyHavocText "sea.mem.nondet or sea.memhavoc of a key-indexed memory"
 
+
+/-! ## Regression programs
+
+Each is also run by sea-run (`--missing=zero --trace`, with the input file
+where one is given): the values it prints are those below. Where sea-bed
+stops on purpose, where sea-run goes on, the run is checked only up to
+there.
+
+* `havnull`: a `sea.memhavoc` of the null pointer is a no-op on a data
+  keyed memory (sea-run's default `--memhavoc-null=noop`), so the run
+  reaches the load through the null pointer, which fails (`null`); on a
+  shadow memory it is a havoc like any other, and the load after it gives
+  the input cell (5).
+* `keywrap`: a store of two cells from the last offset of a key (sea-run
+  carries into the next object's key, sea-bed has no object numbers and
+  stops with `limit`, `keyRoom`).
+* `oobrange`: a `sea.memset` of four cells from offset 6 of an object of
+  size 8 on a data keyed memory: `oob`.
+* `offkey`: a `sea.shadow.key` of a base that is not an object start.
+  sea-run ad732ed ignores the offset of the base and goes on; sea-mlir
+  has decided that the op's contract does not allow it, and sea-bed gives
+  it no meaning: `limit` at the op.
+* `loopmix`: a shadow memory and a data memory that meet at the same
+  `sea.loop`: refused, as sea-run refuses it (`shadow.mixed-chain`).
+* `spoof`: the layout `shadow` written in an MLIR type, which sea-mlir
+  does not parse, is sea-bed's own mark, and is refused.
+* `selkey`, `selmem`: a `sea.select` of a key or of a keyed memory, which
+  sea-mlir's verifier refuses (the select takes bit vectors, addresses,
+  pointers and structs).
+* `i1mem`: a memory of `i1` cells, not modelled. -/
+
+def havnullText : String := "\"builtin.module\"() ({
+  \"sea.program\"() <{sym_name = \"p3\"}> ({
+    %0 = \"sea.const\"() <{value = 2 : i64}> : () -> i64
+    %1 = \"sea.const\"() <{value = 3 : i16}> : () -> i16
+    %2 = \"sea.ptr.null\"() : () -> !sea.ptr<64>
+    %3 = \"sea.mem.const\"(%1) : (i16) -> !sea.mem<!sea.ptr<64>, i16, keyed>
+    %4 = \"sea.memhavoc\"(%3, %2, %0) <{inplace, site = 1 : i64}> : (!sea.mem<!sea.ptr<64>, i16, keyed>, !sea.ptr<64>, i64) -> !sea.mem<!sea.ptr<64>, i16, keyed>
+    %5 = \"sea.mem.const\"(%1) <{shadow}> : (i16) -> !sea.mem<!sea.ptr<64>, i16, keyed>
+    %6 = \"sea.memhavoc\"(%5, %2, %0) <{inplace, site = 2 : i64}> : (!sea.mem<!sea.ptr<64>, i16, keyed>, !sea.ptr<64>, i64) -> !sea.mem<!sea.ptr<64>, i16, keyed>
+    %7 = \"sea.load\"(%6, %2) : (!sea.mem<!sea.ptr<64>, i16, keyed>, !sea.ptr<64>) -> i16
+    %8 = \"sea.load\"(%4, %2) : (!sea.mem<!sea.ptr<64>, i16, keyed>, !sea.ptr<64>) -> i16
+    \"sea.halt\"() : () -> ()
+  }) : () -> ()
+}) : () -> ()"
+
+def keywrapText : String := "\"builtin.module\"() ({
+  \"sea.program\"() <{sym_name = \"p1\"}> ({
+    %0 = \"sea.const\"() <{value = 8 : i64}> : () -> i64
+    %1 = \"sea.const\"() <{value = -1 : i65}> : () -> i65
+    %2 = \"sea.const\"() <{value = 0 : i65}> : () -> i65
+    %3 = \"sea.const\"() <{value = 7 : i32}> : () -> i32
+    %4 = \"sea.alloca\"(%0) <{align = 1 : i64, site = 0 : i64}> : (i64) -> !sea.ptr<64>
+    %5 = \"sea.alloca\"(%0) <{align = 1 : i64, site = 1 : i64}> : (i64) -> !sea.ptr<64>
+    %6 = \"sea.shadow.key\"(%4, %1) : (!sea.ptr<64>, i65) -> !sea.key<64>
+    %7 = \"sea.shadow.key\"(%5, %2) : (!sea.ptr<64>, i65) -> !sea.key<64>
+    %8 = \"sea.mem.const\"(%3) <{shadow}> : (i32) -> !sea.mem<!sea.key<64>, i32>
+    %9 = \"sea.const\"() <{value = 5 : i64}> : () -> i64
+    %10 = \"sea.const\"() <{value = -1 : i64}> : () -> i64
+    %11 = \"sea.store\"(%8, %6, %10) <{inplace}> : (!sea.mem<!sea.key<64>, i32>, !sea.key<64>, i64) -> !sea.mem<!sea.key<64>, i32>
+    %12 = \"sea.load\"(%11, %7) : (!sea.mem<!sea.key<64>, i32>, !sea.key<64>) -> i32
+    \"sea.halt\"() : () -> ()
+  }) : () -> ()
+}) : () -> ()"
+
+def oobText : String := "\"builtin.module\"() ({
+  \"sea.program\"() <{sym_name = \"oobrange\"}> ({
+    %0 = \"sea.const\"() <{value = 8 : i64}> : () -> i64
+    %1 = \"sea.const\"() <{value = 6 : i64}> : () -> i64
+    %2 = \"sea.const\"() <{value = 4 : i64}> : () -> i64
+    %3 = \"sea.const\"() <{value = 7 : i8}> : () -> i8
+    %4 = \"sea.const\"() <{value = 3 : i16}> : () -> i16
+    %5 = \"sea.alloca\"(%0) <{align = 2 : i64, site = 0 : i64}> : (i64) -> !sea.ptr<64>
+    %6 = \"sea.ptr.add\"(%5, %1) : (!sea.ptr<64>, i64) -> !sea.ptr<64>
+    %7 = \"sea.mem.const\"(%4) : (i16) -> !sea.mem<!sea.ptr<64>, i16, keyed>
+    %8 = \"sea.memset\"(%7, %6, %3, %2) <{inplace}> : (!sea.mem<!sea.ptr<64>, i16, keyed>, !sea.ptr<64>, i8, i64) -> !sea.mem<!sea.ptr<64>, i16, keyed>
+    \"sea.halt\"() : () -> ()
+  }) : () -> ()
+}) : () -> ()"
+
+def offkeyText : String := "\"builtin.module\"() ({
+  \"sea.program\"() <{sym_name = \"offkey\"}> ({
+    %0 = \"sea.const\"() <{value = 8 : i64}> : () -> i64
+    %1 = \"sea.const\"() <{value = 4 : i64}> : () -> i64
+    %2 = \"sea.const\"() <{value = 0 : i65}> : () -> i65
+    %3 = \"sea.const\"() <{value = 5 : i32}> : () -> i32
+    %4 = \"sea.alloca\"(%0) <{align = 1 : i64, site = 0 : i64}> : (i64) -> !sea.ptr<64>
+    %5 = \"sea.ptr.add\"(%4, %1) : (!sea.ptr<64>, i64) -> !sea.ptr<64>
+    %6 = \"sea.shadow.key\"(%5, %2) : (!sea.ptr<64>, i65) -> !sea.key<64>
+    %7 = \"sea.mem.const\"(%3) <{shadow}> : (i32) -> !sea.mem<!sea.key<64>, i32>
+    %8 = \"sea.load\"(%7, %6) : (!sea.mem<!sea.key<64>, i32>, !sea.key<64>) -> i32
+    \"sea.halt\"() : () -> ()
+  }) : () -> ()
+}) : () -> ()"
+
+def loopmixText : String := "\"builtin.module\"() ({
+  \"sea.program\"() <{sym_name = \"shloop\"}> ({
+    %0 = \"sea.const\"() <{value = 0 : i64}> : () -> i64
+    %1 = \"sea.const\"() <{value = 8 : i64}> : () -> i64
+    %2 = \"sea.const\"() <{value = 0 : i8}> : () -> i8
+    %3 = \"sea.alloca\"(%1) <{align = 1 : i64, site = 0 : i64}> : (i64) -> !sea.ptr<64>
+    %4 = \"sea.mem.const\"(%2) <{shadow}> : (i8) -> !sea.mem<!sea.ptr<64>, i8>
+    \"sea.loop\"(%0, %4, %3)[^bb1] <{operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg0: i64, %arg1: !sea.mem<!sea.ptr<64>, i8>, %arg2: !sea.ptr<64>):
+      %11 = \"sea.const\"() <{value = 3 : i64}> : () -> i64
+      %12 = \"sea.icmp\"(%arg0, %11) <{predicate = 6 : i64}> : (i64, i64) -> i1
+      \"sea.cond_br\"(%12)[^bb1, ^bb2] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+    ^bb1:  // pred: ^bb0
+      %13 = \"sea.const\"() <{value = 1 : i64}> : () -> i64
+      %14 = \"sea.const\"() <{value = 10 : i64}> : () -> i64
+      %15 = \"sea.add\"(%arg0, %14) : (i64, i64) -> i64
+      %16 = \"sea.ptr.add\"(%arg2, %15) : (!sea.ptr<64>, i64) -> !sea.ptr<64>
+      %17 = \"sea.trunc\"(%15) : (i64) -> i8
+      %18 = \"sea.store\"(%arg1, %16, %17) <{inplace}> : (!sea.mem<!sea.ptr<64>, i8>, !sea.ptr<64>, i8) -> !sea.mem<!sea.ptr<64>, i8>
+      %19 = \"sea.add\"(%arg0, %13) : (i64, i64) -> i64
+      %90 = \"sea.mem.nondet\"() <{name = \"d\", site = 9 : i64}> : () -> !sea.mem<!sea.ptr<64>, i8>
+      \"sea.loop.next\"(%19, %90) : (i64, !sea.mem<!sea.ptr<64>, i8>) -> ()
+    ^bb2:  // pred: ^bb0
+      \"sea.loop.exit\"(%arg1) <{exit = 0 : i64}> : (!sea.mem<!sea.ptr<64>, i8>) -> ()
+    }, {
+    }) : (i64, !sea.mem<!sea.ptr<64>, i8>, !sea.ptr<64>) -> ()
+  ^bb1(%5: !sea.mem<!sea.ptr<64>, i8>):  // pred: ^bb0
+    %6 = \"sea.const\"() <{value = 11 : i64}> : () -> i64
+    %7 = \"sea.ptr.add\"(%3, %6) : (!sea.ptr<64>, i64) -> !sea.ptr<64>
+    %8 = \"sea.load\"(%5, %7) : (!sea.mem<!sea.ptr<64>, i8>, !sea.ptr<64>) -> i8
+    %9 = \"sea.const\"() <{value = 11 : i8}> : () -> i8
+    %10 = \"sea.icmp\"(%8, %9) <{predicate = 0 : i64}> : (i8, i8) -> i1
+    \"sea.assert\"(%10) : (i1) -> ()
+    \"sea.halt\"() : () -> ()
+  }) : () -> ()
+}) : () -> ()"
+
+def spoofText : String := "\"builtin.module\"() ({
+  \"sea.program\"() <{sym_name = \"p7\"}> ({
+    %0 = \"sea.mem.nondet\"() <{name = \"m\", site = 0 : i64}> : () -> !sea.mem<!sea.ptr<64>, i8, shadow>
+    %1 = \"sea.ptr.null\"() : () -> !sea.ptr<64>
+    %2 = \"sea.load\"(%0, %1) : (!sea.mem<!sea.ptr<64>, i8, shadow>, !sea.ptr<64>) -> i8
+    \"sea.halt\"() : () -> ()
+  }) : () -> ()
+}) : () -> ()"
+
+def selkeyText : String := "\"builtin.module\"() ({
+  \"sea.program\"() <{sym_name = \"selkey\"}> ({
+    %0 = \"sea.const\"() <{value = 8 : i64}> : () -> i64
+    %1 = \"sea.const\"() <{value = 0 : i65}> : () -> i65
+    %2 = \"sea.alloca\"(%0) <{align = 1 : i64, site = 0 : i64}> : (i64) -> !sea.ptr<64>
+    %3 = \"sea.shadow.key\"(%2, %1) : (!sea.ptr<64>, i65) -> !sea.key<64>
+    %4 = \"sea.nondet\"() <{callee = \"c\", site = 1 : i64}> : () -> i1
+    %5 = \"sea.select\"(%4, %3, %3) : (i1, !sea.key<64>, !sea.key<64>) -> !sea.key<64>
+    \"sea.halt\"() : () -> ()
+  }) : () -> ()
+}) : () -> ()"
+
+def selmemText : String := "\"builtin.module\"() ({
+  \"sea.program\"() <{sym_name = \"selmem\"}> ({
+    %0 = \"sea.const\"() <{value = 3 : i16}> : () -> i16
+    %1 = \"sea.mem.const\"(%0) : (i16) -> !sea.mem<!sea.ptr<64>, i16, keyed>
+    %2 = \"sea.nondet\"() <{callee = \"c\", site = 1 : i64}> : () -> i1
+    %3 = \"sea.select\"(%2, %1, %1) : (i1, !sea.mem<!sea.ptr<64>, i16, keyed>, !sea.mem<!sea.ptr<64>, i16, keyed>) -> !sea.mem<!sea.ptr<64>, i16, keyed>
+    \"sea.halt\"() : () -> ()
+  }) : () -> ()
+}) : () -> ()"
+
+def i1Text : String := "\"builtin.module\"() ({
+  \"sea.program\"() <{sym_name = \"i1mem\"}> ({
+    %0 = \"sea.const\"() <{value = 1 : i1}> : () -> i1
+    %1 = \"sea.mem.const\"(%0) <{shadow}> : (i1) -> !sea.mem<!sea.key<64>, i1>
+    \"sea.halt\"() : () -> ()
+  }) : () -> ()
+}) : () -> ()"
+
+/-- How the program of `text` ends on the oracle `o`: `none` if it is
+refused, else `some none` for a halt or `some (some e)` for the outcome
+`e`; with the values it printed. -/
+def endOf (text : String) (o : Oracle) : Option (Array String × Option Outcome) :=
+  (checked text).map fun p =>
+    let (r, l) := p.runTr o .empty {}
+    (l.values, match r with | .ok _ => none | .error e => some e)
+
+/-- The input file `2@null+0=5` of sea-run, as an oracle (sea-bed's input
+files do not name the null object). -/
+def havnullOracle : Oracle :=
+  { Oracle.zero with wcellAt := fun _ s w o x =>
+      if s == 2 && o == .null && x == 0 then BitVec.ofNat w 5 else 0#w }
+
+-- sea-run --input-file with `2@null+0=5`: error (memory access through the
+-- null pointer), the shadow load 5
+#guard endOf havnullText havnullOracle ==
+  some (#["3:10 = 2", "4:10 = 3", "5:10 = null", "10:10 = 5"], some (.memError .null))
+
+-- sea-run goes on (the store and the load see the next object's cells)
+#guard (endOf keywrapText Oracle.zero).map (·.2) == some (some .limit)
+#guard (endOf keywrapText Oracle.zero).any fun (v, _) =>
+  v == #["3:10 = 8", "4:10 = 36893488147419103231", "5:10 = 0", "6:10 = 7",
+    "7:10 = &stack.0[0]", "8:10 = &stack.1[0]", "9:10 = 73786976294838206463",
+    "10:10 = 73786976294838206464", "12:10 = 5", "13:11 = 18446744073709551615"]
+
+-- sea-run: error (memory access out of bounds: offset 8 in stack.0 of size 8)
+#guard endOf oobText Oracle.zero ==
+  some (#["3:10 = 8", "4:10 = 6", "5:10 = 4", "6:10 = 7", "7:10 = 3", "8:10 = &stack.0[0]", "9:10 = &stack.0[6]"], some (.memError .oob))
+
+-- sea-run ad732ed halts here, with the same values and `9:10 = 36893488147419103232`
+#guard endOf offkeyText Oracle.zero ==
+  some (#["3:10 = 8", "4:10 = 4", "5:10 = 0", "6:10 = 5", "7:10 = &stack.0[0]",
+    "8:10 = &stack.0[4]"], some .limit)
+
+#guard refused loopmixText "shadow.mixed-chain:"
+#guard refused spoofText "the layout `shadow` is sea-bed's mark, not an MLIR layout"
+#guard refused selkeyText "sea.select of a key or of a keyed, shadow or key-indexed memory"
+#guard refused selmemText "sea.select of a key or of a keyed, shadow or key-indexed memory"
+#guard refused i1Text "unsupported memory: a memory of i1 cells (not modelled)"
 
 /-! ## Certificates and the passive printer
 

@@ -201,6 +201,11 @@ docstring). A program without `sea.mem.const ... shadow` is returned as
 it is. -/
 def markShadow (p : Program) : Program × Array String := Id.run do
   let ops := allOps p.blocks
+  -- the layout `shadow` is this module's own mark: an input type that
+  -- carries it would be taken for a marked memory
+  if (scanTypes p.blocks {}).types.toList.any fun (_, t) =>
+      match t with | .mem _ _ l => (splitShadow l).1 | _ => false then
+    return (p, #["the layout `shadow` is sea-bed's mark, not an MLIR layout"])
   if !ops.any (fun op => op.name == "sea.mem.const" && op.hasAttr "shadow") then
     return (p, #[])
   let s := scanLinks p.blocks none #[] (scanTypes p.blocks {})

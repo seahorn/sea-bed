@@ -94,7 +94,8 @@ covers. It accepts a program only if every value has one of these types:
 * `!sea.mem<!sea.ptr<64>, iC, keyed>` for `C` a multiple of 8, a keyed
   memory: a `C`-bit cell at every byte address;
 * `!sea.key<64>`, the key of a shadow cell, and `!sea.mem<!sea.key<64>,
-  iC>` and `!sea.mem<!sea.key<64>, iC, keyed>`, the memories it indexes.
+  iC>` and `!sea.mem<!sea.key<64>, iC, keyed>`, the memories it indexes
+  (`C` is at least 2: a memory of `i1` cells is refused).
 
 A memory whose chain of versions starts at `sea.mem.const %v shadow` is a
 shadow memory, of either index (below, "Memory"). Every op is one of the
@@ -700,9 +701,14 @@ keyed by object and offset, and its ops are those of
   `o`; `sea-run` prints it as `n * 2^65 + o`, `n` its number of the object.
   An offset that reaches `2^65` is `limit`. Inputs of such memories
   (`sea.mem.nondet`, `sea.memhavoc`) are refused: `sea-run` keys them by its
-  object numbers.
+  object numbers. The base `b` must be the start of its object: a
+  `sea.shadow.key` of a pointer with a non-zero offset is `limit` (sea-mlir's
+  op contract; `sea-run` ad732ed still ignores the offset and goes on, and
+  sea-bed follows sea-mlir's decision to refuse it). A `sea.select` of a key or
+  of a keyed, shadow or key-indexed memory is refused: it is not valid MLIR.
 
-The cells of a keyed data memory from `sea.mem.nondet` or `sea.memhavoc` are
+The cells of a keyed data memory from `sea.mem.nondet`, and the cells
+`sea.memhavoc` gives any memory other than a key-indexed one, are
 the oracle's `wcellAt`, which an input file fills from the same lines as the
 bytes of a byte memory.
 
