@@ -408,13 +408,15 @@ cell width, keyed, shadow), so a `KMem` value does not carry it.
   tensor<4096xi8>`, expanded) and, beyond 100 elements, the hex form of
   the raw little-endian storage (`dense<"0x0102FF"> : tensor<3xi8>`,
   `⌈w/8⌉` bytes per element). An attribute of more than 2^24 elements is
-  kept as text and refused. The checker and the generator refuse what
+  kept as text and refused, as is one whose list does not have the
+  tensor's shape or whose element is out of range for `iN`
+  (`-2^(N-1)` to `2^N - 1`, as MLIR reads it). The checker and the generator refuse what
   sea-mlir's verifier refuses (`fillData`: a rank other than 1, cells of
   another type, no cell, cells that do not fit the index space), a fill
   without `inplace`, and a tracked fill of a `KMem`. The core holds the
   cells as natural numbers below `2^c` (`EffOp.memFill`,
   `EffOp.kmemFill`); the generator writes them as `(cellsOf 8 #[1, 2,
-  255])`. The passive form covers both; the passive printer and the
+  255])`, or `(cellsOf 8 (Array.replicate 128 5))` for a constant array. The passive form covers both; the passive printer and the
   certificate builder refuse them with a message.
 - **The passive form covers them**: each new op has its guard and value
   and its case of `EffOp.eval_eq_guard`, and `passivize_sound` is

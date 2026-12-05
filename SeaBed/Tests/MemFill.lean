@@ -127,6 +127,14 @@ end GenFillByte
 
 #guard_generated fillByteText in GenFillByte
 
+-- the whole file `sea-bed-gen` writes imports the fill's definitions
+#guard ((match parsePrograms fillByteText with
+  | .ok #[p] => (genProgram p "FillByte").source.getD ""
+  | _ => "").splitOn "\nimport SeaBed.Shallow.MemFill\n").length == 2
+#guard ((match parsePrograms fillByteText with
+  | .ok #[p] => (genProgram p "FillByte" (trace := true)).source.getD ""
+  | _ => "").splitOn "\nimport SeaBed.Shallow.MemFill\n").length == 2
+
 theorem fillByte_denote_gen : fillByteCore.denote = GenFillByte.bb0 := by kernel_rfl
 
 -- sea-run --missing=zero --trace
@@ -568,7 +576,7 @@ def bb0 : Sea Unit := do
   let v7 : (KMem 16) ← Sea.kmemNondet 16 2
   let v8 : (KMem 16) ← Sea.kmemFill v7 (KAddr.data v2) (cellsOf 16 #[60536, 60836, 61136, 61436, 61736, 62036, 62336, 62636, 62936, 63236, 63536, 63836, 64136, 64436, 64736, 65036, 65336, 100, 400, 700, 1000, 1300, 1600, 1900, 2200, 2500, 2800, 3100, 3400, 3700, 4000, 4300, 4600, 4900, 5200, 5500, 5800, 6100, 6400, 6700, 7000, 7300, 7600, 7900, 8200, 8500, 8800, 9100, 9400, 9700, 10000, 10300, 10600, 10900, 11200, 11500, 11800, 12100, 12400, 12700, 13000, 13300, 13600, 13900, 14200, 14500, 14800, 15100, 15400, 15700, 16000, 16300, 16600, 16900, 17200, 17500, 17800, 18100, 18400, 18700, 19000, 19300, 19600, 19900, 20200, 20500, 20800, 21100, 21400, 21700, 22000, 22300, 22600, 22900, 23200, 23500, 23800, 24100, 24400, 24700, 25000])
   let v9 : BitVec 16 ← Sea.kload 1 v8 (KAddr.data v5)
-  let v10 : Mem ← Sea.memFill v3 v2 (cellsOf 8 #[5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5])
+  let v10 : Mem ← Sea.memFill v3 v2 (cellsOf 8 (Array.replicate 128 5))
   let v11 : BitVec 32 ← Sea.load 4 v10 v5
   pure ()
 
@@ -736,6 +744,44 @@ def alignedText : String := "\"builtin.module\"() ({
     \"sea.halt\"() : () -> ()
   }) : () -> ()
 }) : () -> ()"
+
+/-- A fill of the data byte memory with the attribute `data = dense<body> : tensor<shape>`. -/
+def denseText (body shape : String) (cell : String := "i8") : String := "\"builtin.module\"() ({
+  \"sea.program\"() <{sym_name = \"dense\"}> ({
+    %0 = \"sea.mem.nondet\"() <{name = \"m\", site = 0 : i64}> : () -> !sea.mem<!sea.ptr<64>, " ++ cell ++ ">
+    %1 = \"sea.const\"() <{value = 8 : i64}> : () -> i64
+    %2 = \"sea.alloca\"(%1) <{align = 8 : i64, site = 1 : i64}> : (i64) -> !sea.ptr<64>
+    %3 = \"sea.mem.fill\"(%0, %2) <{data = dense<" ++ body ++ "> : tensor<" ++ shape ++ ">, inplace}> : (!sea.mem<!sea.ptr<64>, " ++ cell ++ ">, !sea.ptr<64>) -> !sea.mem<!sea.ptr<64>, " ++ cell ++ ">
+    \"sea.halt\"() : () -> ()
+  }) : () -> ()
+}) : () -> ()"
+
+/-- The cells of the fill in `text`, as the checker reads them. -/
+def fillCells (text : String) : Option (Array Nat) :=
+  match checked text with
+  | some p => p.blocks.toList.flatMap (·.body) |>.findSome? fun
+    | Instr.eff _ (EffOp.memFill d _) _ _ _ => some d
+    | Instr.eff _ (EffOp.kmemFill _ d) _ _ _ => some d
+    | _ => none
+  | none => none
+
+-- sea-opt's rule: the shape of the list is the tensor's, and an element
+-- of `iN` is in `-2^(N-1) .. 2^N - 1`
+#guard fillCells (denseText "[1, 2]" "2xi8") == some #[1, 2]
+#guard fillCells (denseText "[-128, 255]" "2xi8") == some #[128, 255]
+#guard fillCells (denseText "[-1, 65535]" "2xi16" "i16, keyed") == some #[65535, 65535]
+#guard fillCells (denseText "255" "2xi8") == some #[255, 255]
+#guard fillCells (denseText "[[1, 2]]" "2xi8") == none
+#guard fillCells (denseText "[[1], [2]]" "2xi8") == none
+#guard fillCells (denseText "[1, 2, 3]" "2xi8") == none
+#guard fillCells (denseText "[1]" "2xi8") == none
+#guard fillCells (denseText "[1, [2]]" "2xi8") == none
+#guard fillCells (denseText "[256]" "1xi8") == none
+#guard fillCells (denseText "[1, -129]" "2xi8") == none
+#guard fillCells (denseText "256" "2xi8") == none
+#guard fillCells (denseText "-129" "2xi8") == none
+#guard fillCells (denseText "65536" "1xi16" "i16, keyed") == none
+#guard refused (denseText "[256]" "1xi8") "sea.mem.fill without data sea-bed reads (a dense integer attribute of at most 16777216 cells)"
 
 #guard refused noInplaceText "sea.mem.fill without inplace"
 #guard refused wrongCellText "sea.mem.fill: data cells i16 are not the memory's cells i8"

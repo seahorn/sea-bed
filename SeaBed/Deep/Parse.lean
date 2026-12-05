@@ -278,19 +278,30 @@ def denseInt : P Int := do
   if (← peek) == 46 then fail "a float in a dense attribute"
   return v
 
-/-- A (nested) list of a dense attribute, `[1, 2]` or `[[1, 2], [3, 4]]`,
-its elements appended to `acc` in row-major order. -/
-partial def denseList (acc : Array Int) : P (Array Int) := do
+/-- A (nested) list of a dense attribute, `[1, 2]` or `[[1, 2], [3, 4]]`:
+its elements in row-major order and its shape (`#[2, 2]`), as MLIR infers
+it. The sublists of a list must all have one shape, and a list does not
+mix sublists and integers. -/
+partial def denseList : P (Array Int × Array Nat) := do
   expect "["
-  if (← accept "]") then return acc
-  let mut acc := acc
+  if (← accept "]") then return (#[], #[0])
+  let mut acc : Array Int := #[]
+  let mut sub : Option (Array Nat) := none
+  let mut n := 0
   repeat
     ws
-    if (← peek) == 91 then acc ← denseList acc
-    else acc := acc.push (← denseInt)
+    if (← peek) == 91 then
+      let (vs, sh) ← denseList
+      if n > 0 && sub != some sh then fail "a dense list of uneven shape"
+      acc := acc ++ vs
+      sub := some sh
+    else
+      if sub.isSome then fail "a dense list of uneven shape"
+      acc := acc.push (← denseInt)
+    n := n + 1
     if !(← accept ",") then break
   expect "]"
-  return acc
+  return (acc, #[n] ++ sub.getD #[])
 
 /-- The value of a hex digit. -/
 def hexDigit (c : Char) : Option Nat :=
@@ -322,7 +333,7 @@ def denseBody : P Attr := do
   ws
   let c ← peek
   -- the elements: a list, a splat, or the bytes of the hex form
-  let (list, splat, hex) ← if c == 91 then do pure (some (← denseList #[]), none, none)
+  let (list, splat, hex) ← if c == 91 then do pure (some (← denseList), none, none)
     else if c == 34 then do
       let some bs := hexBytes (← strLit) | fail "a dense hex string"
       pure (none, none, some bs)
@@ -343,8 +354,8 @@ def denseBody : P Attr := do
   let n := dims.foldl (· * ·) 1
   if n > maxDenseElems then fail "a dense attribute too large to read"
   let vals ← match list, splat, hex with
-    | some vs, _, _ =>
-      if vs.size == n then pure vs else fail "a dense list that does not match its shape"
+    | some (vs, shape), _, _ =>
+      if shape == dims then pure vs else fail "a dense list that does not match its shape"
     | _, some v, _ => pure (Array.replicate n v)
     | _, _, some bs =>
       let w ← match elem with
@@ -357,6 +368,10 @@ def denseBody : P Attr := do
       else if bs.size == n * k then pure ((Array.range n).map elemAt)
       else fail "a dense hex string that does not match its shape"
     | none, none, none => fail "a dense attribute"
+  -- as MLIR: an element of `iN` is in `-2^(N-1) .. 2^N - 1`
+  if let .int w := elem then
+    if vals.any fun v => v < -(2 ^ (w - 1) : Nat) || v ≥ (2 ^ w : Nat) then
+      fail "an integer constant out of range for its type"
   return .dense dims elem vals
 
 /-- An attribute value. Unknown forms are kept as text up to the next `,`
