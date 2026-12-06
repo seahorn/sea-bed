@@ -8,7 +8,10 @@ the [README](../README.md).
 sea-bed follows sea-run with one exception: memory is version-indexed (a
 load reads the version it is given, as in sea-vc); sea-run reads the
 current contents and agrees when no earlier version is read after a
-clobber. Programs are abstract: pointers are (object, offset) pairs, and
+clobber. For the same reason a memory update without `inplace` (which
+only promises that the old memory is dead) is accepted and makes a new
+memory from the old one; sea-run, which runs memory in place only,
+refuses it. Programs are abstract: pointers are (object, offset) pairs, and
 memory-safety violations are outcomes, not assumptions.
 
 ## Modules
@@ -446,8 +449,8 @@ cell width, keyed, shadow), so a `KMem` value does not carry it.
   tensor's shape or whose element is out of range for `iN`
   (`-2^(N-1)` to `2^N - 1`, as MLIR reads it). The checker and the generator refuse what
   sea-mlir's verifier refuses (`fillData`: a rank other than 1, cells of
-  another type, no cell, cells that do not fit the index space), a fill
-  without `inplace`, and a tracked fill of a `KMem`. The core holds the
+  another type, no cell, cells that do not fit the index space), and a
+  tracked fill of a `KMem`. The core holds the
   cells as natural numbers below `2^c` (`EffOp.memFill`,
   `EffOp.kmemFill`); the generator writes them as `(cellsOf 8 #[1, 2,
   255])`, or `(cellsOf 8 (Array.replicate 128 5))` for a constant array. The passive form covers both; the passive printer and the

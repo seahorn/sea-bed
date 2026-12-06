@@ -66,9 +66,11 @@ lib/Interp/Interpreter.cpp, `S:` lib/Dialect/Sea/Semantics.cpp):
 (`checkAlign`, I:1150), and the `inbounds`, `nusw` and `nuw` promises of
 `sea.ptr.index` (I:1838-1865). sea-run also stops with an error when more
 than 65535 distinct broken `ptr.index` promise sets arise (I:2181-2187),
-which the embedding ignores. An update without `inplace` is reported
-as unsupported: sea-run refuses it (I:1576-1580), so there is nothing to
-compare with.
+which the embedding ignores. The `inplace` of a memory update is
+dropped too: it only promises that the old memory is dead (sea-mlir
+ad732ed, SeaOps.td), and an update makes a new memory from the old one
+either way. sea-run refuses an update without it, since it executes
+memory in place only; sea-bed reads the old version as it was.
 
 ## Types
 
@@ -233,12 +235,6 @@ def binFun : String → Option String
   | "sea.umulo" => some "BitVec.umulOverflow"
   | "sea.smulo" => some "BitVec.smulOverflow"
   | _ => none
-
-/-- An update op must carry `inplace`: sea-run refuses one without it
-(I:1576-1580). The embedding does not need it, but a program without it
-does not run in sea-run, so it is reported. -/
-def needInplace (op : Op) : GenM Unit := do
-  if !op.hasAttr "inplace" then problem s!"{op.name} without inplace"
 
 /-- The `tracked` flag of an update, as a Lean literal. -/
 def trackedArg (op : Op) : String := if op.hasAttr "tracked" then " (tracked := true)" else ""
@@ -540,7 +536,6 @@ def opStmt (op : Op) : GenM Stmt := do
       return .bind x lty s!"Sea.load {w / 8} {a 0} {a 1}"
     | t => problem s!"sea.load of {t}"; return .eff ""
   | "sea.store" =>
-    needInplace op
     if let some f ← memFormOf (o 0) then
       noKTracked op
       let some n ← kAccessCells f (← tyOf (o 2)) | return .eff ""
@@ -555,7 +550,6 @@ def opStmt (op : Op) : GenM Stmt := do
       return .bind x lty s!"(Mem.track · {a 1}) <$> {st}"
     return .bind x lty st
   | "sea.memset" =>
-    needInplace op
     if let some f ← memFormOf (o 0) then
       noKTracked op
       checkLen op.name f (o 3)
@@ -567,7 +561,6 @@ def opStmt (op : Op) : GenM Stmt := do
     if (← tyOf (o 2)) != .int 8 then problem "sea.memset of a non-i8 value"
     return .bind x lty s!"Sea.memset {a 0} {a 1} {a 2} {← asU64 (o 3)}{trackedArg op}"
   | "sea.memmove" =>
-    needInplace op
     if let some f ← memFormOf (o 0) then
       noKTracked op
       checkLen op.name f (o 4)
@@ -575,7 +568,6 @@ def opStmt (op : Op) : GenM Stmt := do
         s!"Sea.kmemmove {a 0} {kaddrLit f (a 1)} {a 2} {kaddrLit f (a 3)} {a 4}.toNat"
     return .bind x lty s!"Sea.memmove {a 0} {a 1} {a 2} {a 3} {← asU64 (o 4)}{trackedArg op}"
   | "sea.memhavoc" =>
-    needInplace op
     if let some f ← memFormOf (o 0) then
       noKTracked op
       if f.keyIdx then problem keyedInputs
@@ -585,7 +577,6 @@ def opStmt (op : Op) : GenM Stmt := do
     return .bind x lty
       (← atOwnCtx op s!"Sea.memhavoc {← siteOf op} {a 0} {a 1} {← asU64 (o 2)}{trackedArg op}")
   | "sea.mem.fill" =>
-    needInplace op
     let mf ← memFormOf (o 0)
     let some cells ← fillData op (← tyOf (o 0)) | return .eff ""
     if let some f := mf then
@@ -596,7 +587,6 @@ def opStmt (op : Op) : GenM Stmt := do
     if let some _ ← memFormOf (o 0) then noKTrackedOp name
     return .pure x lty s!"{a 0}.isModified {a 1}"
   | "sea.mem.reset_modified" =>
-    needInplace op
     if let some _ ← memFormOf (o 0) then noKTrackedOp name
     return .pure x lty s!"{a 0}.resetModified {a 1}"
   | _ =>
@@ -1197,9 +1187,8 @@ structure BoxSetShape where
 `verifyShadowMemories` (ShadowMemory.cpp) do, and refuse what sea-bed
 does not model: one region of one block; operands a memory, an address of
 its index type and an `i64` count, and a result of the memory's type;
-`inplace` (sea-run executes memory in place only); a memory sea-bed
-reads (`Ty.memForm`: no word layout, `box-set.layout`) that is not
-key-indexed (`box-set.key-index`); a stride that is a power of two in
+a memory sea-bed reads (`Ty.memForm`: no word layout, `box-set.layout`)
+that is not key-indexed (`box-set.key-index`); a stride that is a power of two in
 `[1, 2^62]` (a positive `i64`, `box-set.stride`), and 1 on a data memory
 of the exact layout (`box-set.stride-layout`); no `tracked` on a `KMem`
 (modification tracking is not modelled there); a body with one `i64`
@@ -1213,7 +1202,6 @@ def checkBoxSet (op : Op) (decode : Op → GenM Unit) : GenM (Option BoxSetShape
     | problem "sea.box.set needs one region of one block"; return none
   if op.operands.size != 3 || op.results.size != 1 then
     problem "sea.box.set needs a memory, an address and a count, and one result"; return none
-  needInplace op
   let mt ← tyOf op.operands[0]!
   let form ← match mt.memForm with
     | .ok f => pure f

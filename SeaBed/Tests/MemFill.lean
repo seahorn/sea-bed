@@ -32,7 +32,7 @@ namespace SeaBed.Tests.MemFill
 
 open SeaBed SeaBed.Deep Std.WP Lean.Order
 open SeaBed.Tests.DeepOps (checked oracleOf traceOf)
-open SeaBed.Tests.KeyedMem (refused printRefusal)
+open SeaBed.Tests.KeyedMem (refused printRefusal genOf)
 
 #guard ObjId.ofSeaRun "null" == some .null
 #guard ObjId.ofSeaRun "stack.1#2" == some (.mk .stack 1 2)
@@ -668,12 +668,14 @@ theorem nullIn_denote_gen : nullInCore.denote = GenNullIn.bb0 := by kernel_rfl
 
 /-! ## Refusals
 
-The checker and the generator refuse, with the same problem: a fill
-without `inplace` (sea-run runs updates in place only), data that
-sea-mlir's verifier refuses (cells of another type, a rank other than 1,
-no cell) or that sea-bed does not read (not a dense integer attribute),
-a tracked fill of a keyed memory (tracking is not modelled there), and a
-fill of a word layout. -/
+A fill without `inplace` is accepted: `inplace` only promises that the
+old memory is dead, so the fill is the same (sea-run, which runs memory
+in place only, refuses it; `SeaBed.Tests.MemValue` reads the old memory
+after such a fill). The checker and the generator refuse, with the same
+problem: data that sea-mlir's verifier refuses (cells of another type, a
+rank other than 1, no cell) or that sea-bed does not read (not a dense
+integer attribute), a tracked fill of a keyed memory (tracking is not
+modelled there), and a fill of a word layout. -/
 
 def noInplaceText : String := "\"builtin.module\"() ({
   \"sea.program\"() <{sym_name = \"noInplace\"}> ({
@@ -783,7 +785,9 @@ def fillCells (text : String) : Option (Array Nat) :=
 #guard fillCells (denseText "65536" "1xi16" "i16, keyed") == none
 #guard refused (denseText "[256]" "1xi8") "sea.mem.fill without data sea-bed reads (a dense integer attribute of at most 16777216 cells)"
 
-#guard refused noInplaceText "sea.mem.fill without inplace"
+#guard (checked noInplaceText).isSome && (genOf noInplaceText).isSome
+#guard checked noInplaceText ==
+  checked (noInplaceText.replace "tensor<2xi8>}>" "tensor<2xi8>, inplace}>")
 #guard refused wrongCellText "sea.mem.fill: data cells i16 are not the memory's cells i8"
 #guard refused rank2Text "sea.mem.fill: data must be a 1-D list of cells, got rank 2"
 #guard refused emptyText "sea.mem.fill: data must have at least one cell"

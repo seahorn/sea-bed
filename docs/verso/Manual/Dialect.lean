@@ -153,8 +153,7 @@ values have the types of the loop's state and exits, loop summaries as
 site in a loop body or on an `alloca`, `malloc` or `ptr.nondet` (elsewhere a
 `ctx` makes a site read at that context, as in `sea-run`), one site op per
 site and context, an entry block without
-arguments, every memory update marked
-`inplace` (as `sea-run` requires), loads and stores of whole bytes (of
+arguments, loads and stores of whole bytes (of
 whole cells, and of one cell in a keyed memory), integer cells only in the
 memories other than the byte data memory, no modification tracking there,
 shadow memories as `sea-mlir`'s verifier allows them (below), sizes,
@@ -809,7 +808,11 @@ earlier version sees the current contents; it warns when that happens (for a mem
 v0.6.1).
 sea-bed reads the version it is given, as the verification conditions of
 `sea-vc` do. The two agree unless the program reads a version after a later
-store has overwritten the cells it reads.
+store has overwritten the cells it reads. For the same reason sea-bed
+accepts a memory update without the `inplace` attribute, which only
+promises that the old memory is dead: the update makes a new memory from
+the old one either way, and a later read of the old memory reads it as it
+was. `sea-run` executes memory in place only and refuses such an update.
 
 # Undefined behavior, flags and guards
 %%%

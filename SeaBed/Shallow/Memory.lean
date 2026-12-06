@@ -35,7 +35,9 @@ therefore agrees with this embedding on programs where no earlier version
 is read after a clobber; it warns on such reads. The embedding does not
 mirror the shortcut. It also does not model sea-run's `inplace` and
 "version consumed twice" limit errors, which only guard the in-place
-implementation.
+implementation: `inplace` only promises that the old version is dead, so
+an update without it is the same function of the old version, and a
+later read of the old version reads it as it was.
 
 ## Pointers and objects
 

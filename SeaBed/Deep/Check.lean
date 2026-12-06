@@ -11,9 +11,9 @@ import SeaBed.Deep.Roles
 `checkProgram` turns a parsed `sea.program` into a `Prog`: every SSA
 value gets a slot, every block an index (the entry is 0), and every op
 is decoded into a `PureOp` or an `EffOp`. It reports the problems the
-generator (`SeaBed.Deep.Gen`) reports: unsupported types and ops, an
-update without `inplace`, a cycle of blocks (a CFG loop), a branch to a
-label that is not a block, a value used where it is not defined. Asserts are numbered as the
+generator (`SeaBed.Deep.Gen`) reports: unsupported types and ops, a
+cycle of blocks (a CFG loop), a branch to a label that is not a block, a
+value used where it is not defined. Asserts are numbered as the
 generator numbers them, so a denotation and a generated program fail
 with the same `Outcome.failed k`.
 
@@ -299,7 +299,6 @@ def decodeOp (op : Op) : GenM Decoded := do
       return .eff (.load (w / 8))
     | t => problem s!"sea.load of {t}"; return .none
   | "sea.store" =>
-    needInplace op
     let tr := op.hasAttr "tracked"
     if let some f ← memFormOf (o 0) then
       noKTracked op
@@ -312,7 +311,6 @@ def decodeOp (op : Op) : GenM Decoded := do
       return .eff (.store (w / 8) tr)
     | t => problem s!"sea.store of {t}"; return .none
   | "sea.memset" =>
-    needInplace op
     if let some f ← memFormOf (o 0) then
       noKTracked op
       return .eff (.kmemset f)
@@ -320,14 +318,12 @@ def decodeOp (op : Op) : GenM Decoded := do
     checkU64 (o 3)
     return .eff (.memset (op.hasAttr "tracked"))
   | "sea.memmove" =>
-    needInplace op
     if let some f ← memFormOf (o 0) then
       noKTracked op
       return .eff (.kmemmove f)
     checkU64 (o 4)
     return .eff (.memmove (op.hasAttr "tracked"))
   | "sea.memhavoc" =>
-    needInplace op
     let s ← siteOf op
     let c ← ctxOf op
     if let some f ← memFormOf (o 0) then
@@ -338,7 +334,6 @@ def decodeOp (op : Op) : GenM Decoded := do
     let tr := op.hasAttr "tracked"
     return .eff (match c with | some c => .memhavocAt c s tr | none => .memhavoc s tr)
   | "sea.mem.fill" =>
-    needInplace op
     let mf ← memFormOf (o 0)
     let some cells ← fillData op (← tyOf (o 0)) | return .none
     if let some f := mf then
@@ -351,7 +346,6 @@ def decodeOp (op : Op) : GenM Decoded := do
       return .none
     return .pure .isModified
   | "sea.mem.reset_modified" =>
-    needInplace op
     if let some _ ← memFormOf (o 0) then
       noKTrackedOp name
       return .none

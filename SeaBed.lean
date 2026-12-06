@@ -42,6 +42,7 @@ import SeaBed.Tests.MemFill
 import SeaBed.Tests.DeepPrint
 import SeaBed.Tests.BoxAll
 import SeaBed.Tests.BoxSet
+import SeaBed.Tests.MemValue
 import SeaBed.Tests.Passive
 import SeaBed.Tests.PassiveElab
 import SeaBed.Tests.Cert

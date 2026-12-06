@@ -487,8 +487,12 @@ def accepted (text : String) : Bool := (problems text).isEmpty && (genProblems t
   (attrs := "inplace, stride = 2 : i64") (root := shadowRoot))
 #guard accepted (setText (attrs := "inplace, stride = 1 : i64, tracked"))
 #guard accepted (setText (body := "") (y := "%k"))
--- not in place: sea-run executes memory in place only
-#guard refused (setText (attrs := "stride = 1 : i64")) "sea.box.set without inplace"
+-- not in place: `inplace` only promises that the old memory is dead, so
+-- the set is the same (sea-run, which runs memory in place only, refuses
+-- it; `SeaBed.Tests.MemValue` reads the old memory after such a set)
+#guard accepted (setText (attrs := "stride = 1 : i64"))
+#guard checked (setText (attrs := "stride = 1 : i64")) == checked setText
+#guard (checked setText).isSome
 -- box-set.stride
 #guard refused (setText (attrs := "inplace, stride = 3 : i64"))
   "sea.box.set: stride must be a power of two in [1, 2^62], got 3 (box-set.stride)"
