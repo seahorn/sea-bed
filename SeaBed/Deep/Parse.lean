@@ -330,15 +330,16 @@ the bytes of one element for a splat. Fails on any other form (a float,
 a count that does not match the shape). Of more than `maxDenseElems`
 elements, only the shape and the element type are kept
 (`Attr.denseLarge`), the elements checked as far as they were read (a
-list, a splat), and a hex string not decoded. -/
+list, a splat), and a hex string only checked for its length (the bytes
+of one element, or of all `n`) and its digits, not decoded. -/
 def denseBody : P Attr := do
   ws
   let c ← peek
   -- the elements: a list, a splat, or the bytes of the hex form
   let (list, splat, hex) ← if c == 91 then do pure (some (← denseList), none, none)
     else if c == 34 then do
-      let some bs := hexBytes (← strLit) | fail "a dense hex string"
-      pure (none, none, some bs)
+      let s ← strLit
+      pure (none, none, some s)
     else do pure (none, some (← denseInt), none)
   expect ">"
   expect ":"
@@ -367,12 +368,25 @@ def denseBody : P Attr := do
       | _, some v => #[v]
       | _, _ => #[]
     if outOfRange read then fail "an integer constant out of range for its type"
+    match hex with
+    | some s =>
+      let w ← match elem with
+        | .int w => if w > 1 then pure w else fail "a dense hex string of i1"
+        | _ => fail "a dense hex string of a non-integer type"
+      let k := (w + 7) / 8
+      let ok := match s.toList with
+        | '0' :: 'x' :: ds =>
+          (ds.length == 2 * k || ds.length == 2 * n * k) && ds.all fun c => (hexDigit c).isSome
+        | _ => false
+      if !ok then fail "a dense hex string that does not match its shape"
+    | none => pure ()
     return .denseLarge dims elem
   let vals ← match list, splat, hex with
     | some (vs, shape), _, _ =>
       if shape == dims then pure vs else fail "a dense list that does not match its shape"
     | _, some v, _ => pure (Array.replicate n v)
-    | _, _, some bs =>
+    | _, _, some s =>
+      let some bs := hexBytes s | fail "a dense hex string"
       let w ← match elem with
         | .int w => if w > 1 then pure w else fail "a dense hex string of i1"
         | _ => fail "a dense hex string of a non-integer type"

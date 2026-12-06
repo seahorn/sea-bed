@@ -701,7 +701,7 @@ one as it was, and each read reads the version it is given.
 *
   * `sea.mem.fill %m[%p], data`
   * [`Sea.memFill`](source/SeaBed/Shallow/MemFill.lean.html#L108)
-  * cell `k` of the constant data at `p + k`, plain bits; the cells are checked as one range, with no cell limit
+  * cell `k` of the constant data at `p + k`, plain bits; the cells are checked as one range; more than 2^20 cells is `limit`
 *
   * `sea.mem.is_modified`
   * [`Mem.isModified`](source/SeaBed/Shallow/MemOps.lean.html#L71)

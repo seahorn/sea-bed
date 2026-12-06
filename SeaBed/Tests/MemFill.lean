@@ -723,6 +723,39 @@ def limitRun (text : String) : Option (Array String × String × Option Outcome)
     let (r, l) := p.runTr Oracle.zero .empty {}
     (l.values, l.last, match r with | .ok _ => none | .error e => some e)
 
+def fillLargeCore : Prog :=
+  { slots := 7, blocks := #[
+    { params := [], observe := [], body := [
+      Instr.eff (some 0) (EffOp.memNondet 0) [] false "3:10",
+      Instr.pure 1 (PureOp.const (Val.bv 64 8#64)) [] true "4:10",
+      Instr.eff (some 2) (EffOp.alloca 1) [1] true "5:10",
+      Instr.eff (some 3) (EffOp.fillOver none 16777217) [0, 2] false "6:10",
+      Instr.pure 4 (PureOp.const (Val.bv 64 1048575#64)) [] true "7:10",
+      Instr.pure 5 (PureOp.ptrAdd) [2, 4] true "8:10",
+      Instr.eff (some 6) (EffOp.load 2) [3, 5] true "9:10"],
+      term := Term.halt "10:5" }] }
+
+#guard checked (fillLimitText "filllarge" "8" "16777217") == some fillLargeCore
+
+namespace GenFillLarge
+
+/-- `^bb0`. -/
+def bb0 : Sea Unit := do
+  let v0 : Mem ← Sea.memNondet 0
+  let v1 : BitVec 64 := 8#64
+  let v2 : Ptr ← Sea.alloca v1 1
+  let v3 : Mem ← Sea.fillOver v0 16777217
+  let v4 : BitVec 64 := 1048575#64
+  let v5 : Ptr := v2.add v4
+  let v6 : BitVec 16 ← Sea.load 2 v3 v5
+  pure ()
+
+end GenFillLarge
+
+#guard_generated (fillLimitText "filllarge" "8" "16777217") in GenFillLarge
+
+theorem fillLarge_denote_gen : fillLargeCore.denote = GenFillLarge.bb0 := by kernel_rfl
+
 -- sea-run --missing=zero --trace: halted (the load is cell 2^20 - 1 of the
 -- fill, 7, and the input cell after it, 0)
 #guard limitRun (fillLimitText "fillmax" "1048577" "1048576") ==
@@ -745,6 +778,13 @@ def limitRun (text : String) : Option (Array String × String × Option Outcome)
 
 -- sea-run: error (fill of 16777217 cells exceeds the interpreter limit) at 5:10
 #guard limitRun fillLargeKeyedText == some (#["4:10 = null"], "5:10", some .limit)
+
+-- a hex string of more than `maxDenseElems` elements: the bytes of one element
+-- (a splat) or of all of them, valid digits only
+#guard (checked fillLargeKeyedText).isSome
+#guard (checked (fillLargeKeyedText.replace "0x0100" "0x01")).isNone
+#guard (checked (fillLargeKeyedText.replace "0x0100" "0x01000")).isNone
+#guard (checked (fillLargeKeyedText.replace "0x0100" "0x01zz")).isNone
 
 -- the forms of the fills sea-bed does not read the data of
 #guard ((checked (fillLimitText "filllarge" "8" "16777217")).map (·.blocks[0]!.body)).any
