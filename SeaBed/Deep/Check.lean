@@ -3,6 +3,7 @@
 
 import SeaBed.Deep.Gen
 import SeaBed.Deep.Denote
+import SeaBed.Deep.Roles
 
 /-!
 # From the syntax to the core: resolve and check
@@ -10,9 +11,9 @@ import SeaBed.Deep.Denote
 `checkProgram` turns a parsed `sea.program` into a `Prog`: every SSA
 value gets a slot, every block an index (the entry is 0), and every op
 is decoded into a `PureOp` or an `EffOp`. It reports the problems the
-generator (`SeaBed.Deep.Gen`) reports: unsupported types and ops, an
-update without `inplace`, a cycle of blocks (a CFG loop), a branch to a
-label that is not a block, a value used where it is not defined. Asserts are numbered as the
+generator (`SeaBed.Deep.Gen`) reports: unsupported types and ops, a
+cycle of blocks (a CFG loop), a branch to a label that is not a block, a
+value used where it is not defined. Asserts are numbered as the
 generator numbers them, so a denotation and a generated program fail
 with the same `Outcome.failed k`.
 
@@ -50,6 +51,22 @@ verifier checks them (`flatten`, `checkSummary`), resolved
 (`compileSum`) and kept in `Term.loop`; the denotation ignores them. As
 sea-mlir's program verifier, a second site op with the same site and
 `ctx` is refused (`checkSiteKeys`).
+
+A `sea.box.all` is checked as sea-mlir's verifier checks it
+(`checkBoxAll`) and ends its block in the core: the block is split after
+it, the box becomes the terminator `Term.box`, and the ops after it a new
+block, appended after all others, so that the denotation can cut the box
+by the loop fuel. Its body is compiled with slots of its own (`BoxBody`):
+first the outer values it reads, then its index arguments and its
+results.
+
+A `sea.box.set` is checked as sea-mlir's verifier checks it
+(`checkBoxSet`) and is one instruction, `EffOp.boxSet` or
+`EffOp.kboxSet`: its operands are the memory, the address, the count and
+then the outer values its body reads, and its body (`SetBody`, pure ops
+only) has slots of its own as a box body's. A set writes at most `2^20`
+cells (sea-run's limit) and its body is total, so it is not cut by the
+loop fuel and its block is not split.
 
 A site op with a `ctx` attribute (sea-unroll's copies; an entry may be
 the summary entry `*`, `-1` in the generic form) reads at that
@@ -163,7 +180,11 @@ def decodeOp (op : Op) : GenM Decoded := do
     | .int 1 => return .pure (.select .bool)
     | .int w => return .pure (.select (.bv w))
     | .ptr _ => return .pure (.select .ptr)
-    | .mem .. => return .pure (.select .mem)
+    | .key _ => problem keySelect; return .none
+    | .mem .. =>
+      match rty.memForm with
+      | .ok (some _) => problem keySelect; return .none
+      | _ => return .pure (.select .mem)
     | t => problem s!"sea.select of {t}"; return .none
   | "sea.zext" | "sea.sext" =>
     let w ← intWidth rty name
@@ -253,8 +274,24 @@ def decodeOp (op : Op) : GenM Decoded := do
   | "sea.malloc" => checkU64 (o 0); noObjCtx op; return .eff (.malloc (← siteOf op))
   | "sea.mem.nondet" =>
     let s ← siteOf op
-    return .eff (match ← ctxOf op with | some c => .memNondetAt c s | none => .memNondet s)
+    let c ← ctxOf op
+    match rty.memForm with
+    | .ok (some f) =>
+      if f.keyIdx then problem keyedInputs
+      return .eff (.kmemNondet f s c)
+    | _ => return .eff (match c with | some c => .memNondetAt c s | none => .memNondet s)
+  | "sea.mem.const" =>
+    match rty.memForm with
+    | .ok (some f) => return .pure (.kmemConst f)
+    | .ok none => return .pure .memConst
+    | .error m => problem s!"unsupported memory: {m}"; return .none
+  | "sea.shadow.key" =>
+    if rty != .key 64 then problem s!"sea.shadow.key of {rty}"
+    return .pure .shadowKey
   | "sea.load" =>
+    if let some f ← memFormOf (o 0) then
+      let some n ← kAccessCells f rty | return .none
+      return .eff (.kload f n)
     match rty with
     | .ptr 64 => return .eff .loadPtr
     | .int w =>
@@ -262,8 +299,11 @@ def decodeOp (op : Op) : GenM Decoded := do
       return .eff (.load (w / 8))
     | t => problem s!"sea.load of {t}"; return .none
   | "sea.store" =>
-    needInplace op
     let tr := op.hasAttr "tracked"
+    if let some f ← memFormOf (o 0) then
+      noKTracked op
+      let some n ← kAccessCells f (← tyOf (o 2)) | return .none
+      return .eff (.kstore f n)
     match ← tyOf (o 2) with
     | .ptr 64 => return .eff (.storePtr tr)
     | .int w =>
@@ -271,25 +311,51 @@ def decodeOp (op : Op) : GenM Decoded := do
       return .eff (.store (w / 8) tr)
     | t => problem s!"sea.store of {t}"; return .none
   | "sea.memset" =>
-    needInplace op
+    if let some f ← memFormOf (o 0) then
+      noKTracked op
+      return .eff (.kmemset f)
     if (← tyOf (o 2)) != .int 8 then problem "sea.memset of a non-i8 value"
     checkU64 (o 3)
     return .eff (.memset (op.hasAttr "tracked"))
   | "sea.memmove" =>
-    needInplace op
+    if let some f ← memFormOf (o 0) then
+      noKTracked op
+      return .eff (.kmemmove f)
     checkU64 (o 4)
     return .eff (.memmove (op.hasAttr "tracked"))
   | "sea.memhavoc" =>
-    needInplace op
-    checkU64 (o 2)
     let s ← siteOf op
+    let c ← ctxOf op
+    if let some f ← memFormOf (o 0) then
+      noKTracked op
+      if f.keyIdx then problem keyedInputs
+      return .eff (.kmemhavoc f s c)
+    checkU64 (o 2)
     let tr := op.hasAttr "tracked"
-    return .eff (match ← ctxOf op with | some c => .memhavocAt c s tr | none => .memhavoc s tr)
-  | "sea.mem.is_modified" => return .pure .isModified
+    return .eff (match c with | some c => .memhavocAt c s tr | none => .memhavoc s tr)
+  | "sea.mem.fill" =>
+    let mf ← memFormOf (o 0)
+    let some data ← fillData op (← tyOf (o 0)) | return .none
+    if mf.isSome then noKTracked op
+    match data, mf with
+    | .over n, _ => return .eff (.fillOver mf n)
+    | .cells cells, some f => return .eff (.kmemFill f cells)
+    | .cells cells, none => return .eff (.memFill cells (op.hasAttr "tracked"))
+  | "sea.mem.is_modified" =>
+    if let some _ ← memFormOf (o 0) then
+      noKTrackedOp name
+      return .none
+    return .pure .isModified
   | "sea.mem.reset_modified" =>
-    needInplace op
+    if let some _ ← memFormOf (o 0) then
+      noKTrackedOp name
+      return .none
     return .pure .resetModified
   | _ =>
+    if printOps.contains name then
+      if let some m := printShapeProblem op then problem m
+      for v in op.operands do discard (tyOf v)
+      return .none
     problem s!"unsupported op {name}"
     return .none
 
@@ -317,12 +383,18 @@ instance : ToString TyP where
 def boolTy : Ty := .int 1
 def ptrTy : Ty := .ptr 64
 def memTy : Ty := .mem (.ptr 64) (.int 8) ""
+def keyTy : Ty := .key 64
 
 def Kind.ty : Kind → Ty
   | .bool => boolTy
   | .bv w => .int w
   | .ptr => ptrTy
   | .mem => memTy
+  | .kmem f => f.ty
+  | .key => keyTy
+
+/-- The type of the address of an access to a memory of the form `f`. -/
+def MemForm.addrTy (f : MemForm) : Ty := if f.keyIdx then keyTy else ptrTy
 
 /-- The types of a pure op's operands and of its result: those its
 `PureOp.eval` tests. -/
@@ -353,6 +425,9 @@ def PureOp.sig : PureOp → List TyP × Ty
   | .ptrEq | .ptrNe => ([.is ptrTy, .is ptrTy], boolTy)
   | .isModified => ([.is memTy, .is ptrTy], boolTy)
   | .resetModified => ([.is memTy, .is ptrTy], memTy)
+  | .memConst => ([.is (.int 8)], memTy)
+  | .kmemConst f => ([.is (.int f.cell)], f.ty)
+  | .shadowKey => ([.is ptrTy, .is (.int 65)], keyTy)
 
 /-- The types of an op's operands and of its results (none or one):
 those its `EffOp.denote` tests. -/
@@ -379,6 +454,20 @@ def EffOp.sig : EffOp → List TyP × List Ty
   | .nondetBoolAt _ _ => ([], [boolTy])
   | .memNondetAt _ _ => ([], [memTy])
   | .memhavocAt _ _ _ => ([.is memTy, .is ptrTy, .upTo64], [memTy])
+  | .kmemNondet f _ _ => ([], [f.ty])
+  | .kload f n => ([.is f.ty, .is f.addrTy], [.int (f.cell * n)])
+  | .kstore f n => ([.is f.ty, .is f.addrTy, .is (.int (f.cell * n))], [f.ty])
+  | .kmemset f => ([.is f.ty, .is f.addrTy, .is f.unitTy, .is f.lenTy], [f.ty])
+  | .kmemmove f => ([.is f.ty, .is f.addrTy, .is f.ty, .is f.addrTy, .is f.lenTy], [f.ty])
+  | .kmemhavoc f _ _ => ([.is f.ty, .is f.addrTy, .is f.lenTy], [f.ty])
+  | .memFill _ _ => ([.is memTy, .is ptrTy], [memTy])
+  | .kmemFill f _ => ([.is f.ty, .is f.addrTy], [f.ty])
+  | .fillOver (some f) _ => ([.is f.ty, .is f.addrTy], [f.ty])
+  | .fillOver none _ => ([.is memTy, .is ptrTy], [memTy])
+  -- the outer values a set body reads follow; `checkBoxSet` checks the
+  -- three operands and the checker gives the body's ops their slots
+  | .boxSet _ _ => ([.is memTy, .is ptrTy, .is (.int 64)], [memTy])
+  | .kboxSet f _ _ => ([.is f.ty, .is f.addrTy, .is (.int 64)], [f.ty])
 
 /-- Check that the operands and results of `op` have the types `ps` and
 `rs`. -/
@@ -411,7 +500,11 @@ def tyKind : Ty → Option Kind
   | .int 1 => some .bool
   | .int w => some (.bv w)
   | .ptr 64 => some .ptr
-  | .mem (.ptr 64) (.int 8) "" => some .mem
+  | .key 64 => some .key
+  | t@(.mem ..) => match t.memForm with
+    | .ok none => some .mem
+    | .ok (some f) => some (.kmem f)
+    | .error _ => none
   | _ => none
 
 /-- A summary block of a `sea.loop`, resolved (`SumRegion`): its values
@@ -450,8 +543,10 @@ structure CheckResult where
 
 /-- Resolve and check a program (see the module docstring). -/
 def checkProgram (p : Program) : CheckResult := Id.run do
+  let (p, roleProblems) := markShadow p
   let flat := flatten p
   let act : GenM (Option Prog × Nat) := do
+    for m in roleProblems do problem m
     for m in flat.problems do problem m
     let mut infos : Std.HashMap String BlockInfo := {}
     for r in flat.regions do
@@ -466,7 +561,11 @@ def checkProgram (p : Program) : CheckResult := Id.run do
     -- regions of loops included
     let mut defined : Std.HashSet String := {}
     let sumBlocks := flat.loops.flatMap fun lp => (#[lp.inv] ++ lp.posts).filterMap id
-    for b in flat.regions.flatMap (·.blocks) ++ sumBlocks do
+    -- and the bodies of boxes
+    let boxBlocks := (flat.regions.flatMap (·.blocks)).flatMap fun b =>
+      b.ops.filterMap fun op =>
+        if op.name == "sea.box.all" || op.name == "sea.box.set" then boxBody? op else none
+    for b in flat.regions.flatMap (·.blocks) ++ sumBlocks ++ boxBlocks do
       for v in b.args.map (·.1) ++ b.ops.flatMap (·.results) do
         if defined.contains v then problem s!"value %{v} is defined twice"
         defined := defined.insert v
@@ -575,9 +674,13 @@ def checkProgram (p : Program) : CheckResult := Id.run do
     -- the values a trace logs: integers first, then pointers (sea-run's
     -- `bindArgs`)
     let intsThenPtrs (xs : Array (String × ((String × Ty) × String))) : Array (String × String) :=
-      (xs.filter (fun (_, ((_, t), _)) => t matches .int _) ++
+      (xs.filter (fun (_, ((_, t), _)) => (t matches .int _) || (t matches .key _)) ++
         xs.filter (fun (_, ((_, t), _)) => t matches .ptr _)).map fun (v, (_, l)) => (v, l)
     let mut blocks : Array CBlock := #[]
+    -- the blocks that continue a block after each of its boxes, indexed
+    -- after the program's blocks (`Term.box`)
+    let nBase := index.size
+    let mut conts : Array CBlock := #[]
     for r in flat.regions do
       for b in r.blocks do
         if !reach.contains b.label then continue
@@ -585,7 +688,7 @@ def checkProgram (p : Program) : CheckResult := Id.run do
         -- a use in the block of a value the block defines later
         let mut seen : Std.HashSet String := Std.HashSet.ofArray (b.args.map (·.1))
         for op in b.ops do
-          for v in op.operands do
+          for v in opUses op do
             if bi.defs.contains v && !seen.contains v then
               problem s!"value %{v} is used before its definition in block ^{b.label}"
           for r in op.results do seen := seen.insert r
@@ -597,7 +700,95 @@ def checkProgram (p : Program) : CheckResult := Id.run do
               problem s!"{op.name} with a ctx in a sea.loop body (sea-mlir's verifier refuses it: the context of a body site is computed when it runs)"
           if (b.ops.back?.map (·.name)) == some "sea.yield" then problem yieldInBody
         let mut body : Array Instr := #[]
+        -- the parts of the block before each box, with the box
+        let mut parts : Array (Array Instr × Term) := #[]
         for op in b.ops.pop do
+          if op.name == "sea.box.all" then
+            let next := nBase + conts.size + parts.size
+            match ← checkBoxAll op (fun o => discard (decodeOp o)) with
+            | none => pure ()
+            | some (bounds, bb) =>
+              let dims ← (bounds.zip op.operands).toList.mapM fun ((lo, st), ub) => do
+                return { lo := BitVec.ofInt 64 lo, step := BitVec.ofInt 64 st, ub := ← sl ub }
+              -- the body's own slots: the values it reads from outside
+              -- (`caps`), then its arguments and results
+              let outer := boxOuterUses bb
+              let mut lslot : Std.HashMap String Nat := {}
+              for v in outer do lslot := lslot.insert v lslot.size
+              for (n, _) in bb.args do lslot := lslot.insert n lslot.size
+              for o in bb.ops do
+                for r in o.results do lslot := lslot.insert r lslot.size
+              let lsl (v : String) : GenM Nat := do
+                match lslot.get? v with
+                | some i => return i
+                | none => problem s!"value %{v} has no slot in its sea.box.all body"; return 0
+              let mut ops : Array Instr := #[]
+              for o in bb.ops.pop do
+                let args ← o.operands.toList.mapM lsl
+                -- sea-run logs the integers a box body computes, not its
+                -- pointers (`Stmt.tracedBox`)
+                let traced := match o.resultTypes[0]? with
+                  | some (.mem ..) | some (.ptr _) | none => false
+                  | _ => true
+                match ← decodeOp o with
+                | .pure pop =>
+                  checkSig o pop.sig.1 [pop.sig.2]
+                  if let some r := o.results[0]? then
+                    ops := ops.push (.pure (← lsl r) pop args traced (locText o.loc))
+                | .eff eop =>
+                  checkSig o eop.sig.1 eop.sig.2
+                  ops := ops.push (.eff (← o.results[0]?.mapM lsl) eop args traced (locText o.loc))
+                | .none => pure ()
+              let idx ← bb.args.toList.mapM (lsl ·.1)
+              let obs := idx.zip (bb.argLocs.toList.map locText)
+              let yield ← lsl ((bb.ops.back?.bind (·.operands[0]?)).getD "?")
+              parts := parts.push (body, .box (← sl ((op.results[0]?).getD "?")) dims
+                { slots := lslot.size, caps := ← outer.toList.mapM sl, idx, obs, ops := ops.toList,
+                  yield } (locText op.loc) next)
+            body := #[]
+            continue
+          if op.name == "sea.box.set" then
+            let decodeBody (o : Op) : GenM Unit := do
+              match ← decodeOp o with
+              | .pure _ | .none => pure ()
+              | .eff _ => problem (boxSetNotPure o)
+            match ← checkBoxSet op decodeBody with
+            | none => pure ()
+            | some sh =>
+              let bb := sh.body
+              -- the body's own slots: the values it reads from outside
+              -- (the op's operands after its count), then its argument
+              -- and its results
+              let outer := boxOuterUses bb
+              let mut lslot : Std.HashMap String Nat := {}
+              for v in outer do lslot := lslot.insert v lslot.size
+              for (n, _) in bb.args do lslot := lslot.insert n lslot.size
+              for o in bb.ops do
+                for r in o.results do lslot := lslot.insert r lslot.size
+              let lsl (v : String) : GenM Nat := do
+                match lslot.get? v with
+                | some i => return i
+                | none => problem s!"value %{v} has no slot in its sea.box.set body"; return 0
+              let mut ops : Array SetOp := #[]
+              for o in bb.ops.pop do
+                match ← decodeOp o with
+                | .pure pop =>
+                  checkSig o pop.sig.1 [pop.sig.2]
+                  if let some r := o.results[0]? then
+                    ops := ops.push { dst := ← lsl r, op := pop, args := ← o.operands.toList.mapM lsl,
+                                      loc := locText o.loc }
+                | _ => pure ()
+              let sb : SetBody :=
+                { slots := lslot.size, ncaps := outer.size, idx := ← lsl bb.args[0]!.1,
+                  idxLoc := locText (bb.argLocs[0]?.getD (0, 0)), ops := ops.toList,
+                  yield := ← lsl ((bb.ops.back?.bind (·.operands[0]?)).getD "?") }
+              let eop := match sh.form with
+                | none => EffOp.boxSet sb (op.hasAttr "tracked")
+                | some f => EffOp.kboxSet f sh.lg sb
+              let args ← (op.operands ++ outer).toList.mapM sl
+              body := body.push
+                (.eff (← op.results[0]?.mapM sl) eop args false (locText op.loc))
+            continue
           let d ← decodeOp op
           let loc := locText op.loc
           let args ← op.operands.toList.mapM sl
@@ -619,7 +810,7 @@ def checkProgram (p : Program) : CheckResult := Id.run do
         -- `sea.loop.next`), not on entry to the block
         let args := b.args.zip (b.argLocs.map locText)
         let obs ← if headOf.contains b.label then pure #[] else
-          (args.filter (fun ((_, t), _) => t matches .int _) ++
+          (args.filter (fun ((_, t), _) => (t matches .int _) || (t matches .key _)) ++
             args.filter (fun ((_, t), _) => t matches .ptr _)).mapM fun ((n, _), l) => do
               return (← sl n, l)
         let term := b.ops.back?.getD default
@@ -659,7 +850,8 @@ def checkProgram (p : Program) : CheckResult := Id.run do
               | none => pure ()
             let obs := intsThenPtrs (st.zip (ha.extract 0 lp.nIter)) ++
               ((ins.zip (ha.extract lp.nIter ha.size)).filter (fun (_, ((_, t), _)) =>
-                (t matches .int _) || (t matches .ptr _))).map fun (v, (_, l)) => (v, l)
+                (t matches .int _) || (t matches .key _) || (t matches .ptr _))).map
+                  fun (v, (_, l)) => (v, l)
             pure (.loop (← st.toList.mapM sl) (← ins.toList.mapM sl) (← st.toList.mapM kindOf)
               (← ins.toList.mapM kindOf) exitK (← idx lp.head) (← lp.exits.toList.mapM idx)
               (← obs.toList.mapM fun (v, l) => return (← sl v, l)) (sums[k]?.join))
@@ -690,11 +882,17 @@ def checkProgram (p : Program) : CheckResult := Id.run do
                   problem s!"sea.loop.exit {j} passes values of types {got}, expected the arguments of exit {j}, {as.toList.map (·.2)}"
                 pure (.exit j.toNat (← term.operands.toList.mapM sl) (locText term.loc))
           | n, _ => do problem s!"unsupported terminator {n}"; pure (.halt "")
+        -- the block up to its first box, and a block of its own for the
+        -- ops after each box
+        let all := parts.push (body, t)
+        let (body0, t0) := all[0]!
         blocks := blocks.push
-          { params := ← b.args.toList.mapM (sl ·.1), observe := obs.toList, body := body.toList,
-            term := t }
+          { params := ← b.args.toList.mapM (sl ·.1), observe := obs.toList, body := body0.toList,
+            term := t0 }
+        for (bd, tm) in all.extract 1 all.size do
+          conts := conts.push { params := [], observe := [], body := bd.toList, term := tm }
     if !(← get).errors.isEmpty then return (none, nOrder)
-    return (some { slots := slot.size, blocks }, nOrder)
+    return (some { slots := slot.size, blocks := blocks ++ conts }, nOrder)
   let ((prog, nb), st) := act.run {}
   return { prog, problems := st.errors, blocks := nb }
 

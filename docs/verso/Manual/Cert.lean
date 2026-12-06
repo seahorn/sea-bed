@@ -253,7 +253,9 @@ kernel one instantiation per parameter of the structure.
 # Programs with several blocks
 
 The commands `sea_cert_multi_prog` and `sea_cert_multi_file` handle loop-free
-programs (they refuse a `sea.loop`, and a site with a `ctx` attribute),
+programs (they refuse a `sea.loop`, a `sea.box.all`, a site with a `ctx`
+attribute, and, as the one-block commands do, the keyed, shadow and key-indexed memories,
+`sea.mem.fill` and `sea.box.set`),
 within the limits listed at the end of this section. The shallow side has one
 definition per block, and a branch is a call of the target's definition, as
 in the generated code of the earlier chapters. Here it is applied to the join
@@ -319,8 +321,8 @@ Finally the entry block's theorem gives the certificate.
 
 {docstring SeaBed.Deep.Cert.cert_of_entry}
 
-The builder refuses, with a message, what the proof does not cover: a loop; an
-unreachable block; an entry block that takes arguments; a block whose argument
+The builder refuses, with a message, what the proof does not cover: a loop; a
+`sea.box.all`; an unreachable block; an entry block that takes arguments; a block whose argument
 or result slots do not increase; a slot written twice; a read that is not
 written on every path; a branch with the wrong number or types of values. The kernel would
 reject the proof in any case. The builder's checks turn a kernel error into a

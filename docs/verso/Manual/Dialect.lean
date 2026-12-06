@@ -83,17 +83,23 @@ of the fragment below.
 ## What is covered
 
 The checker of the deep embedding, `checkProgram` in
-[`Check.lean`](source/SeaBed/Deep/Check.lean.html#L367), decides what sea-bed
+[`Check.lean`](source/SeaBed/Deep/Check.lean.html#L368), decides what sea-bed
 covers. It accepts a program only if every value has one of these types:
 
 * `iN` for any `N ≥ 1`; `i1` is a Lean `Bool`, and `iN` for `N ≠ 1` is
   `BitVec N`;
 * `!sea.ptr<64>`, an abstract pointer;
 * `!sea.mem<!sea.ptr<64>, i8>`, an exact byte memory: one byte per cell,
-  without a layout.
+  without a layout;
+* `!sea.mem<!sea.ptr<64>, iC, keyed>` for `C` a multiple of 8, a keyed
+  memory: a `C`-bit cell at every byte address;
+* `!sea.key<64>`, the key of a shadow cell, and `!sea.mem<!sea.key<64>,
+  iC>` and `!sea.mem<!sea.key<64>, iC, keyed>`, the memories it indexes
+  (`C` is at least 2: a memory of `i1` cells is refused).
 
-and every op is one of the following 66, besides the container
-`sea.program`:
+A memory whose chain of versions starts at `sea.mem.const %v shadow` is a
+shadow memory, of either index (below, "Memory"). Every op is one of the
+following 72, besides the container `sea.program`:
 
 :::table +header
 *
@@ -105,6 +111,9 @@ and every op is one of the following 66, besides the container
 *
   * Loops
   * `sea.loop`, `sea.loop.next`, `sea.loop.exit`
+*
+  * Boxes
+  * `sea.box.all`, `sea.box.set`, `sea.yield`
 *
   * Checks and inputs
   * `sea.assume`, `sea.assert`, `sea.nondet`
@@ -131,26 +140,29 @@ and every op is one of the following 66, besides the container
   * `sea.alloca`, `sea.malloc`, `sea.global`, `sea.func_addr`
 *
   * Memory
-  * `sea.mem.nondet`, `sea.load`, `sea.store`, `sea.memset`, `sea.memmove`, `sea.memhavoc`, `sea.mem.is_modified`, `sea.mem.reset_modified`
+  * `sea.mem.nondet`, `sea.mem.const`, `sea.load`, `sea.store`, `sea.memset`, `sea.memmove`, `sea.memhavoc`, `sea.mem.fill`, `sea.mem.is_modified`, `sea.mem.reset_modified`, `sea.shadow.key`
 :::
 
 The checker also requires what the definitions rely on: no cycle of blocks
 (a CFG loop; a `sea.loop` is not one), loop bodies that create no object
 (`sea.alloca`, `sea.malloc`, `sea.ptr.nondet`, `sea.global`, `sea.segment`)
-and do not end the run (`sea.halt`, `sea.unreachable`), loop ops whose
+and do not end the run (`sea.halt`, `sea.unreachable`), boxes and box
+bodies as `sea-mlir`'s verifier allows them (below), loop ops whose
 values have the types of the loop's state and exits, loop summaries as
 `sea-mlir`'s verifier allows them (below), no `ctx` attribute on a
 site in a loop body or on an `alloca`, `malloc` or `ptr.nondet` (elsewhere a
 `ctx` makes a site read at that context, as in `sea-run`), one site op per
 site and context, an entry block without
-arguments, every memory update marked
-`inplace` (as `sea-run` requires), loads and stores of whole bytes, sizes,
+arguments, loads and stores of whole bytes (of
+whole cells, and of one cell in a keyed memory), integer cells only in the
+memories other than the byte data memory, no modification tracking there,
+shadow memories as `sea-mlir`'s verifier allows them (below), sizes,
 lengths and indices of at most 64 bits, and operands and branch arguments of
 the types each op expects.
 
 ## What is left out
 
-The 27 ops of the dialect that sea-bed does not cover are:
+The 19 ops of the dialect that sea-bed does not cover are:
 
 :::table +header
 *
@@ -170,29 +182,33 @@ The 27 ops of the dialect that sea-bed does not cover are:
   * `sea.free`
   * objects never die; there is no use after free
 *
-  * Memory
-  * `sea.mem.const`, `sea.mem.fill`
-  * not yet modelled
-*
   * Arithmetic and pointers
   * `sea.abs`, `sea.sdivo`, `sea.nego`, `sea.ptr.diff`
   * not yet modelled
-*
-  * Bounded conjunctions
-  * `sea.box.all`, `sea.yield`
-  * not yet modelled; an op with a region
-*
-  * Printing
-  * `sea.print`, `sea.print.mem`, `sea.print.scope`, `sea.print.end`
-  * they show values in a counterexample; not modelled
 *
   * Tracking markers
   * `sea.tracking_on`, `sea.tracking_off`
   * removed by `--sea-apply-tracking` before sea-bed reads the program
 :::
 
-Types are left out with them: `!sea.addr`, pointers of other widths,
-memories with other cells or with a word or keyed layout, and structs. The
+The print ops (`sea.print`, `sea.print.mem`, `sea.print.scope`,
+`sea.print.end`) are accepted as no-ops: `sea-mlir` runs them without
+effect on the state, the status, the nondet inputs or the run's location,
+so the checker drops them once their operands are known values. Their
+output is not compared with `sea-run`'s (a known gap in the conformance
+harness, not semantics). Inside a `sea.loop` summary region they are
+refused, as `sea-mlir` refuses them there. The attribute-level print
+verifier rules of `sea-mlir` (a non-empty tag, weak versus strong
+exclusivity, value names need types, format names, struct-leaf operands,
+the operand shape of `sea.print.mem` and the match of its address and
+memory, a hexdump needs `i8`, the operand type classes) are not checked
+by sea-bed: `sea-mlir` rejects such files before any run, and sea-bed
+drops the op.
+
+Types are left out with them: `!sea.addr`, pointers and keys of other
+widths, memories with a word layout (`aligned`, `unaligned`) or with other
+indices, pointer-indexed exact memories of cells wider than a byte (which
+`sea-mlir` does not admit either), and structs. The
 `seaimp` dialect, which is lowered to `sea`, is not covered either.
 
 Nothing outside the fragment is approximated. The checker reports every op
@@ -223,10 +239,12 @@ is null (`--addr0-is-null`), and `sea.memhavoc` of the null pointer does
 nothing (`--memhavoc-null=noop`, which sea-mlir names an open decision of
 the semantics). It has no step limit: `sea-run` stops a run after
 `--max-steps` steps with `status: step-limit`, a cut-off and not a verdict,
-while sea-bed cuts each `sea.loop` after a loop fuel of iterations per entry
-(`sea-bed-run --loop-fuel`, default 1,000,000, `sea-run`'s default step
-limit), as `blocked`. An iteration takes `sea-run` at least one step, so a
-run that `sea-run` completes is not cut by sea-bed.
+while sea-bed cuts each `sea.loop` after a loop fuel of iterations per entry,
+and each `sea.box.all` after a loop fuel of indices (`sea-bed-run
+--loop-fuel`, default 1,000,000, `sea-run`'s default step limit), as
+`blocked`. An iteration or an index takes `sea-run` at least one step, so a
+run that `sea-run` completes is not cut by sea-bed. A `sea.box.set` is not
+cut: it writes at most 2^20 cells, `sea-run`'s limit.
 
 # How to read a definition
 %%%
@@ -242,7 +260,8 @@ the shallow embedding describes the monad; three facts suffice here.
   object and offset.
 * A run keeps a table of the objects allocated so far, with their sizes.
   Memory is not part of this state: a `!sea.mem` is an ordinary Lean value,
-  of type `Mem`, passed from op to op as the SSA value it is.
+  of type `Mem` (or `KMem c`, below), passed from op to op as the SSA value
+  it is.
 * A run that does not halt ends with an `Outcome`: `blocked`, `failed`,
   `memError`, `limit` or `stuck`.
 
@@ -340,6 +359,65 @@ site with a `ctx`.
   * `sea.loop.exit j`
   * [`Term.exit`](source/SeaBed/Deep/Core.lean.html), `LoopStep.exit`
   * leave the loop by exit `j`, with these values as its successor's arguments
+:::
+
+A `sea.box.all` is the conjunction of its body over a box of one or two
+`i64` indices: dimension `d` ranges over `lo + step * t` for `t` below the
+trip count, `0` if `ub ≤ lo` and `(ub - lo - 1) / step + 1` otherwise
+(unsigned, the upper bound exclusive), and an empty box is `true`. As in
+`sea-run`, the body runs at every index, row-major (the last dimension
+fastest), with no short cut at a false index, so an error of the body at
+any index ends the run. The checker refuses what `sea-mlir`'s verifier
+refuses: other than one or two dimensions, a lower bound outside
+`[0, 2^63)`, a step outside `[1, 2^63)`, body arguments other than one
+`i64` per dimension, a body that does not end in `sea.yield` of an `i1`, and
+in the body an op with a region, an op with effects (a site, an
+assumption, an assertion, a store), an op that names an object, an op with
+a memory result, and a load of a memory defined in the body. The body may
+read the values and memories of the block around it. A box ends its block in
+the core (`Term.box`), so that the run can cut it: the box runs at most a
+loop fuel of indices, and a box that needs more ends the run `blocked` at the
+first index beyond the fuel, after the indices before it.
+
+:::table +header
+*
+  * sea op
+  * Lean
+  * Meaning
+*
+  * `sea.box.all`
+  * [`Term.box`](source/SeaBed/Deep/Core.lean.html), [`Sea.boxAll1`, `Sea.boxAll2`](source/SeaBed/Shallow/Box.lean.html)
+  * the conjunction of the body over the box, at most a loop fuel of indices, then `blocked`
+*
+  * `sea.yield %c`
+  * `BoxBody.yield`, `SetBody.yield`
+  * the body's value at an index or a cell
+:::
+
+A `sea.box.set` writes a body's values into a memory: from the address `p`,
+every `2^a`-th cell (the stride, an attribute, 1 by default) up to `n` cells
+(an `i64`, at most `2^(64-a)`) takes the body's value at its cell number, and
+the other cells keep theirs. The body has one `i64` argument, may read the
+values of the block around it, and holds only pure integer ops without
+`nsw` or `nuw`; it yields a value of the memory's cell type. As in
+`sea-run`, zero cells do nothing; a data memory checks the range of the
+written cells (null, liveness, bounds); more than 2^20 cells, or offsets
+beyond 2^63, end the run with a limit; a written cell holds no pointer. A
+shadow memory gets no range check, and its keys do not wrap. The checker
+also refuses, as `sea-mlir`'s verifier does, a word layout, a key-indexed
+memory, a stride that is not a power of two, and a stride above 1 on an
+exact data memory. The body is a Lean function of the cell number, which
+the memory evaluates where it is read.
+
+:::table +header
+*
+  * sea op
+  * Lean
+  * Meaning
+*
+  * `sea.box.set`
+  * [`EffOp.boxSet`, `EffOp.kboxSet`](source/SeaBed/Deep/Core.lean.html), [`Sea.boxSet`, `Sea.kboxSet`](source/SeaBed/Shallow/BoxSet.lean.html)
+  * the memory with the body's value at each written cell
 :::
 
 ## Assumptions, assertions and inputs
@@ -621,6 +699,10 @@ one as it was, and each read reads the version it is given.
   * [`Sea.memhavoc`](source/SeaBed/Shallow/MemOps.lean.html#L153)
   * `len` cells get the oracle's bytes for site `s`
 *
+  * `sea.mem.fill %m[%p], data`
+  * [`Sea.memFill`](source/SeaBed/Shallow/MemFill.lean.html#L108)
+  * cell `k` of the constant data at `p + k`, plain bits; the cells are checked as one range; more than 2^20 cells is `limit`
+*
   * `sea.mem.is_modified`
   * [`Mem.isModified`](source/SeaBed/Shallow/MemOps.lean.html#L71)
   * whether a `tracked` update wrote the object, in this version
@@ -630,7 +712,7 @@ one as it was, and each read reads the version it is given.
   * forget that the object was written; never fails
 :::
 
-A `tracked` store, memset, memmove or memhavoc also marks the object it
+A `tracked` store, memset, memmove, memhavoc or fill also marks the object it
 writes ([`Mem.track`](source/SeaBed/Shallow/MemOps.lean.html#L61)).
 
 A pointer stored in memory has no bits, so a cell records which piece of
@@ -638,6 +720,19 @@ which pointer it holds. A pointer load succeeds when its 8 cells hold the 8
 pieces of one pointer in order, or zero bits (the null pointer); anything
 else is `limit`. An integer load of a cell that holds a piece of a non-null
 pointer is `limit` as well.
+
+`sea.mem.fill` writes data that the program text holds, a 1-D dense
+integer attribute of the memory's cell type, as `sea-opt` prints it
+(`dense<[1, 2, -1]> : tensor<3xi8>`, the splat `dense<0> :
+tensor<4096xi8>`, and beyond 100 elements the hex form of the raw
+little-endian storage, `dense<"0x0102FF"> : tensor<3xi8>`). It is a
+memcpy from constant data, the form of an LLVM global initializer.
+A fill of more than `2^20` cells is `limit` before any cell is checked,
+as in `sea-run`, whose limit on the cells of the range ops applies to it.
+`sea-run` checks its cells one by one, in order, and the first failing
+cell stops the run; the definition checks them as one range, which
+gives the same outcome for any number of cells below `2^64`
+([`checkCells_eq_checkRange`](source/SeaBed/Shallow/MemFill.lean.html#L246)).
 
 The range ops have the most cases, and the definitions list them in the
 order `sea-run` meets them. Here is `sea.memhavoc`, unfolded; the equation is
@@ -662,6 +757,51 @@ Null plus a nonzero offset fails at the first cell with `memError null`.
 `sea-run` checks only the first and the last cell of a havoc, and so does
 the definition.
 
+## Keyed, shadow and key-indexed memories
+
+Every memory other than the byte data memory is a value of type
+[`KMem c`](source/SeaBed/Shallow/KMem.lean.html#L91), with `c`-bit cells
+keyed by object and offset, and its ops are those of
+[`KMem.lean`](source/SeaBed/Shallow/KMem.lean.html#L239), after `sea-run`:
+
+* *Keyed* (`!sea.mem<!sea.ptr<64>, iC, keyed>`): a cell at every byte
+  address, independent of its neighbours, so a store at `p + 1` leaves the
+  cell at `p` as it was. A load or store is one whole cell, `sea.memset`
+  repeats its byte across each cell, and a range op of `n` bytes acts on
+  the `n` cells from its start. The checks are those of the byte memory.
+* *Shadow* (a chain from `sea.mem.const %v shadow`): no null, bounds or
+  liveness check, and offsets that do not wrap: cell `j` of an access at
+  `p` is offset `p.off + j` of `p`'s object in 65 bits. A shadow memory has
+  the type of a data memory; sea-bed computes the role of each memory value
+  as `sea-mlir` does (`markShadow` in
+  [`Roles.lean`](source/SeaBed/Deep/Roles.lean.html#L1)) and refuses, with
+  `sea-mlir`'s kinds, a chain that is shadow on one path and data on another
+  (`shadow.mixed-chain`), a memmove between the two (`shadow.memmove-mixed`)
+  and a pointer in a shadow cell (`shadow.pointer-cell`).
+* *Key-indexed* (`!sea.mem<!sea.key<64>, iC>`): indexed by
+  [`Key`](source/SeaBed/Shallow/KMem.lean.html#L80), the value of
+  `sea.shadow.key %b, %o`, the pair of `b`'s object and the 65-bit offset
+  `o`; `sea-run` prints it as `n * 2^65 + o`, `n` its number of the object.
+  An offset that reaches `2^65` is `limit`. Inputs of such memories
+  (`sea.mem.nondet`, `sea.memhavoc`) are refused: `sea-run` keys them by its
+  object numbers. The base `b` must be the start of its object: a
+  `sea.shadow.key` of a pointer with a non-zero offset is `limit` (sea-mlir's
+  op contract), as in `sea-run`. A `sea.select` of a key or
+  of a keyed, shadow or key-indexed memory is refused: it is not valid MLIR.
+
+`sea.mem.fill` of these memories
+([`Sea.kmemFill`](source/SeaBed/Shallow/MemFill.lean.html#L155)) writes
+cell `k` of its data at cell `k` from its address, with the checks of the
+memory's other accesses: those of the byte memory for a keyed data memory,
+none for a shadow memory (whose cells past offset `2^64 - 1` do not wrap),
+and the offset limit for a key.
+
+The cells of a keyed data memory from `sea.mem.nondet`, and the cells
+`sea.memhavoc` gives any memory other than a key-indexed one, are
+the oracle's `wcellAt`, which an input file fills from the same lines as the
+bytes of a byte memory. A shadow memory may hold cells of the null
+object, which an input file names `null` (`2@null+0=5`), as `sea-run` does.
+
 The one place where sea-bed and `sea-run` differ by design is a read of an
 earlier version. `sea-run` executes each chain of memory versions in one
 buffer, in place, so a load, a memmove source or an `is_modified` of an
@@ -669,7 +809,11 @@ earlier version sees the current contents; it warns when that happens (for a mem
 v0.6.1).
 sea-bed reads the version it is given, as the verification conditions of
 `sea-vc` do. The two agree unless the program reads a version after a later
-store has overwritten the cells it reads.
+store has overwritten the cells it reads. For the same reason sea-bed
+accepts a memory update without the `inplace` attribute, which only
+promises that the old memory is dead: the update makes a new memory from
+the old one either way, and a later read of the old memory reads it as it
+was. `sea-run` executes memory in place only and refuses such an update.
 
 # Undefined behavior, flags and guards
 %%%
@@ -732,7 +876,7 @@ The outcomes, and the ops that produce them:
 *
   * `memError null`
   * `error`, memory safety
-  * an access through null or null plus an offset: load, store, `memset` and `memmove` of nonzero length, `memhavoc` at null plus a nonzero offset
+  * an access through null or null plus an offset: load, store, `mem.fill`, `memset` and `memmove` of nonzero length, `memhavoc` at null plus a nonzero offset
 *
   * `memError oob`
   * `error`, memory safety

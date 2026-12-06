@@ -37,10 +37,15 @@ version it is given).
 Of sea-run's output the comparison reads the `status:`, `message:`,
 `at:` and `value:` lines and the reach lines; other lines, such as the
 `assert-ctx:` line of an assert-failed run in a loop (sea-mlir fa8f224),
-are not compared. A loop's summary regions (`inv`, `post j`, fa8f224)
-are checked by sea-bed and ignored by both runs, as sea-run ignores them.
+are not compared. The `print:`, `print.object:` and `print.note:` lines
+of sea-mlir's print ops (sea.print*, which sea-bed accepts as no-ops)
+are not compared: none of the readers matches them, and `--print=off`
+is not passed, since it changes nothing else in the output (a known
+gap: print output is not checked). A loop's summary regions (`inv`,
+`post j`, fa8f224) are checked by sea-bed and ignored by both runs, as
+sea-run ignores them.
 
-A program with sea.loop runs in Lean with every loop cut after a loop
+A program with sea.loop or sea.box.all runs in Lean with every loop (box) cut after a loop
 fuel of iterations per entry (sea-bed-gen and sea-bed-run --loop-fuel),
 where running out of fuel is `assume-blocked`; sea-run stops a run after
 --max-steps steps with `status: step-limit`, a cut-off, not a verdict.
@@ -55,6 +60,14 @@ trace is a mismatch). A cut run that Lean ends otherwise (assert-failed,
 an error, stuck) with no more values than sea-run's is `unknown`: sea-run
 might or might not end so after more steps. Cut and unknown runs are
 counted apart, unknown ones are listed, and neither fails the exit code.
+
+A run that sea-run stops at an op it does not execute is `cut` too. sea-run
+executes memory in place only, while a memory update means a new memory
+from the old (`inplace` only licenses reusing the storage), so sea-run
+stops at an update without `inplace` and at a second update of one
+version. Such a run is cut: with --values when sea-run's trace is a
+prefix of Lean's (else a length mismatch), without --values by sea-run's
+status alone.
 
 With --values, the comparison is by values, not only by end status: the
 program is generated with `sea-bed-gen --trace`, so that its runs print
@@ -181,7 +194,14 @@ FLAG_WARNINGS = [
 
 
 # the messages of sea-run's Limit errors (the interpreter stops on a case
-# the semantics leaves open)
+# the semantics leaves open). sea-run 067e18ac sets the kind Limit
+# explicitly at: the cell limits of memset, memmove, memhavoc, mem.fill and
+# box.set ("exceeds the interpreter limit"), box.set's offsets beyond
+# 2^63, sea.shadow.key's refusals (a base that is not an object start, an
+# object with no key, a key or pointer step that carries out of its
+# offset bits) and --max-poison-sets; its other errors that are not memory
+# safety or layout get the kind Limit by default, of which the rest of the
+# list are those sea-bed meets.
 LIMIT_MESSAGES = [
     "exceeds the interpreter limit",
     "pointer cell as an integer",
@@ -189,6 +209,19 @@ LIMIT_MESSAGES = [
     "ptr.to_int",
     "ptr.from_int",
     "ordered ptr.cmp",
+    "offsets beyond 2^63",
+    "sea.shadow.key: the base is not the start of an object",
+    "has no key in",
+    "shadow key step: offset",
+    "distinct sets of broken ptr.index promises",
+]
+
+
+# the messages of sea-run's refusals of ops it does not execute (the op has
+# a meaning, the interpreter does not run it); such a run is `cut`
+UNSUPPORTED_MESSAGES = [
+    "memory update without inplace",
+    "memory version consumed twice",
 ]
 
 
@@ -224,7 +257,8 @@ def status_of(text):
     """sea-run's status; an `error` is refined by its kind, read from the
     message (the text output does not print the kind): error:null,
     error:oob, error:free, error:limit for the known limit messages, and
-    error:other for any other stop."""
+    error:other for any other stop; `unsupported` for an op sea-run does
+    not execute (UNSUPPORTED_MESSAGES)."""
     m = re.search(r"^status: (\S+)", text, re.M)
     if not m:
         return None
@@ -241,6 +275,8 @@ def status_of(text):
             return "error:free"
         if any(k in msg for k in LIMIT_MESSAGES):
             return "error:limit"
+        if any(k in msg for k in UNSUPPORTED_MESSAGES):
+            return "unsupported"
         return "error:other"
     return st
 
@@ -306,7 +342,10 @@ def step_verdict(sea_st, lean_st):
     """The verdict of a run by its end statuses: `match` or `mismatch`;
     a run that sea-run cuts at --max-steps is `cut` when Lean's ends by
     its loop fuel (`assume-blocked`), else `unknown` (sea-run might have
-    ended so after more steps, or not)."""
+    ended so after more steps, or not); a run that sea-run stops at an op
+    it does not execute (`unsupported`) is `cut`."""
+    if sea_st == "unsupported":
+        return "cut"
     if sea_st == "step-limit":
         return "cut" if lean_st == "assume-blocked" else "unknown"
     return "match" if sea_st == lean_st else "mismatch"
@@ -324,6 +363,14 @@ def compare_values(sea_vals, sea_at, sea_st, lean):
                     f"{a[0]} = {a[1]}", f"{b[0]} = {b[1]}", i)
     n = min(len(sea_vals), len(lv))
     lst = lean_status(lean["status"], lean["detail"])
+    if sea_st == "unsupported":
+        # sea-run stops at an op it does not execute: its trace must be a
+        # prefix of Lean's, which goes on past the op
+        if len(lv) < len(sea_vals):
+            i = n
+            return ("mismatch", "length", f"#{i}", f"{sea_vals[i][0]} = {sea_vals[i][1]}",
+                    "(end)", n)
+        return ("cut", "", "", "", "", n)
     if sea_st == "step-limit":
         # sea-run's run is cut: its trace must be a prefix of Lean's
         if len(lv) < len(sea_vals):
@@ -583,7 +630,7 @@ def main():
         "lean_fuel": [] if args.max_steps is None else [f"--loop-fuel={args.max_steps}"],
     }
     if args.engine == "passive" and args.max_steps is not None:
-        die("--max-steps is not supported with --engine passive (it refuses loops)")
+        die("--max-steps is not supported with --engine passive (it refuses loops and boxes)")
     if args.engine == "gen" and not Path(cfg["gen"]).exists():
         die(f"{cfg['gen']} not found: run `lake build sea-bed-gen` or set SEA_BED_GEN")
     if args.engine != "gen" and not Path(cfg["run"]).exists():

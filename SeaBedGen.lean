@@ -32,7 +32,7 @@ as a closure of the values it passes on (`SeaBed.Deep.genProgram`,
 `tailClosure`): the same program, which Lean compiles much faster when
 a block passes many values on to its successors. The default is off.
 
-A program with `sea.loop` gives defs that take the loop fuel first
+A program with `sea.loop` or `sea.box.all` gives defs that take the loop fuel first
 (`Sea.loop fuel`); the file's last `#eval`s run them with the fuel of
 `--loop-fuel` (default 1000000, sea-run's default `--max-steps`; see
 `sea-bed-run`).
@@ -81,8 +81,11 @@ def mainPassive (p : SeaBed.Deep.Program) (out name : String) : IO UInt32 := do
     | IO.println "gen: unsupported"
       for m in r.problems.toList.eraseDups do IO.println s!"  {m}"
       return 2
-  if core.blocks.any (!·.loopFree) then
+  if core.blocks.any (·.term matches .loop ..) then
     IO.println "gen: unsupported\n  passive: a sea.loop (the passive form covers loop-free programs)"
+    return 2
+  if core.blocks.any (!·.loopFree) then
+    IO.println "gen: unsupported\n  passive: a sea.box.all (the passive form covers programs whose run does not depend on the loop fuel)"
     return 2
   if core.blocks.any (·.body.any fun | .eff _ op _ _ _ => op.ownCtx | _ => false) then
     IO.println "gen: unsupported\n  passive: a site with a ctx attribute (the passive printer covers sites read at the run's context)"

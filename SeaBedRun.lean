@@ -39,7 +39,8 @@ it: one call without it parses, checks and runs, and its exit code
 tells a parse error or an unsupported program from a run.
 
 A program with `sea.loop` runs with every loop cut after `--loop-fuel`
-iterations per entry (`Prog.runAt`; default 1000000, sea-run's default
+iterations per entry (`Prog.runAt`; every `sea.box.all` is also cut after
+`--loop-fuel` indices; default 1000000, sea-run's default
 `--max-steps`): a loop that runs out of fuel ends the run `blocked`
 (`Sea.loop`), reported as `status: assume-blocked`, with `at:` the
 `sea.loop.next` of its last iteration in a trace. Every iteration takes
@@ -135,8 +136,11 @@ def main (args : List String) : IO UInt32 := do
   let inputs := ((← IO.getEnv "SEA_BED_INPUTS").getD "").splitOn "\n"
     |>.filter (!·.trimAscii.isEmpty)
   if passive then
-    if p.blocks.any (!·.loopFree) then
+    if p.blocks.any (·.term matches .loop ..) then
       IO.println "run: unsupported\n  a sea.loop (the passive form covers loop-free programs)"
+      return 2
+    if p.blocks.any (!·.loopFree) then
+      IO.println "run: unsupported\n  a sea.box.all (the passive form covers programs whose run does not depend on the loop fuel)"
       return 2
     let pp := passivize p
     let mut runs := 1

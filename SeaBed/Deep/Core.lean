@@ -4,6 +4,11 @@
 import SeaBed.Shallow.Ops
 import SeaBed.Shallow.MemOps
 import SeaBed.Shallow.Loop
+import SeaBed.Shallow.KMem
+import SeaBed.Shallow.MemFill
+import SeaBed.Shallow.Box
+import SeaBed.Shallow.BoxSet
+import SeaBed.Deep.Syntax
 import SeaBed.Deep.Trace
 
 /-!
@@ -64,6 +69,11 @@ inductive Val where
   /-- No value: a slot that nothing has written. Every operand test
   fails on it, so reading it ends the run as `stuck`. -/
   | poison
+  /-- A memory of `c`-bit cells other than the data byte memory: a
+  keyed, shadow or key-indexed memory (`SeaBed.Shallow.KMem`). -/
+  | kmem (c : Nat) (m : KMem c)
+  /-- A `!sea.key<64>`. -/
+  | key (k : Key)
 
 /-- The default value is `poison`, so that a read of a slot that was
 never written, or of a slot out of range (`env[i]!`), is `stuck` and not
@@ -76,7 +86,9 @@ instance : Repr Val where
     | .bv w x => s!"Val.bv {w} {x.toNat}#{w}"
     | .ptr p => s!"Val.ptr {reprArg p}"
     | .mem _ => "Val.mem _"
-    | .poison => "Val.poison") n
+    | .poison => "Val.poison"
+    | .kmem c _ => s!"Val.kmem {c} _"
+    | .key k => s!"Val.key {reprArg k}") n
 
 /-- Equality of values that a program can hold as a constant (memories
 are never equal). -/
@@ -85,6 +97,7 @@ instance : BEq Val where
     | .bool a, .bool b => a == b
     | .bv w x, .bv w' y => w == w' && x.toNat == y.toNat
     | .ptr p, .ptr q => p == q
+    | .key k, .key k' => k == k'
     | _, _ => false
 
 /-- An environment: the value of each slot. -/
@@ -126,6 +139,15 @@ when `w = 1`, as the generator does where an `i1` meets a bit-vector op
   | .mem m => .ok m
   | _ => .error .stuck
 
+/-- The value as a memory of `c`-bit cells. -/
+@[inline] def getKMem (c : Nat) : Val → Except Outcome (KMem c)
+  | .kmem c' m => if h : c' = c then .ok (h ▸ m) else .error .stuck
+  | _ => .error .stuck
+
+@[inline] def getKey : Val → Except Outcome Key
+  | .key k => .ok k
+  | _ => .error .stuck
+
 /-- An integer constant of width `w` as a value: `i1` is a `Bool`, and
 the literal is written as the generator writes it (`bvLit`). -/
 def ofInt (w : Nat) (v : Int) : Val :=
@@ -140,6 +162,8 @@ def render (t : ObjTable) : Val → String
   | .ptr p => TraceValue.render t p
   | .mem _ => "<mem>"
   | .poison => "<poison>"
+  | .kmem .. => "<mem>"
+  | .key k => TraceValue.render t k
 
 end Val
 
@@ -200,6 +224,9 @@ def OvfK.eval {w : Nat} : OvfK → BitVec w → BitVec w → Bool
 /-- The kind of a value, for `sea.select`. -/
 inductive Kind where
   | bool | bv (w : Nat) | ptr | mem
+  /-- A memory of the form `f` (`Val.kmem f.cell`). -/
+  | kmem (f : MemForm)
+  | key
   deriving Repr, BEq
 
 /-- An op without an effect: its result is a function of its operands.
@@ -243,6 +270,14 @@ inductive PureOp where
   | ptrNe
   | isModified
   | resetModified
+  /-- `sea.mem.const %v` of a data byte memory (`Mem.const`). -/
+  | memConst
+  /-- `sea.mem.const %v [shadow]` of a memory of the form `f`
+  (`KMem.const`). -/
+  | kmemConst (f : MemForm)
+  /-- `sea.shadow.key %b, %o` (`Sea.shadowKey`): `limit` unless `%b` is
+  an object start. -/
+  | shadowKey
   deriving Repr, BEq
 
 /-- A term `x * stride` of `sea.ptr.index`, `x` alone for stride 1, as
@@ -288,6 +323,14 @@ def PureOp.eval (op : PureOp) (args : List Val) : Except Outcome Val :=
     let x ← a.getMem
     let y ← b.getMem
     return .mem (if (← c.getBool) then x else y)
+  | .select (.kmem f), [c, a, b] => do
+    let x ← a.getKMem f.cell
+    let y ← b.getKMem f.cell
+    return .kmem f.cell (if (← c.getBool) then x else y)
+  | .select .key, [c, a, b] => do
+    let x ← a.getKey
+    let y ← b.getKey
+    return .key (if (← c.getBool) then x else y)
   | .zext src w, [a] => do return .bv w ((← a.getBv src).setWidth w)
   | .sext src w, [a] => do return .bv w ((← a.getBv src).signExtend w)
   | .truncBool src, [a] => do return .bool ((← a.getBv src).getLsbD 0)
@@ -317,7 +360,81 @@ def PureOp.eval (op : PureOp) (args : List Val) : Except Outcome Val :=
   | .ptrNe, [a, b] => do return .bool ((← a.getPtr) != (← b.getPtr))
   | .isModified, [m, p] => do return .bool ((← m.getMem).isModified (← p.getPtr))
   | .resetModified, [m, p] => do return .mem ((← m.getMem).resetModified (← p.getPtr))
+  | .memConst, [v] => do return .mem (Mem.const (← v.getBv 8))
+  | .kmemConst f, [v] => do return .kmem f.cell (KMem.const (← v.getBv f.cell))
+  | .shadowKey, [b, o] => do
+    let p ← b.getPtr
+    -- a base that is not an object start is a `limit` (`Sea.shadowKey`)
+    if p.off != 0 then throw .limit
+    return .key (Key.ofPtr p (← o.getBv 65))
   | _, _ => throw .stuck
+
+/-! ## The body of a `sea.box.set` -/
+
+/-- One op of a `sea.box.set` body: a pure op, its result slot, its
+operand slots and its location (for the trace). -/
+structure SetOp where
+  dst : Nat
+  op : PureOp
+  args : List Nat
+  loc : String
+  deriving Repr, BEq
+
+/-- The body of a `sea.box.set` (`SeaBed.Shallow.BoxSet`), resolved: one
+block of pure integer ops over slots of its own (`slots` of them), as a
+summary region's (`SumRegion`). Slots `0 … ncaps - 1` hold the values of
+the enclosing blocks that the body reads, which the op takes as operands
+after its memory, address and count; `idx` is the slot of the index
+argument `%t` (`idxLoc` its location), `ops` the body's ops and `yield`
+the slot `sea.yield` reads. -/
+structure SetBody where
+  slots : Nat
+  ncaps : Nat
+  idx : Nat
+  idxLoc : String
+  ops : List SetOp
+  yield : Nat
+  deriving Repr, BEq
+
+/-- The environment of a set body at index `t`: the outer values `caps`
+in slots `0 … ncaps - 1`, `t` in the index slot. -/
+def SetBody.bind (b : SetBody) (caps : List Val) (t : BitVec 64) : Array Val :=
+  let env := (caps.zip (List.range caps.length)).foldl (fun e (v, i) => e.set! i v)
+    (Array.replicate b.slots (default : Val))
+  env.set! b.idx (.bv 64 t)
+
+/-- The body's ops from the environment `env`, in order. -/
+def SetBody.runOps : List SetOp → Array Val → Except Outcome (Array Val)
+  | [], env => .ok env
+  | o :: os, env =>
+    match o.op.eval (o.args.map fun a => env[a]!) with
+    | .ok v => SetBody.runOps os (env.set! o.dst v)
+    | .error e => .error e
+
+/-- The cell a set body yields at index `t`, of `c` bits, or `stuck` for
+outer values of the wrong number or kind, which a checked program never
+passes. -/
+def SetBody.eval (b : SetBody) (c : Nat) (caps : List Val) (t : BitVec 64) :
+    Except Outcome (BitVec c) :=
+  if caps.length != b.ncaps then .error .stuck
+  else match SetBody.runOps b.ops (b.bind caps t) with
+    | .ok env => env[b.yield]!.getBv c
+    | .error e => .error e
+
+/-- The body as the function of `sea.box.set` (`Sea.boxSet`,
+`Sea.kboxSet`): the cell at every index. sea-mlir's verifier admits only
+pure integer ops, which are total, so on outer values of the right kinds
+the body yields a cell at every index; the body is run once at index 0
+to find a wrong kind, which ends the run `stuck` (a checker bug) as an
+operand test does, before the set. -/
+def SetBody.fn (b : SetBody) (c : Nat) (caps : List Val) :
+    Except Outcome (BitVec 64 → BitVec c) :=
+  match b.eval c caps 0 with
+  | .error e => .error e
+  | .ok _ => .ok fun t =>
+    match b.eval c caps t with
+    | .ok v => v
+    | .error _ => 0
 
 /-! ## Ops with an effect -/
 
@@ -363,12 +480,69 @@ inductive EffOp where
   | memNondetAt (c : Ctx) (site : Nat)
   /-- `sea.memhavoc` read at the context `c`. -/
   | memhavocAt (c : Ctx) (site : Nat) (tracked : Bool)
+  /-- `sea.mem.nondet` of a memory of the form `f`, at its own context
+  if it has one. -/
+  | kmemNondet (f : MemForm) (site : Nat) (c : Option Ctx)
+  /-- `sea.load` of `n` cells of a memory of the form `f`, as an integer. -/
+  | kload (f : MemForm) (n : Nat)
+  /-- `sea.store` of `n` cells of an integer. -/
+  | kstore (f : MemForm) (n : Nat)
+  | kmemset (f : MemForm)
+  | kmemmove (f : MemForm)
+  | kmemhavoc (f : MemForm) (site : Nat) (c : Option Ctx)
+  /-- `sea.mem.fill` of the data byte memory: its cells, each below
+  `2^8` (`cellsOf 8`), and `tracked`. -/
+  | memFill (data : Array Nat) (tracked : Bool)
+  /-- `sea.mem.fill` of a memory of the form `f`: its cells, each below
+  `2^f.cell`. -/
+  | kmemFill (f : MemForm) (data : Array Nat)
+  /-- `sea.mem.fill` of `n > maxDenseElems` cells, whose data sea-bed
+  does not read, of the data byte memory (`none`) or of a memory of the
+  form `f`: `limit` (`Sea.fillOver`). -/
+  | fillOver (f : Option MemForm) (n : Nat)
+  /-- `sea.box.set` of the data byte memory, stride 1
+  (`Sea.boxSet`): its body and `tracked`. Its operands are the memory,
+  the address, the count and then the outer values the body reads. -/
+  | boxSet (body : SetBody) (tracked : Bool)
+  /-- `sea.box.set` of a memory of the form `f` of stride `2^a`
+  (`Sea.kboxSet`); operands as `boxSet`. -/
+  | kboxSet (f : MemForm) (a : Nat) (body : SetBody)
   deriving Repr, BEq
 
 /-- Whether the op is a site with a context of its own (`nondetAt`, ...). -/
 def EffOp.ownCtx : EffOp → Bool
   | .nondetAt .. | .nondetBoolAt .. | .memNondetAt .. | .memhavocAt .. => true
+  | .kmemNondet _ _ c | .kmemhavoc _ _ c => c.isSome
   | _ => false
+
+namespace MemForm
+
+/-- The address of an access: a key for a key-indexed memory, else a
+pointer, `shadow` or `data` as the role says. -/
+@[inline] def addr (f : MemForm) (v : Val) : Except Outcome KAddr :=
+  if f.keyIdx then KAddr.key <$> v.getKey
+  else if f.shadow then KAddr.shadow <$> v.getPtr
+  else KAddr.data <$> v.getPtr
+
+/-- The length of a range op as a number: an index-width integer, 64
+bits for a pointer index (`Val.getU64`), 129 for a key. -/
+@[inline] def len (f : MemForm) (v : Val) : Except Outcome Nat :=
+  if f.keyIdx then BitVec.toNat <$> v.getBv 129 else BitVec.toNat <$> v.getU64
+
+/-- The cell a memset writes from its value: a keyed memory repeats the
+byte across the cell (`APInt::getSplat`, I:1924-1930 at sea-mlir
+067e18ac), the exact layout's value is the cell. -/
+@[inline] def memsetCell (f : MemForm) (v : Val) : Except Outcome (BitVec f.cell) :=
+  if f.keyed then (fun b => (BitVec.replicate (f.cell / 8) b).setWidth f.cell) <$> v.getBv 8
+  else v.getBv f.cell
+
+/-- Run `x` at the op's own context `c`, if it has one. -/
+@[inline] def atCtx? (c : Option Ctx) (x : Sea α) : Sea α :=
+  match c with
+  | some c => Sea.atCtx c x
+  | none => x
+
+end MemForm
 
 /-- Lift a result of an operand test into `Sea`. -/
 @[inline] def liftE (x : Except Outcome α) : Sea α := fun _ t =>
@@ -441,6 +615,64 @@ def EffOp.denote (op : EffOp) (args : List Val) (k : Val → Sea β) : Sea β :=
     let x ← Sea.atCtx c
       (Sea.memhavoc site (← liftE m.getMem) (← liftE p.getPtr) (← liftE n.getU64) tracked)
     k (.mem x)
+  | .kmemNondet f site c, [] => do
+    let x ← MemForm.atCtx? c (Sea.kmemNondet f.cell site); k (.kmem f.cell x)
+  | .kload f n, [m, p] => do
+    let x ← Sea.kload n (← liftE (m.getKMem f.cell)) (← liftE (f.addr p))
+    k (.bv (f.cell * n) x)
+  | .kstore f n, [m, p, v] => do
+    let m ← liftE (m.getKMem f.cell)
+    let a ← liftE (f.addr p)
+    let x ← Sea.kstore n m a (← liftE (v.getBv (f.cell * n)))
+    k (.kmem f.cell x)
+  | .kmemset f, [m, p, v, n] => do
+    let m ← liftE (m.getKMem f.cell)
+    let a ← liftE (f.addr p)
+    let v ← liftE (f.memsetCell v)
+    let x ← Sea.kmemset m a v (← liftE (f.len n))
+    k (.kmem f.cell x)
+  | .kmemmove f, [m, p, src, q, n] => do
+    let m ← liftE (m.getKMem f.cell)
+    let a ← liftE (f.addr p)
+    let src ← liftE (src.getKMem f.cell)
+    let b ← liftE (f.addr q)
+    let x ← Sea.kmemmove m a src b (← liftE (f.len n))
+    k (.kmem f.cell x)
+  | .kmemhavoc f site c, [m, p, n] => do
+    let m ← liftE (m.getKMem f.cell)
+    let a ← liftE (f.addr p)
+    let x ← MemForm.atCtx? c (Sea.kmemhavoc site m a (← liftE (f.len n)))
+    k (.kmem f.cell x)
+  | .memFill data tracked, [m, p] => do
+    let x ← Sea.memFill (← liftE m.getMem) (← liftE p.getPtr) (cellsOf 8 data) tracked
+    k (.mem x)
+  | .kmemFill f data, [m, p] => do
+    let m ← liftE (m.getKMem f.cell)
+    let a ← liftE (f.addr p)
+    let x ← Sea.kmemFill m a (cellsOf f.cell data)
+    k (.kmem f.cell x)
+  | .fillOver none n, [m, p] => do
+    let m ← liftE m.getMem
+    let _ ← liftE p.getPtr
+    let x ← Sea.fillOver m n
+    k (.mem x)
+  | .fillOver (some f) n, [m, p] => do
+    let m ← liftE (m.getKMem f.cell)
+    let _ ← liftE (f.addr p)
+    let x ← Sea.fillOver m n
+    k (.kmem f.cell x)
+  | .boxSet b tracked, m :: p :: n :: caps => do
+    let m ← liftE m.getMem
+    let p ← liftE p.getPtr
+    let n ← liftE (n.getBv 64)
+    let x ← Sea.boxSet m p n tracked (← liftE (b.fn 8 caps))
+    k (.mem x)
+  | .kboxSet f lg b, m :: p :: n :: caps => do
+    let m ← liftE (m.getKMem f.cell)
+    let a ← liftE (f.addr p)
+    let n ← liftE (n.getBv 64)
+    let x ← Sea.kboxSet m a n lg (← liftE (b.fn f.cell caps))
+    k (.kmem f.cell x)
   | _, _ => throw .stuck
 
 /-- The op's computation of its result. -/
@@ -475,6 +707,8 @@ def Kind.T : Kind → Type
   | .bv w => BitVec w
   | .ptr => Ptr
   | .mem => Mem
+  | .kmem f => KMem f.cell
+  | .key => Key
 
 /-- A tuple of the kinds `ks`, right-nested. -/
 def Kinds.T : List Kind → Type
@@ -493,6 +727,8 @@ def Kind.toVal : (k : Kind) → k.T → Val
   | .bv w, x => .bv w x
   | .ptr, p => .ptr p
   | .mem, m => .mem m
+  | .kmem f, m => .kmem f.cell m
+  | .key, k => .key k
 
 /-- A value of kind `k`, or `stuck`. -/
 def Kind.ofVal : (k : Kind) → Val → Except Outcome k.T
@@ -500,6 +736,8 @@ def Kind.ofVal : (k : Kind) → Val → Except Outcome k.T
   | .bv w, v => v.getBv w
   | .ptr, v => v.getPtr
   | .mem, v => v.getMem
+  | .kmem f, v => v.getKMem f.cell
+  | .key, v => v.getKey
 
 def Kinds.toVals : (ks : List Kind) → Kinds.T ks → List Val
   | [], _ => []
@@ -602,6 +840,33 @@ def SumRegion.eval (r : SumRegion) (args : List Val) : Except Outcome Bool := do
     | .eff .. => throw .stuck
   env[r.result]!.getBool
 
+/-- A dimension of a `sea.box.all`: its constant lower bound and step,
+and the slot of its `i64` upper bound. -/
+structure BoxDim where
+  lo : BitVec 64
+  step : BitVec 64
+  ub : Nat
+  deriving Repr, BEq, Inhabited
+
+/-- The body of a `sea.box.all`, resolved: one block of ops over slots of
+its own, numbered from 0 in the body (`slots` of them), as a summary
+region's (`SumRegion`). The values of the enclosing blocks that the body
+reads are copied in once, when the box starts: `caps` are their slots in
+the program, and slot `i < caps.length` of the body holds `caps[i]`.
+`idx` are the slots of the index arguments, `obs` those a trace logs at
+every index (slot and location: every index, in order, as sea-run binds
+them), `ops` the body's ops and `yield` the slot `sea.yield` reads. With
+slots of its own, an index runs on an environment of the body's size,
+not of the program's. -/
+structure BoxBody where
+  slots : Nat
+  caps : List Nat
+  idx : List Nat
+  obs : List (Nat × String)
+  ops : List Instr
+  yield : Nat
+  deriving Repr, BEq, Inhabited
+
 /-- The terminator of a block. Successors are block indices; the
 operands passed are slots.
 
@@ -622,6 +887,13 @@ head without passing a nested `loop`.
   as sea-run binds the state again.
 * `exit j args loc`: `sea.loop.exit j`.
 
+* `box dst dims body loc next`: `sea.box.all` (`SeaBed.Shallow.Box`) with
+  the dimensions `dims` and the body `body`, at `loc`; its `i1` result
+  goes to slot `dst`, and the run continues at block `next` (no
+  arguments). The checker ends a block at each box op and continues the
+  ops after it in a block of their own, so that the box is cut by the
+  loop fuel, which the denotation has at its terminators.
+
 `loop`'s last field is the loop's summary (`inv` and `post j` regions),
 if it has one. The denotation ignores it, as sea-run does: a summary
 is a contract for the verifier (`sea-summarize-loops`), not part of
@@ -636,6 +908,7 @@ inductive Term where
       (exits : List Nat) (obs : List (Nat × String)) (summary : Option LoopSum)
   | next (args : List Nat) (obs : List (Nat × String)) (loc : String)
   | exit (j : Nat) (args : List Nat) (loc : String)
+  | box (dst : Nat) (dims : List BoxDim) (body : BoxBody) (loc : String) (next : Nat)
   deriving Repr, BEq, Inhabited
 
 /-- A block: the slots of its arguments, the arguments a trace logs on

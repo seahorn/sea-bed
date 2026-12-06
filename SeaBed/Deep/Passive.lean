@@ -107,6 +107,12 @@ was when an operand has the wrong kind. -/
   | .ok r => r
   | .error _ => (.poison, t)
 
+/-- The oracle an op with its own context `c` reads (`MemForm.atCtx?`). -/
+@[inline] def oracleAt? (c : Option Ctx) (o : Oracle) : Oracle :=
+  match c with
+  | some c => o.shift c
+  | none => o
+
 /-- The value of an op with an effect: its result and the table after
 it, as a total function (`SeaBed.Shallow.Guards`). The operands are
 decoded as `EffOp.denote` decodes them; where one has the wrong kind,
@@ -157,6 +163,56 @@ def EffOp.value (op : EffOp) (o : Oracle) (t : ObjTable) (args : List Val) : Val
   | .memhavocAt c site tracked, [m, p, n] => do
     return (.mem (Total.memhavoc ((o.shift c).cell site) (← m.getMem) (← p.getPtr)
       (← n.getU64) tracked), t)
+  | .kmemNondet f site c, [] => pure (.kmem f.cell ⟨(oracleAt? c o).wcell site f.cell⟩, t)
+  | .kload f n, [m, p] => do
+    let m ← m.getKMem f.cell
+    let a ← f.addr p
+    return (.bv (f.cell * n) (m.read a.obj a.off n), t)
+  | .kstore f n, [m, p, v] => do
+    let m ← m.getKMem f.cell
+    let a ← f.addr p
+    let v ← v.getBv (f.cell * n)
+    return (.kmem f.cell (m.write a.obj a.off n v), t)
+  | .kmemset f, [m, p, v, n] => do
+    let m ← m.getKMem f.cell
+    let a ← f.addr p
+    let v ← f.memsetCell v
+    return (.kmem f.cell (KTotal.memset m a v (← f.len n)), t)
+  | .kmemmove f, [m, p, src, q, n] => do
+    let m ← m.getKMem f.cell
+    let a ← f.addr p
+    let src ← src.getKMem f.cell
+    let b ← f.addr q
+    return (.kmem f.cell (KTotal.memmove m a src b (← f.len n)), t)
+  | .kmemhavoc f site c, [m, p, n] => do
+    let m ← m.getKMem f.cell
+    let a ← f.addr p
+    return (.kmem f.cell
+      (KTotal.memhavoc ((oracleAt? c o).wcell site f.cell) m a (← f.len n)), t)
+  | .memFill data tracked, [m, p] => do
+    return (.mem (Total.memFill (← m.getMem) (← p.getPtr) (cellsOf 8 data) tracked), t)
+  | .kmemFill f data, [m, p] => do
+    let m ← m.getKMem f.cell
+    let a ← f.addr p
+    return (.kmem f.cell (KTotal.fill m a (cellsOf f.cell data)), t)
+  | .fillOver none _, [m, p] => do
+    let m ← m.getMem
+    let _ ← p.getPtr
+    return (.mem m, t)
+  | .fillOver (some f) _, [m, p] => do
+    let m ← m.getKMem f.cell
+    let _ ← f.addr p
+    return (.kmem f.cell m, t)
+  | .boxSet b tracked, m :: p :: n :: caps => do
+    let m ← m.getMem
+    let p ← p.getPtr
+    let n ← n.getBv 64
+    return (.mem (Total.boxSet m p n tracked (← b.fn 8 caps)), t)
+  | .kboxSet f lg b, m :: p :: n :: caps => do
+    let m ← m.getKMem f.cell
+    let a ← f.addr p
+    let n ← n.getBv 64
+    return (.kmem f.cell (KTotal.boxSet m a n lg (← b.fn f.cell caps)), t)
   | _, _ => throw .stuck
 
 /-- The check of an op with an effect, on the table at the op: the
@@ -166,7 +222,7 @@ def EffOp.guard (op : EffOp) (t : ObjTable) (args : List Val) : Except Outcome U
   match op, args with
   | .nondet _ _, [] | .nondetBool _, [] | .ptrNondet _, [] | .global _ _, []
   | .funcAddr _, [] | .memNondet _, [] | .nondetAt _ _ _, [] | .nondetBoolAt _ _, []
-  | .memNondetAt _ _, [] => pure ()
+  | .memNondetAt _ _, [] | .kmemNondet _ _ _, [] => pure ()
   | .assume, [c] => do Guard.assume (← c.getBool)
   | .check k, [c] => do Guard.check k (← c.getBool)
   | .ptrCmp _, [a, b] => do Guard.ptrCmp (← a.getPtr) (← b.getPtr)
@@ -204,6 +260,55 @@ def EffOp.guard (op : EffOp) (t : ObjTable) (args : List Val) : Except Outcome U
     let _ ← m.getMem
     let p ← p.getPtr
     Guard.memhavoc t p (← n.getU64)
+  | .kload f n, [m, p] => do
+    let _ ← m.getKMem f.cell
+    KGuard.access t (← f.addr p) n
+  | .kstore f n, [m, p, v] => do
+    let _ ← m.getKMem f.cell
+    let a ← f.addr p
+    let _ ← v.getBv (f.cell * n)
+    KGuard.access t a n
+  | .kmemset f, [m, p, v, n] => do
+    let _ ← m.getKMem f.cell
+    let a ← f.addr p
+    let _ ← f.memsetCell v
+    KGuard.memset t a (← f.len n)
+  | .kmemmove f, [m, p, src, q, n] => do
+    let _ ← m.getKMem f.cell
+    let a ← f.addr p
+    let _ ← src.getKMem f.cell
+    let b ← f.addr q
+    KGuard.memmove t a b (← f.len n)
+  | .kmemhavoc f _ _, [m, p, n] => do
+    let _ ← m.getKMem f.cell
+    let a ← f.addr p
+    KGuard.memhavoc t a (← f.len n)
+  | .memFill data _, [m, p] => do
+    let _ ← m.getMem
+    Guard.memFill t (← p.getPtr) (cellsOf 8 data).size
+  | .kmemFill f data, [m, p] => do
+    let _ ← m.getKMem f.cell
+    KGuard.fill t (← f.addr p) (cellsOf f.cell data).size
+  | .fillOver none _, [m, p] => do
+    let _ ← m.getMem
+    let _ ← p.getPtr
+    .error .limit
+  | .fillOver (some f) _, [m, p] => do
+    let _ ← m.getKMem f.cell
+    let _ ← f.addr p
+    .error .limit
+  | .boxSet b _, m :: p :: n :: caps => do
+    let _ ← m.getMem
+    let p ← p.getPtr
+    let n ← n.getBv 64
+    let _ ← b.fn 8 caps
+    Guard.boxSet t p n
+  | .kboxSet f lg b, m :: p :: n :: caps => do
+    let _ ← m.getKMem f.cell
+    let a ← f.addr p
+    let n ← n.getBv 64
+    let _ ← b.fn f.cell caps
+    KGuard.boxSet t a n lg
   | _, _ => throw .stuck
 
 /-- Close a case of `EffOp.eval_eq_guard` once its operands are decoded. -/
@@ -217,13 +322,71 @@ local macro "passive_fin" : tactic => `(tactic| first
          Except.bind, Except.pure, Sea.store_eq_guard, Sea.storePtr_eq_guard, Except.map] <;>
        split <;> (rename_i heq; split at heq <;> simp_all <;> grind)))
 
+/-- Close a case of `EffOp.eval_eq_guard` of a `KMem` op once its
+operands are decoded: the op is its guard and value by definition
+(`SeaBed.Shallow.KMem`). -/
+local macro "kpassive_fin" : tactic => `(tactic| first
+  | rfl
+  | (simp only [Sea.kload, Sea.kstore, Sea.kmemset, Sea.kmemmove, Sea.kmemhavoc, Sea.kmemFill,
+       MemForm.atCtx?, Sea.atCtx, oracleAt?, Except.map]
+     split <;> (rename_i heq; split at heq <;> simp_all <;> (subst_vars; simp))))
+
+/-- `sea.box.set` of the data byte memory is its check followed by its
+value. -/
+theorem EffOp.eval_eq_guard_boxSet (b : SetBody) (tr : Bool) (args : List Val) (o : Oracle)
+    (t : ObjTable) : (EffOp.boxSet b tr).eval args o t =
+      ((EffOp.boxSet b tr).guard t args).map fun _ => (EffOp.boxSet b tr).value o t args := by
+  unfold EffOp.eval EffOp.denote EffOp.guard EffOp.value
+  match args with
+  | [] | [_] | [_, _] => rfl
+  | m :: p :: n :: caps =>
+    simp only [bind, ReaderT.bind, StateT.bind, Except.bind, liftE, pure, ReaderT.pure,
+      StateT.pure, Except.pure, orPoison, Except.map, Sea.boxSet_eq_guard]
+    cases m.getMem <;> cases p.getPtr <;> cases n.getBv 64 <;> cases b.fn 8 caps <;> try rfl
+    dsimp only
+    split <;> rename_i heq <;> split at heq <;> simp_all <;> (subst_vars; simp)
+
+/-- `sea.box.set` of a `KMem` is its check followed by its value. -/
+theorem EffOp.eval_eq_guard_kboxSet (f : MemForm) (lg : Nat) (b : SetBody) (args : List Val)
+    (o : Oracle) (t : ObjTable) : (EffOp.kboxSet f lg b).eval args o t =
+      ((EffOp.kboxSet f lg b).guard t args).map fun _ =>
+        (EffOp.kboxSet f lg b).value o t args := by
+  unfold EffOp.eval EffOp.denote EffOp.guard EffOp.value
+  match args with
+  | [] | [_] | [_, _] => rfl
+  | m :: p :: n :: caps =>
+    simp only [bind, ReaderT.bind, StateT.bind, Except.bind, liftE, pure, ReaderT.pure,
+      StateT.pure, Except.pure, orPoison, Except.map, Sea.kboxSet]
+    cases m.getKMem f.cell <;> cases f.addr p <;> cases n.getBv 64 <;> cases b.fn f.cell caps <;>
+      try rfl
+    dsimp only
+    split <;> rename_i heq <;> split at heq <;> simp_all <;> (subst_vars; simp)
+
+/-- A `sea.mem.fill` whose data sea-bed does not read is its check, the
+limit, followed by its value. -/
+theorem EffOp.eval_eq_guard_fillOver (f : Option MemForm) (n : Nat) (args : List Val)
+    (o : Oracle) (t : ObjTable) : (EffOp.fillOver f n).eval args o t =
+      ((EffOp.fillOver f n).guard t args).map fun _ => (EffOp.fillOver f n).value o t args := by
+  unfold EffOp.eval EffOp.denote EffOp.guard EffOp.value
+  rcases f with _ | f <;> rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> try rfl
+  · simp only [bind, ReaderT.bind, StateT.bind, Except.bind, liftE, pure, Except.pure,
+      Except.map, Sea.fillOver]
+    cases a.getMem <;> cases b.getPtr <;> rfl
+  · simp only [bind, ReaderT.bind, StateT.bind, Except.bind, liftE, pure, Except.pure,
+      Except.map, Sea.fillOver]
+    cases a.getKMem f.cell <;> cases f.addr b <;> rfl
+
 /-- An op with an effect is its check followed by its value: where the
 check passes, the op computes the let's value and table; where it fails,
 the op fails with the check's outcome. -/
 theorem EffOp.eval_eq_guard (op : EffOp) (args : List Val) (o : Oracle) (t : ObjTable) :
     op.eval args o t = (op.guard t args).map fun _ => op.value o t args := by
-  unfold EffOp.eval EffOp.denote EffOp.guard EffOp.value
-  cases op <;> rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨d, _ | ⟨e, _ | ⟨f, rest⟩⟩⟩⟩⟩⟩
+  cases op
+  case boxSet b tr => exact EffOp.eval_eq_guard_boxSet b tr args o t
+  case kboxSet f lg b => exact EffOp.eval_eq_guard_kboxSet f lg b args o t
+  case fillOver f n => exact EffOp.eval_eq_guard_fillOver f n args o t
+  all_goals unfold EffOp.eval EffOp.denote EffOp.guard EffOp.value
+  all_goals rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨d, _ | ⟨e, _ | ⟨f, rest⟩⟩⟩⟩⟩⟩
   all_goals
     simp only [bind, ReaderT.bind, StateT.bind, Except.bind, liftE, pure, ReaderT.pure,
       StateT.pure, Except.pure, orPoison, Except.map, throw, throwThe, MonadExceptOf.throw,
@@ -232,7 +395,8 @@ theorem EffOp.eval_eq_guard (op : EffOp) (args : List Val) (o : Oracle) (t : Obj
       Sea.ptrNondet_eq, Sea.global_eq, Sea.funcAddr_eq, Sea.assume_eq_guard, Sea.check_eq_guard,
       Sea.ptrCmp_eq_guard, Sea.ptrDeref_eq_guard, Sea.ptrToInt_eq_guard, Sea.ptrFromInt_eq_guard,
       Sea.load_eq_guard, Sea.loadPtr_eq_guard,
-      Sea.memset_eq_guard, Sea.memmove_eq_guard, Sea.memhavoc_eq_guard, Sea.atCtx]
+      Sea.memset_eq_guard, Sea.memmove_eq_guard, Sea.memhavoc_eq_guard, Sea.memFill_eq_guard,
+      Sea.atCtx]
   all_goals (try rfl)
   case assume.cons.nil => cases a.getBool <;> passive_fin
   case check.cons.nil => cases a.getBool <;> passive_fin
@@ -259,6 +423,28 @@ theorem EffOp.eval_eq_guard (op : EffOp) (args : List Val) (o : Oracle) (t : Obj
     cases a.getMem <;> cases b.getPtr <;> cases c.getU64 <;> passive_fin
   case memhavocAt.cons.cons.cons.nil =>
     cases a.getMem <;> cases b.getPtr <;> cases c.getU64 <;> passive_fin
+  case kmemNondet.nil => rename_i c; cases c <;> rfl
+  case kload.cons.cons.nil =>
+    rename_i f n
+    cases a.getKMem f.cell <;> cases f.addr b <;> kpassive_fin
+  case kstore.cons.cons.cons.nil =>
+    rename_i f n
+    cases a.getKMem f.cell <;> cases f.addr b <;> cases c.getBv (f.cell * n) <;> kpassive_fin
+  case kmemset.cons.cons.cons.cons.nil =>
+    rename_i f
+    cases a.getKMem f.cell <;> cases f.addr b <;> cases f.memsetCell c <;> cases f.len d <;>
+      kpassive_fin
+  case kmemmove.cons.cons.cons.cons.cons.nil =>
+    rename_i f
+    cases a.getKMem f.cell <;> cases f.addr b <;> cases c.getKMem f.cell <;> cases f.addr d <;>
+      cases f.len e <;> kpassive_fin
+  case kmemhavoc.cons.cons.cons.nil =>
+    rename_i f _ cx
+    cases a.getKMem f.cell <;> cases f.addr b <;> cases f.len c <;> cases cx <;> kpassive_fin
+  case memFill.cons.cons.nil => cases a.getMem <;> cases b.getPtr <;> passive_fin
+  case kmemFill.cons.cons.nil =>
+    rename_i f _
+    cases a.getKMem f.cell <;> cases f.addr b <;> kpassive_fin
 
 /-- Whether the op extends the object table. -/
 def EffOp.allocates : EffOp → Bool
@@ -271,7 +457,7 @@ operands that never fail. -/
 def EffOp.canFail (op : EffOp) (nargs : Nat) : Bool :=
   match op with
   | .nondet _ _ | .nondetBool _ | .ptrNondet _ | .global _ _ | .funcAddr _ | .memNondet _
-  | .nondetAt _ _ _ | .nondetBoolAt _ _ | .memNondetAt _ _ => nargs != 0
+  | .nondetAt _ _ _ | .nondetBoolAt _ _ | .memNondetAt _ _ | .kmemNondet _ _ _ => nargs != 0
   | _ => true
 
 /-- Whether a pure op's check can fail with these many operands: only
@@ -413,8 +599,9 @@ def PassiveProg.runBlocks (p : PassiveProg) (mode : Mode) (o : Oracle) :
             if b then p.runBlocks mode o fuel tb (p.enter tb ta env) t
             else p.runBlocks mode o fuel fb (p.enter fb fa env) t
           | _ => .error .stuck
-        -- the passive form covers loop-free programs (`passivize_sound`)
-        | .loop .. | .next .. | .exit .. => .error .stuck
+        -- the passive form covers loop-free programs (`passivize_sound`),
+        -- without `sea.box.all`, whose run depends on the loop fuel
+        | .loop .. | .next .. | .exit .. | .box .. => .error .stuck
 
 /-- The outcome of a run from the entry block with table `t`, in a mode. -/
 def PassiveProg.outcomeIn (p : PassiveProg) (mode : Mode) (o : Oracle) (t : ObjTable) :

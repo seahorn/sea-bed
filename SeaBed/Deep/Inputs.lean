@@ -15,7 +15,8 @@ one per line of an input file (`--input-file`; the corpus files of
 the memory of `sea.mem.nondet [site]` or `sea.memhavoc [site]`. `obj` is
 sea-run's name for the object: `stack.<site>`, `heap.<site>`,
 `nondet.<site>`, a second and later object of the same op `#n` after
-it, `global.<name>`, `func.<name>`. The offset is read as LLVM reads a
+it, `global.<name>`, `func.<name>`, and `null` for the null object, whose
+cells a shadow memory may hold. The offset is read as LLVM reads a
 number at radix 0 (`0x` hexadecimal, a leading `0` octal). Lines starting
 with `#` are comments.
 
@@ -56,8 +57,10 @@ deriving instance Hashable for ObjId
 deriving instance Hashable for CtxEntry
 
 /-- Read sea-run's name of an object (`stack.3`, `heap.2#2`,
-`global.g`, ...). -/
+`global.g`, ..., and `null`, the object of the null pointer, whose cells
+a shadow memory may hold). -/
 def ObjId.ofSeaRun (s : String) : Option ObjId :=
+  if s == "null" then some .null else
   match s.splitOn "." with
   | [] | [_] => none
   | kind :: rest =>
@@ -251,7 +254,8 @@ def Inputs.parse (text : String) : Except String Inputs := do
 
 /-- The oracle of a set of inputs, as sea-run's `--missing=zero`: the
 value of a key at the context read, else of the key without a context,
-else 0. -/
+else 0. A cell key gives the byte of a byte memory (`cellAt`) and the
+cell of a memory of wider cells (`wcellAt`) alike, at the width read. -/
 def Oracle.ofInputs (i : Inputs) : Oracle where
   scalarAt c s w :=
     let v := (i.scalars.get? (s, some c)).orElse fun _ => i.scalars.get? (s, none)
@@ -260,6 +264,9 @@ def Oracle.ofInputs (i : Inputs) : Oracle where
     let k := x.toNat
     let v := (i.cells.get? (s, some c, o, k)).orElse fun _ => i.cells.get? (s, none, o, k)
     BitVec.ofInt 8 (v.getD 0)
+  wcellAt c s w o x :=
+    let v := (i.cells.get? (s, some c, o, x)).orElse fun _ => i.cells.get? (s, none, o, x)
+    BitVec.ofInt w (v.getD 0)
 
 /-- Run `x` on the input files listed in the environment variable
 `SEA_BED_INPUTS` (paths separated by newlines) and print one line per

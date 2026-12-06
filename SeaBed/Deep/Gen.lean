@@ -3,6 +3,7 @@
 
 import SeaBed.Deep.Syntax
 import SeaBed.Deep.Regions
+import SeaBed.Deep.Roles
 import SeaBed.Shallow.Monad
 import Std.Data.HashMap
 import Std.Data.HashSet
@@ -26,6 +27,13 @@ written as `do` code over the shallow embedding, following the recipe of
   blocks it branches to), so each `def` only refers to earlier ones. A
   cycle of blocks (a CFG loop) is not handled; a `sea.loop` is (see
   `genProgram`, "Loops"), its body blocks emitted as defs of their own.
+* A `sea.box.all` is a `let` of `Sea.boxAll1` or `Sea.boxAll2` with the
+  loop fuel, the box's bounds and its body as a `do` block that ends in
+  `pure` of the yielded value (see "Boxes"); its body is checked as
+  sea-mlir's verifier checks it (`checkBoxAll`).
+* A `sea.box.set` is a `let` of `Sea.boxSet` or `Sea.kboxSet` with its
+  body as a Lean function of the cell number (see "Box sets"), checked
+  as sea-mlir's verifier checks it (`checkBoxSet`).
 * Every join (a block with several predecessors) gets its contract as a
   statement, `bbN_spec : Prop`, with the default precondition `bbN_pre`
   of the recipe. The statement is not proved here.
@@ -58,18 +66,23 @@ lib/Interp/Interpreter.cpp, `S:` lib/Dialect/Sea/Semantics.cpp):
 (`checkAlign`, I:1150), and the `inbounds`, `nusw` and `nuw` promises of
 `sea.ptr.index` (I:1838-1865). sea-run also stops with an error when more
 than 65535 distinct broken `ptr.index` promise sets arise (I:2181-2187),
-which the embedding ignores. An update without `inplace` is reported
-as unsupported: sea-run refuses it (I:1576-1580), so there is nothing to
-compare with.
+which the embedding ignores. The `inplace` of a memory update is
+dropped too: it only promises that the old memory is dead (sea-mlir
+067e18ac, SeaOps.td), and an update makes a new memory from the old one
+either way. sea-run refuses an update without it, since it executes
+memory in place only; sea-bed reads the old version as it was.
 
 ## Types
 
 `iN` is `BitVec N`, except `i1`, which is `Bool` (the conditions of
 `sea.assume`, `sea.assert`, `sea.cond_br` and `sea.select`, as in
-`SeaBed.Examples`). `!sea.ptr<64>` is `Ptr` and
-`!sea.mem<!sea.ptr<64>, i8>` is `Mem`. Any other type, and any op the
-generator does not know, makes the program unsupported; the generator
-then reports every such op and emits nothing.
+`SeaBed.Examples`). `!sea.ptr<64>` is `Ptr`,
+`!sea.mem<!sea.ptr<64>, i8>` is `Mem`, `!sea.key<64>` is `Key`, and a
+keyed, shadow or key-indexed memory of `iC` cells is `KMem C`
+(`SeaBed.Shallow.KMem`; the shadow role comes from `markShadow`,
+`SeaBed.Deep.Roles`). Any other type, and any op the generator does not
+know, makes the program unsupported; the generator then reports every
+such op and emits nothing.
 -/
 
 namespace SeaBed.Deep
@@ -90,8 +103,22 @@ def leanTy : Ty → Option String
   | .int 1 => some "Bool"
   | .int w => some s!"BitVec {w}"
   | .ptr 64 => some "Ptr"
-  | .mem (.ptr 64) (.int 8) "" => some "Mem"
+  | .key 64 => some "Key"
+  | t@(.mem ..) => match t.memForm with
+    | .ok none => some "Mem"
+    | .ok (some f) => some s!"(KMem {f.cell})"
+    | .error _ => none
   | _ => none
+
+/-- Whether a Lean type of `leanTy` is a memory, which a trace does not
+log. -/
+def isMemLeanTy (t : String) : Bool := t == "Mem" || t.startsWith "(KMem "
+
+/-- The address of an access to a memory of the form `f` as a Lean
+term (`KAddr`). -/
+def kaddrLit (f : MemForm) (a : String) : String :=
+  if f.keyIdx then s!"(KAddr.key {a})" else if f.shadow then s!"(KAddr.shadow {a})"
+  else s!"(KAddr.data {a})"
 
 /-! ## Statements -/
 
@@ -111,6 +138,10 @@ inductive Stmt where
   | term (e : String)
   /-- Trace mode: log the block argument `x`, at `loc`. -/
   | observe (loc : String) (x : String)
+  /-- `let x : Bool ← e`: a `sea.box.all`, whose `e` spans several lines
+  (its body, indented by 4) and is written as it is in trace mode
+  (`boxStmt`). -/
+  | box (x : String) (e : String)
 
 /-- The generator's state for one program: the type of every value, the
 assert counter, and the problems found. -/
@@ -205,12 +236,6 @@ def binFun : String → Option String
   | "sea.smulo" => some "BitVec.smulOverflow"
   | _ => none
 
-/-- An update op must carry `inplace`: sea-run refuses one without it
-(I:1576-1580). The embedding does not need it, but a program without it
-does not run in sea-run, so it is reported. -/
-def needInplace (op : Op) : GenM Unit := do
-  if !op.hasAttr "inplace" then problem s!"{op.name} without inplace"
-
 /-- The `tracked` flag of an update, as a Lean literal. -/
 def trackedArg (op : Op) : String := if op.hasAttr "tracked" then " (tracked := true)" else ""
 
@@ -276,6 +301,113 @@ def noObjCtx (op : Op) : GenM Unit := do
   if op.hasAttr "ctx" then
     problem s!"{op.name} with a ctx (sea-run names its object by site and context; sea-bed's objects have no context)"
 
+/-- The form of a memory operand that sea-bed reads as a `KMem`, or none
+for the data byte memory (`Mem`); a problem for any other type. -/
+def memFormOf (v : String) : GenM (Option MemForm) := do
+  match (← tyOf v).memForm with
+  | .ok f => return f
+  | .error m => problem s!"unsupported memory %{v}: {m}"; return none
+
+/-- The number of cells of a load or store of a value of type `t` from a
+memory of the form `f`: a positive multiple of the cell width, one cell
+on a keyed memory (sea-mlir's `verifyCellValue`,
+lib/Dialect/Sea/SeaOps.cpp:1010-1027 at 067e18ac). A pointer value is
+refused: `KMem` holds integer cells (`SeaBed.Shallow.KMem`). -/
+def kAccessCells (f : MemForm) (t : Ty) : GenM (Option Nat) := do
+  match t with
+  | .int w =>
+    if w == 0 || w % f.cell != 0 || (f.keyed && w != f.cell) then
+      problem s!"an access of i{w} to a memory of i{f.cell} cells{if f.keyed then " (keyed: one cell)" else ""}"
+      return none
+    return some (w / f.cell)
+  | .ptr _ =>
+    problem s!"a pointer in a memory of type {f.ty} (sea-bed models integer cells only there)"
+    return none
+  | t => problem s!"an access of {t} to a memory of type {f.ty}"; return none
+
+/-- Modification tracking of a keyed, shadow or key-indexed memory is not
+modelled (sea-mlir refuses it of a shadow memory in sea-lower-shadow,
+`shadow.tracked`). -/
+def noKTracked (op : Op) : GenM Unit := do
+  if op.hasAttr "tracked" then
+    problem s!"{op.name} tracked on a keyed, shadow or key-indexed memory (modification tracking is not modelled there)"
+
+/-- `sea.mem.is_modified` or `sea.mem.reset_modified` of a keyed, shadow
+or key-indexed memory (see `noKTracked`). -/
+def noKTrackedOp (name : String) : GenM Unit :=
+  problem s!"{name} of a keyed, shadow or key-indexed memory (modification tracking is not modelled there)"
+
+/-- A `sea.mem.nondet` or `sea.memhavoc` of a key-indexed memory: sea-run
+keys its inputs by the 129-bit key, which holds sea-run's object number,
+not the object's name, and sea-bed's oracle is keyed by names. -/
+def keyedInputs : String :=
+  "sea.mem.nondet or sea.memhavoc of a key-indexed memory (sea-run keys its inputs by the key's integer, with its object number; not modelled)"
+
+/-- A `sea.select` of a key or of a keyed, shadow or key-indexed memory:
+sea-mlir's `SelectOp` takes only bit vectors, addresses, pointers and
+structs (SeaOps.td), so it is not valid MLIR. (`PureOp.select` has the
+kinds `.key` and `.kmem`, which no checked program reaches.) -/
+def keySelect : String :=
+  "sea.select of a key or of a keyed, shadow or key-indexed memory (not valid in sea-mlir)"
+
+/-- A report when the length operand `v` of a range op on a memory of
+the form `f` is not of its index width (`MemForm.lenTy`), as the checker
+reports it. -/
+def checkLen (name : String) (f : MemForm) (v : String) : GenM Unit := do
+  let t ← tyOf v
+  if t != f.lenTy then problem s!"{name}: operand %{v} of type {t}, expected {f.lenTy}"
+
+/-- The data of a `sea.mem.fill` as sea-bed reads it: its cells, or,
+for more than `maxDenseElems` cells (`Attr.denseLarge`), their number
+alone. -/
+inductive FillData where
+  /-- The cells, each a natural number below `2^c`. -/
+  | cells (vals : Array Nat)
+  /-- The number of cells, above `maxDenseElems` (and so above
+  `maxMemOpCells`): the fill stops with `limit` whatever its cells
+  (`Sea.fillOver`). -/
+  | over (n : Nat)
+
+/-- The data of a `sea.mem.fill` of a memory of type `mt`, or none with
+a problem. As sea-mlir's verifier (`verifyMemFillData`,
+lib/Dialect/Sea/SeaOps.cpp at 067e18ac): a 1-D dense integer attribute
+(`Attr.dense`, or `Attr.denseLarge` beyond `maxDenseElems` cells) of the
+memory's cell type, at least one cell, and cells that fit the index
+space (one index unit per cell on the layouts sea-bed reads). -/
+def fillData (op : Op) (mt : Ty) : GenM (Option FillData) := do
+  let (shape, elem, vals) ← match op.attr? "data" with
+    | some (.dense shape elem vals) => pure (shape, elem, some vals)
+    | some (.denseLarge shape elem) => pure (shape, elem, none)
+    | _ =>
+      problem s!"{op.name} without data sea-bed reads (a dense integer attribute)"
+      return none
+  let .mem idx (.int c) _ := mt | return none  -- the memory operand's problem is reported
+  if shape.size != 1 then
+    problem s!"{op.name}: data must be a 1-D list of cells, got rank {shape.size}"; return none
+  if elem != .int c then
+    problem s!"{op.name}: data cells {elem} are not the memory's cells i{c}"; return none
+  let n := shape.foldl (· * ·) 1
+  if n == 0 then problem s!"{op.name}: data must have at least one cell"; return none
+  let w := match idx with
+    | .ptr w => w
+    | .key w => 2 * w + 1
+    | _ => 64
+  if n ≥ 2 ^ w then
+    problem s!"{op.name}: data of {n} cells does not fit the {w}-bit index space"
+    return none
+  return some (match vals with
+    | some vals => .cells (vals.map fun v => (v % (2 ^ c : Int)).toNat)
+    | none => .over n)
+
+/-- The cells of a fill as a Lean term, `(cellsOf 8 #[1, 2, 255])`; a
+constant array of two or more cells as `(cellsOf 8 (Array.replicate 128 5))`. -/
+def cellsLit (w : Nat) (cells : Array Nat) : String :=
+  match cells[0]? with
+  | some v =>
+    if cells.size ≥ 2 && cells.all (· == v) then s!"(cellsOf {w} (Array.replicate {cells.size} {v}))"
+    else s!"(cellsOf {w} #[{", ".intercalate (cells.toList.map toString)}])"
+  | none => s!"(cellsOf {w} #[])"
+
 /-- The statement of one non-terminator op. -/
 def opStmt (op : Op) : GenM Stmt := do
   let a (i : Nat) : String := valName (op.operands[i]?.getD "?")
@@ -308,7 +440,10 @@ def opStmt (op : Op) : GenM Stmt := do
     if (← tyOf (o 0)) == .int 1 && (p == "eq" || p == "ne") then
       return .pure x lty (cmpExpr p (a 0) (a 1))
     return .pure x lty (cmpExpr p (← asBv (o 0)) (← asBv (o 1)))
-  | "sea.select" => return .pure x lty s!"if {a 0} then {a 1} else {a 2}"
+  | "sea.select" =>
+    if rty matches .key _ then problem keySelect
+    if let .ok (some _) := rty.memForm then problem keySelect
+    return .pure x lty s!"if {a 0} then {a 1} else {a 2}"
   | "sea.zext" | "sea.sext" =>
     let w ← intWidth rty name
     let f := if name == "sea.zext" then "setWidth" else "signExtend"
@@ -394,8 +529,23 @@ def opStmt (op : Op) : GenM Stmt := do
     noObjCtx op; return .bind x lty s!"Sea.alloca {← asU64 (o 0)} {← siteOf op}"
   | "sea.malloc" =>
     noObjCtx op; return .bind x lty s!"Sea.malloc {← asU64 (o 0)} {← siteOf op}"
-  | "sea.mem.nondet" => return .bind x lty (← atOwnCtx op s!"Sea.memNondet {← siteOf op}")
+  | "sea.mem.nondet" =>
+    if let .ok (some f) := rty.memForm then
+      if f.keyIdx then problem keyedInputs
+      return .bind x lty (← atOwnCtx op s!"Sea.kmemNondet {f.cell} {← siteOf op}")
+    return .bind x lty (← atOwnCtx op s!"Sea.memNondet {← siteOf op}")
+  | "sea.mem.const" =>
+    match rty.memForm with
+    | .ok (some _) => return .pure x lty s!"KMem.const {a 0}"
+    | .ok none => return .pure x lty s!"Mem.const {a 0}"
+    | .error m => problem s!"unsupported memory: {m}"; return .eff ""
+  | "sea.shadow.key" =>
+    if rty != .key 64 then problem s!"sea.shadow.key of {rty}"
+    return .bind x lty s!"Sea.shadowKey {a 0} {a 1}"
   | "sea.load" =>
+    if let some f ← memFormOf (o 0) then
+      let some n ← kAccessCells f rty | return .eff ""
+      return .bind x lty s!"Sea.kload {n} {a 0} {kaddrLit f (a 1)}"
     match rty with
     | .ptr 64 => return .bind x lty s!"Sea.loadPtr {a 0} {a 1}"
     | .int w =>
@@ -403,7 +553,10 @@ def opStmt (op : Op) : GenM Stmt := do
       return .bind x lty s!"Sea.load {w / 8} {a 0} {a 1}"
     | t => problem s!"sea.load of {t}"; return .eff ""
   | "sea.store" =>
-    needInplace op
+    if let some f ← memFormOf (o 0) then
+      noKTracked op
+      let some n ← kAccessCells f (← tyOf (o 2)) | return .eff ""
+      return .bind x lty s!"Sea.kstore {n} {a 0} {kaddrLit f (a 1)} {a 2}"
     let st ← match ← tyOf (o 2) with
       | .ptr 64 => pure s!"Sea.storePtr {a 0} {a 1} {a 2}"
       | .int w => do
@@ -414,19 +567,47 @@ def opStmt (op : Op) : GenM Stmt := do
       return .bind x lty s!"(Mem.track · {a 1}) <$> {st}"
     return .bind x lty st
   | "sea.memset" =>
-    needInplace op
+    if let some f ← memFormOf (o 0) then
+      noKTracked op
+      checkLen op.name f (o 3)
+      let vt ← tyOf (o 2)
+      if vt != f.unitTy then
+        problem s!"{op.name}: operand %{o 2} of type {vt}, expected {f.unitTy}"
+      let v := if f.keyed then s!"((BitVec.replicate {f.cell / 8} {a 2}).setWidth {f.cell})" else a 2
+      return .bind x lty s!"Sea.kmemset {a 0} {kaddrLit f (a 1)} {v} {a 3}.toNat"
     if (← tyOf (o 2)) != .int 8 then problem "sea.memset of a non-i8 value"
     return .bind x lty s!"Sea.memset {a 0} {a 1} {a 2} {← asU64 (o 3)}{trackedArg op}"
   | "sea.memmove" =>
-    needInplace op
+    if let some f ← memFormOf (o 0) then
+      noKTracked op
+      checkLen op.name f (o 4)
+      return .bind x lty
+        s!"Sea.kmemmove {a 0} {kaddrLit f (a 1)} {a 2} {kaddrLit f (a 3)} {a 4}.toNat"
     return .bind x lty s!"Sea.memmove {a 0} {a 1} {a 2} {a 3} {← asU64 (o 4)}{trackedArg op}"
   | "sea.memhavoc" =>
-    needInplace op
+    if let some f ← memFormOf (o 0) then
+      noKTracked op
+      if f.keyIdx then problem keyedInputs
+      checkLen op.name f (o 2)
+      return .bind x lty
+        (← atOwnCtx op s!"Sea.kmemhavoc {← siteOf op} {a 0} {kaddrLit f (a 1)} {a 2}.toNat")
     return .bind x lty
       (← atOwnCtx op s!"Sea.memhavoc {← siteOf op} {a 0} {a 1} {← asU64 (o 2)}{trackedArg op}")
-  | "sea.mem.is_modified" => return .pure x lty s!"{a 0}.isModified {a 1}"
+  | "sea.mem.fill" =>
+    let mf ← memFormOf (o 0)
+    let some data ← fillData op (← tyOf (o 0)) | return .eff ""
+    if mf.isSome then noKTracked op
+    match data, mf with
+    | .over n, _ => return .bind x lty s!"Sea.fillOver {a 0} {n}"
+    | .cells cells, some f =>
+      return .bind x lty s!"Sea.kmemFill {a 0} {kaddrLit f (a 1)} {cellsLit f.cell cells}"
+    | .cells cells, none =>
+      return .bind x lty s!"Sea.memFill {a 0} {a 1} {cellsLit 8 cells}{trackedArg op}"
+  | "sea.mem.is_modified" =>
+    if let some _ ← memFormOf (o 0) then noKTrackedOp name
+    return .pure x lty s!"{a 0}.isModified {a 1}"
   | "sea.mem.reset_modified" =>
-    needInplace op
+    if let some _ ← memFormOf (o 0) then noKTrackedOp name
     return .pure x lty s!"{a 0}.resetModified {a 1}"
   | _ =>
     problem s!"unsupported op {name}"
@@ -472,6 +653,30 @@ def succsOf (op : Op) : GenM (Array (String × Array String)) := do
   | "sea.loop" => return op.successors.map (·, #[])
   | n => problem s!"unsupported terminator {n}"; return #[]
 
+/-- The body block of a `sea.box.all`, if it has one region of one block. -/
+def boxBody? (op : Op) : Option Block :=
+  match op.regions with
+  | #[#[bb]] => some bb
+  | _ => none
+
+/-- The values the body of a `sea.box.all` reads from outside the body
+(`sea.box.all` is not isolated from above), in order of first use. -/
+def boxOuterUses (bb : Block) : Array String := Id.run do
+  let mut inner : Std.HashSet String := Std.HashSet.ofArray (bb.args.map (·.1))
+  let mut out : Array String := #[]
+  for o in bb.ops do
+    for v in o.operands do
+      if !inner.contains v && !out.contains v then out := out.push v
+    for r in o.results do inner := inner.insert r
+  return out
+
+/-- The values an op reads: its operands, and for a `sea.box.all` the
+values its body reads from outside the body. -/
+def opUses (op : Op) : Array String :=
+  match boxBody? op with
+  | some bb => op.operands ++ (boxOuterUses bb).filter (!op.operands.contains ·)
+  | none => op.operands
+
 def blockInfo (b : Block) : GenM BlockInfo := do
   let mut defs : Std.HashSet String := {}
   for (n, t) in b.args do
@@ -480,7 +685,14 @@ def blockInfo (b : Block) : GenM BlockInfo := do
   let mut uses : Array String := #[]
   let mut seen : Std.HashSet String := {}
   for op in b.ops do
-    for v in op.operands do
+    -- the types of a box body's values; they are not defined in the
+    -- block (they are local to the body)
+    if let some bb := boxBody? op then
+      for (n, t) in bb.args do modify fun s => { s with types := s.types.insert n t }
+      for o in bb.ops do
+        for (r, t) in o.results.zip o.resultTypes do
+          modify fun s => { s with types := s.types.insert r t }
+    for v in opUses op do
       if !seen.contains v then
         seen := seen.insert v
         uses := uses.push v
@@ -530,6 +742,7 @@ def Stmt.line : Stmt → String
   | .check k c => s!"Sea.check {k} {c}"
   | .term e => e
   | .observe l x => s!"Sea.observe {repr l} {x}"
+  | .box x e => s!"let {x} : Bool ← {e}"
 
 /-- The default precondition of a join from its statements: the weakest
 precondition of its leading pure ops, assumes and asserts for the
@@ -587,9 +800,9 @@ effect records its location, and logs its value unless it is a memory
 plain program. A value that is not logged this way makes the traces of
 a run differ in length, which the conformance driver reports. -/
 def Stmt.traced (loc : String) : Stmt → Stmt
-  | .pure x t e => if t == "Mem" then .pure x t e else .bind x t s!"Sea.val {repr loc} ({e})"
+  | .pure x t e => if isMemLeanTy t then .pure x t e else .bind x t s!"Sea.val {repr loc} ({e})"
   | .bind x t e =>
-    let f := if t == "Mem" then "Sea.step" else "Sea.traced"
+    let f := if isMemLeanTy t then "Sea.step" else "Sea.traced"
     .bind x t s!"{f} {repr loc} ({e})"
   | .eff e => .eff s!"Sea.step {repr loc} ({e})"
   | .assume c => .eff s!"Sea.step {repr loc} (Sea.assume {c})"
@@ -651,6 +864,23 @@ def forbiddenInLoop : List String :=
   ["sea.alloca", "sea.malloc", "sea.ptr.nondet", "sea.global", "sea.segment", "sea.halt",
    "sea.unreachable"]
 
+/-- The print ops. They write to sea-mlir's print resource and have no
+effect on the state, the status, the oracle or the run location, so the
+generator and the checker drop them after checking that their operands
+are defined values. -/
+def printOps : List String :=
+  ["sea.print", "sea.print.mem", "sea.print.scope", "sea.print.end"]
+
+/-- Why a print op is refused although its operands are defined, if it
+is: sea-mlir requires zero results, regions and successors of every
+print op, and no operands on `sea.print.scope` and `sea.print.end`. -/
+def printShapeProblem (op : Op) : Option String :=
+  if !op.results.isEmpty || !op.regions.isEmpty || !op.successors.isEmpty then
+    some s!"{op.name} with results, regions or successors (sea-mlir: requires zero)"
+  else if (op.name == "sea.print.scope" || op.name == "sea.print.end") && !op.operands.isEmpty then
+    some s!"{op.name} with operands (sea-mlir: requires none)"
+  else none
+
 /-! ## Sites -/
 
 /-- The ops with a site (sea-mlir's `NondetSiteOpInterface`). -/
@@ -695,7 +925,7 @@ have none) but that have an effect, which sea-mlir's verifier refuses
 in a summary region as "an op with effects" (`summaryOpRefusal`; they
 are not memory-effect free). -/
 def summaryEffectOps : List String :=
-  ["sea.nondet", "sea.assume", "sea.assert", "sea.print", "sea.print.scope", "sea.print.end",
+  ["sea.nondet", "sea.assume", "sea.assert", "sea.print", "sea.print.mem", "sea.print.scope", "sea.print.end",
    "sea.tracking_on", "sea.tracking_off", "sea.free"]
 
 /-- The terminators of sea programs other than `sea.yield`. -/
@@ -800,6 +1030,302 @@ def checkSummary (k : Nat) (lp : LoopInfo) (exitTys : Nat → Array Ty)
 sea-mlir's verifier words it. -/
 def yieldInBody : String :=
   "sea.yield in a sea.loop body (the body ends with sea.loop.next or sea.loop.exit; sea.yield ends a summary region)"
+
+/-! ## Boxes -/
+
+/-- The sea ops that are not memory-effect free and have no memory
+result, which sea-mlir refuses in a `sea.box.all` body as "an op with
+effects" (`boxBodyRefusal`, lib/Dialect/Sea/SeaOps.cpp at 067e18ac). -/
+def boxEffectOps : List String :=
+  ["sea.nondet", "sea.struct.nondet", "sea.assume", "sea.assert", "sea.alloca", "sea.malloc",
+   "sea.free", "sea.ptr.nondet", "sea.print", "sea.print.mem", "sea.print.scope", "sea.print.end",
+   "sea.tracking_on", "sea.tracking_off"]
+
+/-- Why `op` may not be in the body of a `sea.box.all`, or none: sea-mlir's
+`boxBodyRefusal` (SeaOps.cpp at 067e18ac), in its order. `last` says
+whether the op ends the body. A read of a dialect lowered to sea
+(`seaimp.load`), which sea-mlir admits, is an op of another dialect
+here: sea-bed does not read `seaimp`. -/
+def boxBodyRefusal (op : Op) (last : Bool) : Option String :=
+  if op.name == "sea.yield" then
+    if last then none else some "a sea.yield before the end"
+  else if !op.regions.isEmpty then some "a nested region"
+  else if !op.successors.isEmpty || nonYieldTerminators.contains op.name then
+    some "control flow"
+  else if !op.name.startsWith "sea." then some "an op of another dialect"
+  else if ["sea.segment", "sea.global", "sea.func_addr"].contains op.name then
+    some "an op that names an object (define it outside the box)"
+  else if op.resultTypes.any (· matches .mem ..) then
+    some "a memory result (no stores, havocs or memories in a box)"
+  else if boxEffectOps.contains op.name then
+    some "an op with effects (store, nondet, assume, assert, allocation, print)"
+  else none
+
+/-- The dense `i64` array attribute `key` of a box op, or a problem. -/
+def boxArray (op : Op) (key : String) : GenM (Array Int) := do
+  match op.attr? key with
+  | some (.array (.int 64) vs) => return vs
+  | _ => problem s!"sea.box.all without an i64 array {key}"; return #[]
+
+/-- Check a `sea.box.all` as sea-mlir's op definition and verifier do
+(`BoxAllOp::verifyRegions`, SeaOps.cpp at 067e18ac): one region of one
+block; 1 or 2 dimensions, each with a lower bound in `[0, 2^63)`, a step
+in `[1, 2^63)` and an `i64` upper bound; an `i1` result; a body whose
+arguments are one `i64` per dimension, that ends with `sea.yield` of an
+`i1`, and whose ops are allowed (`boxBodyRefusal`) and defined before
+their uses. `decode` checks an allowed op further (that sea-bed covers
+it). Returns the lower bounds and steps when the checks pass. -/
+def checkBoxAll (op : Op) (decode : Op → GenM Unit) :
+    GenM (Option (Array (Int × Int) × Block)) := do
+  let n0 := (← get).errors.size
+  let some bb := boxBody? op
+    | problem "sea.box.all needs one region of one block"; return none
+  let n := op.operands.size
+  let lo ← boxArray op "lowerBounds"
+  let st ← boxArray op "steps"
+  if n < 1 || n > 2 then
+    problem s!"sea.box.all needs 1 to 2 dimensions, got {n}"; return none
+  if lo.size != n || st.size != n then
+    problem "sea.box.all needs one lower bound, step and upper bound per dimension"; return none
+  for d in [0:n] do
+    if lo[d]! < 0 then
+      problem s!"sea.box.all: lower bound of dimension {d} must be in [0, 2^63), got {lo[d]!}"
+    if st[d]! < 1 then
+      problem s!"sea.box.all: step of dimension {d} must be in [1, 2^63), got {st[d]!}"
+  for v in op.operands do
+    let t ← tyOf v
+    if t != .int 64 then problem s!"sea.box.all: upper bound %{v} of type {t}, expected i64"
+  if op.resultTypes.toList != [.int 1] then
+    problem s!"sea.box.all with results of types {op.resultTypes.toList}, expected [i1]"
+  if bb.args.size != n || !(bb.args.all (·.2 == .int 64)) then
+    problem "sea.box.all: body needs one i64 argument per dimension"; return none
+  match bb.ops.back? with
+  | some y =>
+    if y.name != "sea.yield" then problem "sea.box.all: body must end with sea.yield"; return none
+    if y.operands.size != 1 || !y.results.isEmpty || (← tyOf y.operands[0]!) != .int 1 then
+      problem "sea.box.all: body must yield an i1"; return none
+  | none => problem "sea.box.all: body must end with sea.yield"; return none
+  let mut defined : Std.HashSet String := Std.HashSet.ofArray (bb.args.map (·.1))
+  let mut ok := true
+  for (o, i) in bb.ops.zipIdx do
+    if let some why := boxBodyRefusal o (i + 1 == bb.ops.size) then
+      problem s!"{o.name} not allowed in a sea.box.all body: {why}"
+      ok := false
+    for v in o.operands do
+      if bb.ops.any (·.results.contains v) && !defined.contains v then
+        problem s!"value %{v} is used before its definition in a sea.box.all body"
+        ok := false
+    for r in o.results do defined := defined.insert r
+  if !ok then return none
+  for o in bb.ops.pop do decode o
+  if (← get).errors.size != n0 then return none
+  return some (lo.zip st, bb)
+
+/-- A statement of a box body in trace mode: as `Stmt.traced`, except
+that a pointer result is not logged. sea-run's interpreter logs a
+pointer when the next op of the program starts (`afterValue`), which
+the ops of a box body do not do (`execBodyOp`, lib/Interp/Interpreter.cpp
+at 067e18ac); integers are logged where they are defined, also in a
+box body. -/
+def Stmt.tracedBox (loc : String) : Stmt → Stmt
+  | .pure x "Ptr" e => .pure x "Ptr" e
+  | .bind x "Ptr" e => .bind x "Ptr" s!"Sea.step {repr loc} ({e})"
+  | s => s.traced loc
+
+/-- The statement of a `sea.box.all` (checked by `checkBoxAll`):
+
+    let x : Bool ← Sea.boxAll1 fuel lo step ub fun i => do
+      <body>
+      pure y
+
+(`Sea.boxAll2 fuel lo1 step1 ub1 lo2 step2 ub2 fun i j => do` for two
+dimensions), with the loop fuel `fuel` of the program's defs. In trace
+mode, `Sea.boxTraced "<loc>" (SeaTr.boxAll1 ... fun i => do ...)`, whose
+body logs the indices on entry (`Sea.observe`) and the values of its
+ops (`Stmt.tracedBox`). -/
+def boxStmt (op : Op) (trace : Bool) : GenM Stmt := do
+  let some (bounds, bb) ← checkBoxAll op (fun o => discard (opStmt o)) | return .eff ""
+  let x := valName (op.results[0]?.getD "_")
+  let mut ss : Array Stmt := #[]
+  if trace then
+    for ((n, _), l) in bb.args.zip (bb.argLocs.map locText) do
+      ss := ss.push (.observe l (valName n))
+  for o in bb.ops.pop do
+    let st ← opStmt o
+    ss := ss.push (if trace then st.tracedBox (locText o.loc) else st)
+  let y := valName ((bb.ops.back?.bind (·.operands[0]?)).getD "?")
+  let dimArgs := String.join ((bounds.zip op.operands).toList.map fun ((lo, st), ub) =>
+    s!" {bvLit lo 64} {bvLit st 64} {valName ub}")
+  let m := if trace then "SeaTr" else "Sea"
+  let idx := " ".intercalate (bb.args.toList.map (valName ·.1))
+  let head := s!"{m}.boxAll{bounds.size} fuel{dimArgs} fun {idx} => do"
+  let body := String.join ((ss.map (·.line)).push s!"pure {y}" |>.toList.map ("\n    " ++ ·))
+  if trace then
+    return .box x s!"Sea.boxTraced {repr (locText op.loc)} ({head}{body})"
+  return .box x (head ++ body)
+
+/-! ## Box sets -/
+
+/-- The sea ops that are not memory-effect free and have integer or no
+results, which sea-mlir refuses in a `sea.box.set` body as "an op with
+effects" (`boxSetBodyRefusal`, lib/Dialect/Sea/SeaOps.cpp at 067e18ac),
+and the memory updates and `sea.mem.nondet`, which have effects too
+(`sea.load` is pure in sea-mlir and is refused as a non-integer op). -/
+def boxSetEffectOps : List String :=
+  boxEffectOps ++ ["sea.store", "sea.memset", "sea.memmove", "sea.memhavoc",
+    "sea.mem.fill", "sea.mem.nondet", "sea.mem.reset_modified"]
+
+/-- Why `op` may not be in the body of a `sea.box.set`, or none:
+sea-mlir's `boxSetBodyRefusal` (SeaOps.cpp at 067e18ac), in its order:
+only pure integer ops (no op of another dialect, control flow or nested
+region, op with effects, op without one result, non-integer operand or
+result, `nsw` / `nuw`). `last` says whether the op ends the body. -/
+def boxSetBodyRefusal (op : Op) (last : Bool) (tyOf' : String → Ty) : Option String :=
+  let isInt : Ty → Bool := fun | .int _ => true | _ => false
+  if op.name == "sea.yield" then
+    if last then none else some "a sea.yield before the end"
+  else if !op.name.startsWith "sea." then some "an op of another dialect"
+  else if !op.regions.isEmpty || !op.successors.isEmpty || nonYieldTerminators.contains op.name then
+    some "control flow or a nested region"
+  else if boxSetEffectOps.contains op.name then
+    some "an op with effects (nondet, assume, assert, store, print)"
+  else if op.results.size != 1 then some "an op without one result"
+  else if !(op.operands.all (isInt ∘ tyOf')) || !(op.resultTypes.all isInt) then
+    some "a non-integer operand or result (a load, a pointer, address, key or struct op)"
+  else if op.hasAttr "nsw" || op.hasAttr "nuw" then some "a no-wrap promise (nsw / nuw)"
+  else none
+
+/-- A `sea.box.set` that passed `checkBoxSet`: the form of its memory
+(none for the data byte memory), `log2` of its stride, and its body. -/
+structure BoxSetShape where
+  form : Option MemForm
+  lg : Nat
+  body : Block
+
+/-- Check a `sea.box.set` as sea-mlir's op definition, its verifier
+(`BoxSetOp::verifyRegions`, SeaOps.cpp at 067e18ac) and
+`verifyShadowMemories` (ShadowMemory.cpp) do, and refuse what sea-bed
+does not model: one region of one block; operands a memory, an address of
+its index type and an `i64` count, and a result of the memory's type;
+a memory sea-bed reads (`Ty.memForm`: no word layout, `box-set.layout`)
+that is not key-indexed (`box-set.key-index`); a stride that is a power of two in
+`[1, 2^62]` (a positive `i64`, `box-set.stride`), and 1 on a data memory
+of the exact layout (`box-set.stride-layout`); no `tracked` on a `KMem`
+(modification tracking is not modelled there); a body with one `i64`
+argument that ends with `sea.yield` of a value of the memory's cell type
+(`box-set.value-type`), whose ops are pure integer ops
+(`boxSetBodyRefusal`, `box-set.body`) defined before their uses. `decode`
+checks an allowed op further (that sea-bed covers it as a pure op). -/
+def checkBoxSet (op : Op) (decode : Op → GenM Unit) : GenM (Option BoxSetShape) := do
+  let n0 := (← get).errors.size
+  let some bb := boxBody? op
+    | problem "sea.box.set needs one region of one block"; return none
+  if op.operands.size != 3 || op.results.size != 1 then
+    problem "sea.box.set needs a memory, an address and a count, and one result"; return none
+  let mt ← tyOf op.operands[0]!
+  let form ← match mt.memForm with
+    | .ok f => pure f
+    | .error m => do problem s!"unsupported memory %{op.operands[0]!}: {m}"; return none
+  if op.resultTypes[0]! != mt then
+    problem s!"sea.box.set: result of type {op.resultTypes[0]!}, expected {mt}"
+  let cell := match form with
+    | some f => f.cell
+    | none => 8
+  if let some f := form then
+    if f.keyIdx then
+      problem "sea.box.set of a key-indexed (pair-keyed shadow) memory (sea-mlir's verifier refuses it: box-set.key-index)"
+      return none
+    noKTracked op
+  let adt ← tyOf op.operands[1]!
+  if adt != .ptr 64 then problem s!"sea.box.set: address %{op.operands[1]!} of type {adt}, expected !sea.ptr<64>"
+  let nt ← tyOf op.operands[2]!
+  if nt != .int 64 then problem s!"sea.box.set: count %{op.operands[2]!} of type {nt}, expected i64"
+  let s : Int ← match op.attr? "stride" with
+    | none => pure 1
+    | some (.int v _) => pure v
+    | some _ => do problem "sea.box.set: stride must be an integer"; return none
+  if s < 1 || s ≥ 2 ^ 63 || s.toNat != 2 ^ s.toNat.log2 then
+    problem s!"sea.box.set: stride must be a power of two in [1, 2^62], got {s} (box-set.stride)"
+    return none
+  let lg := s.toNat.log2
+  let exactData := match form with
+    | none => true
+    | some f => !f.keyed && !f.shadow
+  if lg > 0 && exactData then
+    problem s!"sea.box.set with stride {s} on a data memory of the exact layout (sea-mlir refuses it: box-set.stride-layout; strides need a keyed or a shadow memory)"
+  if bb.args.size != 1 || bb.args[0]!.2 != .int 64 then
+    problem "sea.box.set: body needs one i64 argument"; return none
+  match bb.ops.back? with
+  | some y =>
+    if y.name != "sea.yield" then problem "sea.box.set: body must end with sea.yield"; return none
+    if y.operands.size != 1 || !y.results.isEmpty then
+      problem "sea.box.set: body must yield one value"; return none
+    let yt ← tyOf y.operands[0]!
+    if yt != .int cell then
+      problem s!"sea.box.set: body must yield the memory's cell type i{cell}, got {yt} (box-set.value-type)"
+      return none
+  | none => problem "sea.box.set: body must end with sea.yield"; return none
+  let types := (← get).types
+  let tyOf' (v : String) : Ty := types.getD v (.other "?")
+  let mut defined : Std.HashSet String := Std.HashSet.ofArray (bb.args.map (·.1))
+  let mut ok := true
+  for (o, i) in bb.ops.zipIdx do
+    if let some why := boxSetBodyRefusal o (i + 1 == bb.ops.size) tyOf' then
+      problem s!"{o.name} not allowed in a sea.box.set body: {why} (box-set.body)"
+      ok := false
+    for v in o.operands do
+      if bb.ops.any (·.results.contains v) && !defined.contains v then
+        problem s!"value %{v} is used before its definition in a sea.box.set body"
+        ok := false
+    for r in o.results do defined := defined.insert r
+  if !ok then return none
+  for o in bb.ops.pop do decode o
+  if (← get).errors.size != n0 then return none
+  return some { form, lg, body := bb }
+
+/-- A body op that sea-bed does not cover as a pure op. -/
+def boxSetNotPure (o : Op) : String :=
+  s!"{o.name} in a sea.box.set body (sea-bed covers pure integer ops there)"
+
+/-- The statement of a `sea.box.set` (checked by `checkBoxSet`):
+
+    let x : Mem ← Sea.boxSet m p n tracked fun t =>
+      let v : BitVec 8 := ...
+      v
+
+(`Sea.kboxSet m addr n lg fun t => ...` for a `KMem`). In trace mode,
+`Sea.boxSetTraced "<loc>" (Sea.boxSetCells n lg) (fun t => do ...) (...)`,
+whose second function logs the index and the body's values at every
+written cell, as sea-run does (`SeaBed.Deep.Trace`). -/
+def boxSetStmt (op : Op) (trace : Bool) : GenM Stmt := do
+  let some sh ← checkBoxSet op (fun o => do
+      match ← opStmt o with
+      | .pure .. => pure ()
+      | .eff "" => pure ()  -- its problem is reported
+      | _ => problem (boxSetNotPure o)) | return .eff ""
+  let bb := sh.body
+  let a (i : Nat) : String := valName (op.operands[i]?.getD "?")
+  let x := valName (op.results[0]?.getD "_")
+  let lty := (leanTy (op.resultTypes[0]?.getD (.other "?"))).getD "?"
+  let t := valName bb.args[0]!.1
+  let y := valName ((bb.ops.back?.bind (·.operands[0]?)).getD "?")
+  let mut lets : Array String := #[]
+  let mut tlines : Array String := #[]
+  for o in bb.ops.pop do
+    if let .pure v ty e ← opStmt o then
+      lets := lets.push s!"let {v} : {ty} := {e}"
+      tlines := tlines.push s!"let {v} : {ty} ← Sea.val {repr (locText o.loc)} ({e})"
+  let fnText (ind : String) : String :=
+    s!"fun {t} =>" ++ String.join ((lets.push y).toList.map fun l => "\n" ++ ind ++ l)
+  let call (ind : String) : String := match sh.form with
+    | none => s!"Sea.boxSet {a 0} {a 1} {a 2} {op.hasAttr "tracked"} {fnText ind}"
+    | some f => s!"Sea.kboxSet {a 0} {kaddrLit f (a 1)} {a 2} {sh.lg} {fnText ind}"
+  if !trace then return .bind x lty (call "    ")
+  let idxLoc := locText (bb.argLocs[0]?.getD (0, 0))
+  let tbody := (#[s!"Sea.observe {repr idxLoc} {t}"] ++ tlines).push "pure ()"
+  let tfun := s!"fun {t} => do" ++ String.join (tbody.toList.map ("\n      " ++ ·))
+  return .bind x lty
+    s!"Sea.boxSetTraced {repr (locText op.loc)} (Sea.boxSetCells {a 2} {sh.lg}) ({tfun})\n    ({call "      "})"
 
 /-- The Lean type of a tuple of values of the types `ts`, as `Kinds.T`
 nests it: `Unit`, the one type, or `A × B × C`. -/
@@ -906,12 +1432,20 @@ as sea-run does, which ignores summaries. The generator writes Lean,
 not `sea.loop` source, so there is nothing to round-trip. -/
 def genProgram (p : Program) (modName : String) (trace : Bool := false) (split : Nat := 0)
     (tailClosure : Bool := false) (loopFuel : Nat := 1000000) : GenResult := Id.run do
+  let (p, roleProblems) := markShadow p
   let flat := flatten p
   let hasLoops := !flat.loops.isEmpty
   -- a site with a context of its own reads under `Sea.atCtx`
   let hasCtx := flat.regions.any fun r => r.blocks.any fun b => b.ops.any (·.hasAttr "ctx")
-  let fuelArgs : Array String := if hasLoops then #["fuel"] else #[]
+  let hasBoxes := flat.regions.any fun r => r.blocks.any fun b =>
+    b.ops.any (·.name == "sea.box.all")
+  let hasBoxSets := flat.regions.any fun r => r.blocks.any fun b =>
+    b.ops.any (·.name == "sea.box.set")
+  -- the defs take the loop fuel when a loop or a box is cut by it
+  let usesFuel := hasLoops || hasBoxes
+  let fuelArgs : Array String := if usesFuel then #["fuel"] else #[]
   let act : GenM (Option String × Nat × Nat) := do
+    for m in roleProblems do problem m
     for m in flat.problems do problem m
     let mut infos : Std.HashMap String BlockInfo := {}
     for r in flat.regions do
@@ -1009,7 +1543,7 @@ def genProgram (p : Program) (modName : String) (trace : Bool := false) (split :
         if trace && !headOf.contains b.label then
           -- sea-run binds the integer arguments first, then the pointers
           let args := b.args.zip (b.argLocs.map locText)
-          for ((n, _), l) in args.filter (fun ((_, t), _) => t matches .int _) ++
+          for ((n, _), l) in args.filter (fun ((_, t), _) => (t matches .int _) || (t matches .key _)) ++
               args.filter (fun ((_, t), _) => t matches .ptr _) do
             ss := ss.push (.observe l (valName n))
             vs := vs.push (#[n], #[])
@@ -1020,16 +1554,33 @@ def genProgram (p : Program) (modName : String) (trace : Bool := false) (split :
             problem s!"{op.name} with a ctx in a sea.loop body (sea-mlir's verifier refuses it: the context of a body site is computed when it runs)"
         if inBody && (b.ops.back?.map (·.name)) == some "sea.yield" then
           problem yieldInBody
+        -- a use in the block of a value the block defines later
+        let bdefs := (infos.get! b.label).defs
+        let mut bound : Std.HashSet String := Std.HashSet.ofArray (b.args.map (·.1))
+        for op in b.ops do
+          for v in op.operands do
+            if bdefs.contains v && !bound.contains v then
+              problem s!"value %{v} is used before its definition in block ^{b.label}"
+          for r in op.results do bound := bound.insert r
         for op in b.ops.pop do
-          let st ← opStmt op
-          ss := ss.push (if trace then st.traced (locText op.loc) else st)
-          vs := vs.push (op.operands, op.results)
+          if printOps.contains op.name then
+            if let some m := printShapeProblem op then problem m
+            for v in op.operands do discard (tyOf v)
+            continue
+          if op.name == "sea.box.all" then
+            ss := ss.push (← boxStmt op trace)
+          else if op.name == "sea.box.set" then
+            ss := ss.push (← boxSetStmt op trace)
+          else
+            let st ← opStmt op
+            ss := ss.push (if trace then st.traced (locText op.loc) else st)
+          vs := vs.push (opUses op, op.results)
         stmts := stmts.insert b.label ss
         vals := vals.insert b.label vs
     if !(← get).errors.isEmpty then return (none, order.size, 0)
     let types := (← get).types
     let tyStr (v : String) : String := (leanTy (types.getD v (.other "?"))).getD "?"
-    let fuelParam : Array String := if hasLoops then #["(fuel : Nat)"] else #[]
+    let fuelParam : Array String := if usesFuel then #["(fuel : Nat)"] else #[]
     let params (l : String) : Array String :=
       let bi := infos.get! l
       fuelParam ++
@@ -1078,7 +1629,7 @@ def genProgram (p : Program) (modName : String) (trace : Bool := false) (split :
       let st := (lp.op.operands.extract 0 lp.nIter).zip (ha.extract 0 lp.nIter)
       let ins := (lp.op.operands.extract lp.nIter lp.op.operands.size).zip
         (ha.extract lp.nIter ha.size)
-      let isInt := fun (((_, t), _) : (String × Ty) × String) => t matches .int _
+      let isInt := fun (((_, t), _) : (String × Ty) × String) => (t matches .int _) || (t matches .key _)
       let isPtr := fun (((_, t), _) : (String × Ty) × String) => t matches .ptr _
       return (st.filter (isInt ·.2) ++ st.filter (isPtr ·.2) ++
         ins.filter (fun (_, a) => isInt a || isPtr a)).map fun (v, (_, l)) => (v, l)
@@ -1086,7 +1637,7 @@ def genProgram (p : Program) (modName : String) (trace : Bool := false) (split :
     -- integers, then its pointers
     let nextObs (k : Nat) (vs : Array String) : Array (String × String) :=
       let st := vs.zip ((headArgs k).extract 0 (flat.loops[k]!).nIter)
-      (st.filter (fun (_, ((_, t), _)) => t matches .int _) ++
+      (st.filter (fun (_, ((_, t), _)) => (t matches .int _) || (t matches .key _)) ++
         st.filter (fun (_, ((_, t), _)) => t matches .ptr _)).map fun (v, (_, l)) => (v, l)
     let observeLines (ind : String) (obs : Array (String × String)) : String :=
       String.join (obs.toList.map fun (v, l) => s!"Sea.observe {repr l} {valName v}\n{ind}")
@@ -1213,12 +1764,18 @@ def genProgram (p : Program) (modName : String) (trace : Bool := false) (split :
           let sp := if app.isEmpty then "" else " "
           out := out.push s!"    Sea.SafeFrom ⌜{blockName l}_pre{sp}{app}⌝\n      ({blockName l}{sp}{app})"
           out := out.push ""
+    -- a keyed, shadow or key-indexed memory is a `KMem`
+    let hasKMem := types.toList.any fun (_, t) => t.memForm matches .ok (some _)
     let header := #[
       s!"-- Generated by sea-bed-gen from the sea program @{p.name}. Do not edit.",
       "import SeaBed.Shallow.Blocks",
       "import SeaBed.Shallow.Ops",
-      "import SeaBed.Shallow.MemOps"] ++
-      (if hasLoops || hasCtx then #["import SeaBed.Shallow.Loop"] else #[]) ++ #[
+      "import SeaBed.Shallow.MemOps",
+      "import SeaBed.Shallow.MemFill"] ++
+      (if hasLoops || hasCtx then #["import SeaBed.Shallow.Loop"] else #[]) ++
+      (if hasBoxes then #["import SeaBed.Shallow.Box"] else #[]) ++
+      (if hasBoxSets then #["import SeaBed.Shallow.BoxSet"] else #[]) ++
+      (if hasKMem then #["import SeaBed.Shallow.KMem"] else #[]) ++ #[
       "import SeaBed.Deep.Inputs"] ++
       (if trace then #["import SeaBed.Deep.Trace"] else #[]) ++ #[
       "",
@@ -1230,9 +1787,14 @@ def genProgram (p : Program) (modName : String) (trace : Bool := false) (split :
       "",
       "open SeaBed Std.WP Lean.Order",
       ""]
-    let run0 := if hasLoops then s!"({blockName entry.label} {loopFuel})" else blockName entry.label
-    let fuelNote := if hasLoops then
+    let run0 := if usesFuel then s!"({blockName entry.label} {loopFuel})" else blockName entry.label
+    let fuelNote := if hasLoops && hasBoxes then
+        #[s!"-- Every loop runs at most {loopFuel} iterations, and every sea.box.all at most",
+          s!"-- {loopFuel} indices (sea-bed-gen --loop-fuel)."]
+      else if hasLoops then
         #[s!"-- Every loop runs at most {loopFuel} iterations (sea-bed-gen --loop-fuel)."]
+      else if hasBoxes then
+        #[s!"-- Every sea.box.all evaluates at most {loopFuel} indices (sea-bed-gen --loop-fuel)."]
       else #[]
     let footer := if trace then #[
       "-- The traced runs: the all-zero oracle (sea-run's `--missing=zero`), then",

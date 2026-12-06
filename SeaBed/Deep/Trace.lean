@@ -3,6 +3,9 @@
 
 import SeaBed.Shallow.Memory
 import SeaBed.Shallow.Loop
+import SeaBed.Shallow.KMem
+import SeaBed.Shallow.Box
+import SeaBed.Shallow.BoxSet
 import SeaBed.Deep.Inputs
 
 /-!
@@ -130,6 +133,26 @@ instance : TraceValue (BitVec w) := ⟨fun _ v => toString v.toNat⟩
 /-- A pointer is printed as its token. -/
 instance : TraceValue Ptr := ⟨Ptr.seaRunToken⟩
 
+/-- sea-run's number of an object: its index in sea-run's object list,
+0 for null and `i` for the `i`-th object made in the run (`newObject`,
+I:1023-1040 at sea-mlir 067e18ac; `sea.shadow.key` reads it into a key,
+I:2348-2376). sea-bed's table
+lists the objects newest first, in the order sea-run makes them, so the
+number is the count of objects up to and including this one. -/
+def ObjTable.seaRunIndex (t : ObjTable) (id : ObjId) : Option Nat :=
+  match id with
+  | .null => some 0
+  | _ => (t.objs.findIdx? (·.id == id)).map (t.objs.length - ·)
+
+/-- A key `!sea.key<64>` is printed as sea-run prints it, the unsigned
+decimal of `(obj << 65) | off` with sea-run's object number. A key of an
+object that is not in the table cannot arise in sea-run; it is printed
+with the suffix ` ?`. -/
+instance : TraceValue Key := ⟨fun t k =>
+  match t.seaRunIndex k.obj with
+  | some n => toString (n * 2 ^ 65 + k.off.toNat)
+  | none => s!"{k.off.toNat} ?"⟩
+
 /-! ## The trace monad -/
 
 /-- The log of a traced run: one entry `<loc> = <value>` per observed
@@ -208,6 +231,55 @@ theorem loopFromTR_fst {X S E : Type} (body : X → S → SeaTr (LoopStep S E))
         | next s' => exact ih ..
         | exit e => rfl
 
+/-- `Sea.boxFromTR` with the trace: the log goes on across the trips of
+a `sea.box.all` (`SeaBed.Shallow.Box`). -/
+def boxFromTR (body : Nat → SeaTr Bool) (n : Nat) :
+    (fuel k : Nat) → Bool → Oracle → ObjTable → TraceLog → Except Outcome (Bool × ObjTable) × TraceLog
+  | 0, k, acc, _, t, l => if k < n then (.error .blocked, l) else (.ok (acc, t), l)
+  | fuel + 1, k, acc, o, t, l =>
+    if k < n then
+      match body k o t l with
+      | (.ok (b, t'), l') => boxFromTR body n fuel (k + 1) (acc && b) o t' l'
+      | (.error e, l') => (.error e, l')
+    else (.ok (acc, t), l)
+
+/-- `Sea.boxAll1` with the trace. -/
+def boxAll1 (fuel : Nat) (lo step ub : BitVec 64) (f : BitVec 64 → SeaTr Bool) : SeaTr Bool :=
+  fun o t l => boxFromTR (fun k => f (Sea.boxIndex lo step k)) (Sea.boxTrips lo step ub) fuel 0
+    true o t l
+
+/-- `Sea.boxAll2` with the trace. -/
+def boxAll2 (fuel : Nat) (lo1 step1 ub1 lo2 step2 ub2 : BitVec 64)
+    (f : BitVec 64 → BitVec 64 → SeaTr Bool) : SeaTr Bool :=
+  fun o t l => boxFromTR (fun k => f (Sea.boxIndex lo1 step1 (k / Sea.boxTrips lo2 step2 ub2))
+      (Sea.boxIndex lo2 step2 (k % Sea.boxTrips lo2 step2 ub2)))
+    (Sea.boxTrips lo1 step1 ub1 * Sea.boxTrips lo2 step2 ub2) fuel 0 true o t l
+
+/-- The trace does not change the box's run, when it does not change the
+body's. -/
+theorem boxFromTR_fst (body : Nat → SeaTr Bool) (body' : Nat → Sea Bool)
+    (h : ∀ k o t l, (body k o t l).1 = body' k o t) (n : Nat) :
+    ∀ (fuel k : Nat) (acc : Bool) (o : Oracle) (t : ObjTable) (l : TraceLog),
+      (boxFromTR body n fuel k acc o t l).1 = Sea.boxFromTR body' n fuel k acc o t := by
+  intro fuel
+  induction fuel with
+  | zero => intro k acc o t l; by_cases hk : k < n <;> simp [boxFromTR, Sea.boxFromTR, hk]
+  | succ fuel ih =>
+    intro k acc o t l
+    by_cases hk : k < n
+    · simp only [boxFromTR, Sea.boxFromTR, hk, ite_true]
+      have hb := h k o t l
+      revert hb
+      cases body k o t l with
+      | mk r l' =>
+        intro hb
+        simp only at hb
+        subst hb
+        cases body' k o t with
+        | error e => rfl
+        | ok r => obtain ⟨b, t'⟩ := r; exact ih ..
+    · simp [boxFromTR, Sea.boxFromTR, hk]
+
 end SeaTr
 
 /-- A `Sea` computation in `SeaTr`: the same outcome, nothing logged. -/
@@ -246,6 +318,37 @@ update of memory, a halt): record `loc` as the op about to run, and run
 def step (loc : String) (x : Sea α) : SeaTr α := do
   atOp loc
   liftM x
+
+/-- The `sea.box.all` at `loc`, traced: record `loc` as the op about to
+run, run the box `x` (whose body logs its own values, the indices first
+at every index, as sea-run binds them), and log the box's value. -/
+def boxTraced (loc : String) (x : SeaTr Bool) : SeaTr Bool := do
+  atOp loc
+  let v ← x
+  observe loc v
+  return v
+
+/-- `body` at the cells `k, k + 1, …` of a `sea.box.set`, `n` of them,
+in order; the first that fails ends the run. A tail call per cell. -/
+def boxSetCellsTr (body : BitVec 64 → SeaTr Unit) :
+    (n k : Nat) → Oracle → ObjTable → TraceLog → Except Outcome (Unit × ObjTable) × TraceLog
+  | 0, _, _, t, l => (.ok ((), t), l)
+  | n + 1, k, o, t, l =>
+    match body (BitVec.ofNat 64 k) o t l with
+    | (.ok (_, t'), l') => boxSetCellsTr body n (k + 1) o t' l'
+    | (.error e, l') => (.error e, l')
+
+/-- The `sea.box.set` at `loc`, traced: record `loc` as the op about to
+run, run the set `x` (`Sea.boxSet`, `Sea.kboxSet`), and when it has
+run, log the body's values at each of its `cells` written cells
+(`body`: the index, then each op's value), as sea-run's `execBoxSet`
+defines them. The set's memory is not logged. -/
+def boxSetTraced (loc : String) (cells : Nat) (body : BitVec 64 → SeaTr Unit) (x : Sea α) :
+    SeaTr α := do
+  atOp loc
+  let v ← liftM x
+  (fun o t l => boxSetCellsTr body cells 0 o t l : SeaTr Unit)
+  return v
 
 /-- Run a traced program on oracle `o` from the empty object table: the
 outcome and the log. -/

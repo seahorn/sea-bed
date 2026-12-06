@@ -84,6 +84,10 @@ def termRun (p : Prog) (n : Nat) (tm : Term) (ρ : Env) (o : Oracle) (t : ObjTab
     | .ok _, .error e => .error e
   | .next args _ _ => Frame.next .top (ρ.gets args) o t
   | .exit j args _ => Frame.exit .top j (ρ.gets args) o t
+  | .box dst dims bb _ next =>
+    let base := bb.base ρ
+    afterLoop (boxAllOf 0 dims ρ (fun ks o t => bb.run base ks o t) o t) fun v t' =>
+      p.runBlocks 0 n .top next (ρ.set! dst (.bool v)) o t'
 
 /-- What follows a block's body whose table and checks are `X`. -/
 def afterBody (p : Prog) (n : Nat) (tm : Term) (o : Oracle) (ρ : Env) :
