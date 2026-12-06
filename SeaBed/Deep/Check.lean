@@ -335,11 +335,12 @@ def decodeOp (op : Op) : GenM Decoded := do
     return .eff (match c with | some c => .memhavocAt c s tr | none => .memhavoc s tr)
   | "sea.mem.fill" =>
     let mf ← memFormOf (o 0)
-    let some cells ← fillData op (← tyOf (o 0)) | return .none
-    if let some f := mf then
-      noKTracked op
-      return .eff (.kmemFill f cells)
-    return .eff (.memFill cells (op.hasAttr "tracked"))
+    let some data ← fillData op (← tyOf (o 0)) | return .none
+    if mf.isSome then noKTracked op
+    match data, mf with
+    | .over n, _ => return .eff (.fillOver mf n)
+    | .cells cells, some f => return .eff (.kmemFill f cells)
+    | .cells cells, none => return .eff (.memFill cells (op.hasAttr "tracked"))
   | "sea.mem.is_modified" =>
     if let some _ ← memFormOf (o 0) then
       noKTrackedOp name
@@ -461,6 +462,8 @@ def EffOp.sig : EffOp → List TyP × List Ty
   | .kmemhavoc f _ _ => ([.is f.ty, .is f.addrTy, .is f.lenTy], [f.ty])
   | .memFill _ _ => ([.is memTy, .is ptrTy], [memTy])
   | .kmemFill f _ => ([.is f.ty, .is f.addrTy], [f.ty])
+  | .fillOver (some f) _ => ([.is f.ty, .is f.addrTy], [f.ty])
+  | .fillOver none _ => ([.is memTy, .is ptrTy], [memTy])
   -- the outer values a set body reads follow; `checkBoxSet` checks the
   -- three operands and the checker gives the body's ops their slots
   | .boxSet _ _ => ([.is memTy, .is ptrTy, .is (.int 64)], [memTy])

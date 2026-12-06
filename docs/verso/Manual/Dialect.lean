@@ -83,7 +83,7 @@ of the fragment below.
 ## What is covered
 
 The checker of the deep embedding, `checkProgram` in
-[`Check.lean`](source/SeaBed/Deep/Check.lean.html#L367), decides what sea-bed
+[`Check.lean`](source/SeaBed/Deep/Check.lean.html#L368), decides what sea-bed
 covers. It accepts a program only if every value has one of these types:
 
 * `iN` for any `N ≥ 1`; `i1` is a Lean `Bool`, and `iN` for `N ≠ 1` is
@@ -700,7 +700,7 @@ one as it was, and each read reads the version it is given.
   * `len` cells get the oracle's bytes for site `s`
 *
   * `sea.mem.fill %m[%p], data`
-  * [`Sea.memFill`](source/SeaBed/Shallow/MemFill.lean.html#L98)
+  * [`Sea.memFill`](source/SeaBed/Shallow/MemFill.lean.html#L108)
   * cell `k` of the constant data at `p + k`, plain bits; the cells are checked as one range, with no cell limit
 *
   * `sea.mem.is_modified`
@@ -727,10 +727,12 @@ integer attribute of the memory's cell type, as `sea-opt` prints it
 tensor<4096xi8>`, and beyond 100 elements the hex form of the raw
 little-endian storage, `dense<"0x0102FF"> : tensor<3xi8>`). It is a
 memcpy from constant data, the form of an LLVM global initializer.
+A fill of more than `2^20` cells is `limit` before any cell is checked,
+as in `sea-run`, whose limit on the cells of the range ops applies to it.
 `sea-run` checks its cells one by one, in order, and the first failing
 cell stops the run; the definition checks them as one range, which
 gives the same outcome for any number of cells below `2^64`
-([`checkCells_eq_checkRange`](source/SeaBed/Shallow/MemFill.lean.html#L227)).
+([`checkCells_eq_checkRange`](source/SeaBed/Shallow/MemFill.lean.html#L246)).
 
 The range ops have the most cases, and the definitions list them in the
 order `sea-run` meets them. Here is `sea.memhavoc`, unfolded; the equation is
@@ -758,9 +760,9 @@ the definition.
 ## Keyed, shadow and key-indexed memories
 
 Every memory other than the byte data memory is a value of type
-[`KMem c`](source/SeaBed/Shallow/KMem.lean.html#L90), with `c`-bit cells
+[`KMem c`](source/SeaBed/Shallow/KMem.lean.html#L91), with `c`-bit cells
 keyed by object and offset, and its ops are those of
-[`KMem.lean`](source/SeaBed/Shallow/KMem.lean.html#L238), after `sea-run`:
+[`KMem.lean`](source/SeaBed/Shallow/KMem.lean.html#L239), after `sea-run`:
 
 * *Keyed* (`!sea.mem<!sea.ptr<64>, iC, keyed>`): a cell at every byte
   address, independent of its neighbours, so a store at `p + 1` leaves the
@@ -777,19 +779,18 @@ keyed by object and offset, and its ops are those of
   (`shadow.mixed-chain`), a memmove between the two (`shadow.memmove-mixed`)
   and a pointer in a shadow cell (`shadow.pointer-cell`).
 * *Key-indexed* (`!sea.mem<!sea.key<64>, iC>`): indexed by
-  [`Key`](source/SeaBed/Shallow/KMem.lean.html#L78), the value of
+  [`Key`](source/SeaBed/Shallow/KMem.lean.html#L80), the value of
   `sea.shadow.key %b, %o`, the pair of `b`'s object and the 65-bit offset
   `o`; `sea-run` prints it as `n * 2^65 + o`, `n` its number of the object.
   An offset that reaches `2^65` is `limit`. Inputs of such memories
   (`sea.mem.nondet`, `sea.memhavoc`) are refused: `sea-run` keys them by its
   object numbers. The base `b` must be the start of its object: a
   `sea.shadow.key` of a pointer with a non-zero offset is `limit` (sea-mlir's
-  op contract; `sea-run` ad732ed still ignores the offset and goes on, and
-  sea-bed follows sea-mlir's decision to refuse it). A `sea.select` of a key or
+  op contract), as in `sea-run`. A `sea.select` of a key or
   of a keyed, shadow or key-indexed memory is refused: it is not valid MLIR.
 
 `sea.mem.fill` of these memories
-([`Sea.kmemFill`](source/SeaBed/Shallow/MemFill.lean.html#L143)) writes
+([`Sea.kmemFill`](source/SeaBed/Shallow/MemFill.lean.html#L155)) writes
 cell `k` of its data at cell `k` from its address, with the checks of the
 memory's other accesses: those of the byte memory for a keyed data memory,
 none for a shadow memory (whose cells past offset `2^64 - 1` do not wrap),

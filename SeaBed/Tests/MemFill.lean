@@ -10,7 +10,7 @@ import SeaBed.Tests.KeyedMem
 generator and sea-run, in the form of `SeaBed.Tests.DeepOps`: for each
 program its core, the generator's defs (`#guard_generated`),
 `core.denote = bb0` by `kernel_rfl`, and the evaluator's traced runs,
-each copied from `sea-run --missing=zero --trace` (sea-mlir ad732ed) on
+each copied from `sea-run --missing=zero --trace` (sea-mlir 067e18ac) on
 the same text and inputs. The programs: fills of the data byte memory
 (tracked, over a stored pointer, out of bounds, through null), of a keyed
 memory, of shadow memories (no check, no wrap), of a key-indexed memory,
@@ -666,6 +666,98 @@ theorem nullIn_denote_gen : nullInCore.denote = GenNullIn.bb0 := by kernel_rfl
 
 
 
+/-! ## The cell limit
+
+sea-run stops a fill of more than `maxMemOpCells = 2^20` cells with a
+`limit` error ("fill of N cells exceeds the interpreter limit",
+I:1906-1911 at 067e18ac) before it checks any cell. A fill of `2^20`
+cells runs (`fillmax`: the load straddles its end); one of `2^20 + 1`
+cells is `limit` though its cells are out of bounds (`fillover`) or
+through null (`fillKeyedOver`). A fill of more than `maxDenseElems`
+cells, whose data sea-bed does not read (`Attr.denseLarge`), is
+`EffOp.fillOver` (`Sea.fillOver`), `limit` too, on the data byte memory
+(a splat) and on a keyed memory (MLIR's hex form). -/
+
+#guard Guard.memFill .empty Ptr.null (2 ^ 20 + 1) matches .error .limit
+#guard Guard.memFill .empty Ptr.null (2 ^ 20) matches .error (.memError .null)
+#guard KGuard.fill .empty (.data Ptr.null) (2 ^ 20 + 1) matches .error .limit
+#guard KGuard.fill .empty (.data Ptr.null) (2 ^ 20) matches .error (.memError .null)
+
+/-- A fill of `cells` cells of 7 (a splat) at an object of `size` bytes,
+then an `i16` load at offset `2^20 - 1`. -/
+def fillLimitText (name size cells : String) : String := "\"builtin.module\"() ({
+  \"sea.program\"() <{sym_name = \"" ++ name ++ "\"}> ({
+    %0 = \"sea.mem.nondet\"() <{name = \"m\", site = 0 : i64}> : () -> !sea.mem<!sea.ptr<64>, i8>
+    %1 = \"sea.const\"() <{value = " ++ size ++ " : i64}> : () -> i64
+    %2 = \"sea.alloca\"(%1) <{align = 8 : i64, site = 1 : i64}> : (i64) -> !sea.ptr<64>
+    %3 = \"sea.mem.fill\"(%0, %2) <{data = dense<7> : tensor<" ++ cells ++ "xi8>, inplace}> : (!sea.mem<!sea.ptr<64>, i8>, !sea.ptr<64>) -> !sea.mem<!sea.ptr<64>, i8>
+    %4 = \"sea.const\"() <{value = 1048575 : i64}> : () -> i64
+    %5 = \"sea.ptr.add\"(%2, %4) : (!sea.ptr<64>, i64) -> !sea.ptr<64>
+    %6 = \"sea.load\"(%3, %5) : (!sea.mem<!sea.ptr<64>, i8>, !sea.ptr<64>) -> i16
+    \"sea.halt\"() : () -> ()
+  }) : () -> ()
+}) : () -> ()"
+
+def fillKeyedOverText : String := "\"builtin.module\"() ({
+  \"sea.program\"() <{sym_name = \"fillkeyedover\"}> ({
+    %0 = \"sea.mem.nondet\"() <{name = \"m\", site = 0 : i64}> : () -> !sea.mem<!sea.ptr<64>, i16, keyed>
+    %1 = \"sea.ptr.null\"() : () -> !sea.ptr<64>
+    %2 = \"sea.mem.fill\"(%0, %1) <{data = dense<-1> : tensor<1048577xi16>, inplace}> : (!sea.mem<!sea.ptr<64>, i16, keyed>, !sea.ptr<64>) -> !sea.mem<!sea.ptr<64>, i16, keyed>
+    \"sea.halt\"() : () -> ()
+  }) : () -> ()
+}) : () -> ()"
+
+def fillLargeKeyedText : String := "\"builtin.module\"() ({
+  \"sea.program\"() <{sym_name = \"filllargekeyed\"}> ({
+    %0 = \"sea.mem.nondet\"() <{name = \"m\", site = 0 : i64}> : () -> !sea.mem<!sea.ptr<64>, i16, keyed>
+    %1 = \"sea.ptr.null\"() : () -> !sea.ptr<64>
+    %2 = \"sea.mem.fill\"(%0, %1) <{data = dense<\"0x0100\"> : tensor<16777217xi16>, inplace}> : (!sea.mem<!sea.ptr<64>, i16, keyed>, !sea.ptr<64>) -> !sea.mem<!sea.ptr<64>, i16, keyed>
+    \"sea.halt\"() : () -> ()
+  }) : () -> ()
+}) : () -> ()"
+
+/-- The value lines, the end location and the outcome (`none` for a
+halt) of the run of `text` on the all-zero oracle, if it is checked. -/
+def limitRun (text : String) : Option (Array String × String × Option Outcome) :=
+  (checked text).map fun p =>
+    let (r, l) := p.runTr Oracle.zero .empty {}
+    (l.values, l.last, match r with | .ok _ => none | .error e => some e)
+
+-- sea-run --missing=zero --trace: halted (the load is cell 2^20 - 1 of the
+-- fill, 7, and the input cell after it, 0)
+#guard limitRun (fillLimitText "fillmax" "1048577" "1048576") ==
+  some (#["4:10 = 1048577", "5:10 = &stack.1[0]", "7:10 = 1048575",
+    "8:10 = &stack.1[1048575]", "9:10 = 7"], "10:5", none)
+
+-- sea-run: error (fill of 1048577 cells exceeds the interpreter limit) at 6:10
+#guard limitRun (fillLimitText "fillover" "8" "1048577") ==
+  some (#["4:10 = 8", "5:10 = &stack.1[0]"], "6:10", some .limit)
+
+-- sea-run: error (fill of 16777217 cells exceeds the interpreter limit) at 6:10
+#guard limitRun (fillLimitText "filllarge" "8" "16777217") ==
+  some (#["4:10 = 8", "5:10 = &stack.1[0]"], "6:10", some .limit)
+
+-- sea-run: error (fill of 1048577 cells exceeds the interpreter limit) at 5:10;
+-- with 1048576 cells: error (memory access through the null pointer)
+#guard limitRun fillKeyedOverText == some (#["4:10 = null"], "5:10", some .limit)
+#guard limitRun (fillKeyedOverText.replace "1048577" "1048576") ==
+  some (#["4:10 = null"], "5:10", some (.memError .null))
+
+-- sea-run: error (fill of 16777217 cells exceeds the interpreter limit) at 5:10
+#guard limitRun fillLargeKeyedText == some (#["4:10 = null"], "5:10", some .limit)
+
+-- the forms of the fills sea-bed does not read the data of
+#guard ((checked (fillLimitText "filllarge" "8" "16777217")).map (·.blocks[0]!.body)).any
+  fun b => b.any fun | .eff _ (.fillOver none 16777217) _ _ _ => true | _ => false
+#guard ((checked fillLargeKeyedText).map (·.blocks[0]!.body)).any
+  fun b => b.any fun | .eff _ (.fillOver (some f) 16777217) _ _ _ => f.cell == 16 | _ => false
+#guard (genOf (fillLimitText "filllarge" "8" "16777217")).any
+  (·.contains "let v3 : Mem ← Sea.fillOver v0 16777217")
+#guard (genOf fillLargeKeyedText).any (·.contains "let v2 : (KMem 16) ← Sea.fillOver v0 16777217")
+#guard ((checked fillLargeKeyedText).map Cert.Check.progExpr).any (· matches .error _)
+#guard ((checked (fillLimitText "filllarge" "8" "16777217")).bind printRefusal).any
+  (·.endsWith "sea.mem.fill (the passive printer does not cover it yet)")
+
 /-! ## Refusals
 
 A fill without `inplace` is accepted: `inplace` only promises that the
@@ -783,7 +875,11 @@ def fillCells (text : String) : Option (Array Nat) :=
 #guard fillCells (denseText "256" "2xi8") == none
 #guard fillCells (denseText "-129" "2xi8") == none
 #guard fillCells (denseText "65536" "1xi16" "i16, keyed") == none
-#guard refused (denseText "[256]" "1xi8") "sea.mem.fill without data sea-bed reads (a dense integer attribute of at most 16777216 cells)"
+#guard refused (denseText "[256]" "1xi8") "sea.mem.fill without data sea-bed reads (a dense integer attribute)"
+-- beyond `maxDenseElems` cells, the shape and the splat are still checked
+#guard refused (denseText "[1]" "16777217xi8") "sea.mem.fill without data sea-bed reads"
+#guard refused (denseText "256" "16777217xi8") "sea.mem.fill without data sea-bed reads"
+#guard refused (denseText "1" "16777217x1xi8") "sea.mem.fill: data must be a 1-D list of cells, got rank 2"
 
 #guard (checked noInplaceText).isSome && (genOf noInplaceText).isSome
 #guard checked noInplaceText ==

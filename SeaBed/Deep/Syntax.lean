@@ -60,13 +60,16 @@ inductive Attr where
   row-major order, a splat (`dense<0> : tensor<4xi8>`) expanded and the
   hex form (`dense<"0x0102"> : tensor<2xi8>`) decoded (`SeaBed.Deep.Parse`). -/
   | dense (shape : Array Nat) (elem : Ty) (vals : Array Int)
+  /-- A dense integer elements attribute of more than `maxDenseElems`
+  elements: its shape and element type, its elements not kept. -/
+  | denseLarge (shape : Array Nat) (elem : Ty)
   /-- Any other attribute, as written. -/
   | other (text : String)
   deriving Repr, Inhabited, BEq
 
 /-- The most elements a dense attribute may have to be read
-(`Attr.dense`): a splat is expanded, and a larger attribute is kept as
-text. -/
+(`Attr.dense`): a splat is expanded, and of a larger attribute only the
+shape and the element type are kept (`Attr.denseLarge`). -/
 def maxDenseElems : Nat := 2 ^ 24
 
 mutual
@@ -181,7 +184,7 @@ def MemForm.unitTy (f : MemForm) : Ty := .int (if f.keyed then 8 else f.cell)
 /-- The form of a memory type, if sea-bed reads it as a `KMem`, or why
 not. The data byte memory `!sea.mem<!sea.ptr<64>, i8>` is a `Mem`, not
 a `KMem` (`.ok none`). sea-mlir's type verifier (`MemType::verify`,
-lib/Dialect/Sea/SeaDialect.cpp:44-79 at ad732ed) admits keyed cells of
+lib/Dialect/Sea/SeaDialect.cpp:44-79 at 067e18ac) admits keyed cells of
 whole bytes and, for the exact layout, byte cells of a pointer index and
 any cell of a key index; word layouts (`aligned`, `unaligned`) and other
 indices are not modelled. -/

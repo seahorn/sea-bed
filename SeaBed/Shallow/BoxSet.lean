@@ -6,7 +6,7 @@ import SeaBed.Shallow.MemFill
 /-!
 # A run of cells written with a function of the index: `sea.box.set`
 
-sea-mlir's `sea.box.set` (docs/design/BoxSet.md at sea-mlir ad732ed;
+sea-mlir's `sea.box.set` (docs/design/BoxSet.md at sea-mlir 067e18ac;
 `I:` lib/Interp/Interpreter.cpp, `execBoxSet`) writes cell
 `p + stride * t` with `f t` for every cell number `t < n`:
 
@@ -27,7 +27,7 @@ is the definition above.
 
 ## What sea-run does
 
-sea-run (I:2401-2475 at ad732ed), with memory errors not deferred (its
+sea-run (I:2494-2570 at 067e18ac), with memory errors not deferred (its
 default):
 
 1. `cells := min(n, 2^(w-a))`; nothing below happens when `cells = 0`
@@ -86,11 +86,11 @@ namespace Sea
 
 /-- The number of cells a `sea.box.set` of `n` cells and stride `2^a`
 writes: `min(n, 2^(64-a))`, sea-mlir's `boxSetCells`
-(include/sea/Dialect/Sea/Semantics.h at ad732ed). -/
+(include/sea/Dialect/Sea/Semantics.h at 067e18ac). -/
 def boxSetCells (n : BitVec 64) (a : Nat) : Nat := min n.toNat (2 ^ (64 - a))
 
 /-- sea-run's limits on a set of `cells ≥ 1` cells of stride `2^a`, after
-the range check (I:2430-2440): `limit` above `maxMemOpCells`, and for
+the range check (I:2523-2535): `limit` above `maxMemOpCells`, and for
 offsets beyond `2^63` (`cells > 1` and `a + ⌈log2 cells⌉ > 63`). -/
 def boxSetLimit (cells a : Nat) : Except Outcome Unit :=
   if cells > maxMemOpCells then .error .limit
@@ -141,7 +141,7 @@ end Total
 namespace Sea
 
 /-- `sea.box.set %m[%p] (%t) = 0 to %n { f }` on the data byte memory,
-stride 1 (I:2401-2475 at ad732ed): the guard, then cell `p + t` holds
+stride 1 (I:2494-2570 at 067e18ac): the guard, then cell `p + t` holds
 `f t` for `t < n`; with `tracked`, the object of `p` is marked when
 `n ≠ 0`. -/
 def boxSet (m : Mem) (p : Ptr) (n : BitVec 64) (tracked : Bool) (f : BitVec 64 → BitVec 8) :
@@ -206,7 +206,7 @@ end KTotal
 namespace Sea
 
 /-- `sea.box.set %m[%p] (%t) = 0 to %n stride 2^a { f }` on a `KMem`
-(I:2401-2475 at ad732ed): the guard of the access, then cell
+(I:2494-2570 at 067e18ac): the guard of the access, then cell
 `p + 2^a * t` holds `f t` for `t < boxSetCells n a`. -/
 def kboxSet (m : KMem c) (ad : KAddr) (n : BitVec 64) (a : Nat) (f : BitVec 64 → BitVec c) :
     Sea (KMem c) :=

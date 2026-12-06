@@ -584,7 +584,8 @@ def EffOp.bodyLog (op : EffOp) (args : List Val) (tbl : ObjTable) (l : TraceLog)
 
 /-- `Instr.exec` with the trace of `sea-bed-gen --trace` (a `sea.box.set`
 logs its body's values at each written cell first, `EffOp.bodyLog`): a
-pure op logs its value (unless it is a memory); an op with an effect is recorded as
+pure op logs its value (unless it is a memory), or is the `at:` location
+if it ends the run; an op with an effect is recorded as
 the op about to run (`Sea.atOp`) and then logs its value (unless it has
 none or it is a memory). -/
 def Instr.execTr (i : Instr) (env : Env) (o : Oracle) (t : ObjTable) (l : TraceLog) :
@@ -593,7 +594,8 @@ def Instr.execTr (i : Instr) (env : Env) (o : Oracle) (t : ObjTable) (l : TraceL
   | .pure dst op args tr loc =>
     match op.eval (env.gets args) with
     | .ok v => (.ok (env.set! dst v, t), if tr then logValue l t loc v else l)
-    | .error e => (.error e, l)
+    -- a pure op that ends the run (`sea.shadow.key`'s refusals) is its `at:`
+    | .error e => (.error e, { l with last := loc })
   | .eff dst op args tr loc =>
     let l := { l with last := loc }
     match op.eval (env.gets args) o t with

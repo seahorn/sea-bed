@@ -15,7 +15,7 @@ A memory update (`sea.store`, `sea.memset`, `sea.memmove`,
 `sea.memhavoc`, `sea.mem.fill`, `sea.box.set`,
 `sea.mem.reset_modified`) makes a new memory from the old one. Its
 `inplace` attribute only promises that the old memory is dead (sea-mlir
-ad732ed, SeaOps.td), so an update without it means the same, and a later
+067e18ac, SeaOps.td), so an update without it means the same, and a later
 read of the old memory reads it as it was before the update.
 
 sea-run executes memory in place only and refuses an update without

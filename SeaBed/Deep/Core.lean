@@ -496,6 +496,10 @@ inductive EffOp where
   /-- `sea.mem.fill` of a memory of the form `f`: its cells, each below
   `2^f.cell`. -/
   | kmemFill (f : MemForm) (data : Array Nat)
+  /-- `sea.mem.fill` of `n > maxDenseElems` cells, whose data sea-bed
+  does not read, of the data byte memory (`none`) or of a memory of the
+  form `f`: `limit` (`Sea.fillOver`). -/
+  | fillOver (f : Option MemForm) (n : Nat)
   /-- `sea.box.set` of the data byte memory, stride 1
   (`Sea.boxSet`): its body and `tracked`. Its operands are the memory,
   the address, the count and then the outer values the body reads. -/
@@ -526,8 +530,8 @@ bits for a pointer index (`Val.getU64`), 129 for a key. -/
   if f.keyIdx then BitVec.toNat <$> v.getBv 129 else BitVec.toNat <$> v.getU64
 
 /-- The cell a memset writes from its value: a keyed memory repeats the
-byte across the cell (`APInt::getSplat`, I:1871-1877 at sea-mlir
-ad732ed), the exact layout's value is the cell. -/
+byte across the cell (`APInt::getSplat`, I:1924-1930 at sea-mlir
+067e18ac), the exact layout's value is the cell. -/
 @[inline] def memsetCell (f : MemForm) (v : Val) : Except Outcome (BitVec f.cell) :=
   if f.keyed then (fun b => (BitVec.replicate (f.cell / 8) b).setWidth f.cell) <$> v.getBv 8
   else v.getBv f.cell
@@ -646,6 +650,16 @@ def EffOp.denote (op : EffOp) (args : List Val) (k : Val → Sea β) : Sea β :=
     let m ← liftE (m.getKMem f.cell)
     let a ← liftE (f.addr p)
     let x ← Sea.kmemFill m a (cellsOf f.cell data)
+    k (.kmem f.cell x)
+  | .fillOver none n, [m, p] => do
+    let m ← liftE m.getMem
+    let _ ← liftE p.getPtr
+    let x ← Sea.fillOver m n
+    k (.mem x)
+  | .fillOver (some f) n, [m, p] => do
+    let m ← liftE (m.getKMem f.cell)
+    let _ ← liftE (f.addr p)
+    let x ← Sea.fillOver m n
     k (.kmem f.cell x)
   | .boxSet b tracked, m :: p :: n :: caps => do
     let m ← liftE m.getMem

@@ -15,7 +15,7 @@ import SeaBed.Deep.CertMultiElab
 # `sea.box.set` in the deep embedding, against the generator and sea-run
 
 Two small programs with `sea.box.set` (sea-mlir's docs/design/BoxSet.md
-at ad732ed), in MLIR's generic form as `sea-opt --mlir-print-op-generic`
+at 067e18ac), in MLIR's generic form as `sea-opt --mlir-print-op-generic`
 prints them: a tracked set of a symbolic number of cells over the data
 byte memory, on an object that holds a pointer, and a set of stride 4
 over a keyed shadow memory, whose body reads an outer value. For each,
@@ -433,7 +433,7 @@ def passiveAgrees (p : Prog) (o : Oracle) : Bool :=
 /-! ## The checker's refusals
 
 What sea-mlir's verifier refuses (`BoxSetOp::verifyRegions`,
-`boxSetBodyRefusal`, lib/Dialect/Sea/SeaOps.cpp at ad732ed) and
+`boxSetBodyRefusal`, lib/Dialect/Sea/SeaOps.cpp at 067e18ac) and
 `verifyShadowMemories` (`box-set.stride-layout`), and what sea-bed does
 not model. The checker and the generator refuse the same programs. -/
 

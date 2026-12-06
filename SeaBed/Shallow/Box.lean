@@ -6,7 +6,7 @@ import SeaBed.Shallow.Monad
 /-!
 # Claims over an index box: `sea.box.all`
 
-sea-mlir's `sea.box.all` (docs/design/BoxAll.md at sea-mlir ad732ed) is
+sea-mlir's `sea.box.all` (docs/design/BoxAll.md at sea-mlir 067e18ac) is
 the conjunction of a body over a box of one or two `i64` indices:
 
     %ok = sea.box.all (%i, %j) = (lo1, lo2) to (%ub1, %ub2) step (s1, s2) { ... }
@@ -25,7 +25,7 @@ iff the body yields `true` at every index, and an empty box gives `true`.
 ## How sea-run evaluates it
 
 sea-run's interpreter (`execBoxAll`, lib/Interp/Interpreter.cpp at
-ad732ed) evaluates the body at every index of the box, row-major (the
+067e18ac) evaluates the body at every index of the box, row-major (the
 last dimension fastest), with no short cut at a false index: an error of
 the body at any index ends the run with that error, also after an index
 that yielded `false`. `Sea.boxFrom` is this loop over the trip numbers
@@ -58,7 +58,7 @@ namespace Sea
 
 /-- The trip count of one dimension of a box: `0` if `ub ≤ lo`
 (unsigned), else `(ub - lo - 1) / step + 1` (sea-mlir's `boxTripCount`,
-include/sea/Dialect/Sea/Semantics.h at ad732ed). -/
+include/sea/Dialect/Sea/Semantics.h at 067e18ac). -/
 def boxTrips (lo step ub : BitVec 64) : Nat :=
   if ub.ule lo then 0 else (ub - lo - 1).toNat / step.toNat + 1
 

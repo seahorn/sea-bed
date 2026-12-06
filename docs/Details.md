@@ -143,7 +143,7 @@ memory-safety violations are outcomes, not assumptions.
   sets" below.
 - `SeaBed/Shallow/KMem.lean`: the memories other than the byte data
   memory, as one value type `KMem c` of `c`-bit cells keyed by object
-  and offset, and their accesses, after sea-run at sea-mlir ad732ed:
+  and offset, and their accesses, after sea-run at sea-mlir 067e18ac:
   keyed memories (`!sea.mem<!sea.ptr<64>, iC, keyed>`, a cell at every
   byte address, independent of its neighbours; an access is one whole
   cell, memset repeats its byte across the cell); shadow memories (a
@@ -156,17 +156,20 @@ memory-safety violations are outcomes, not assumptions.
   access are `KAddr` (`data`, `shadow` or `key`), the checks are guards
   (`KGuard`) and the values total functions (`KTotal`), as in the
   passive form; read-over-write lemmas as for `Mem`. Cells hold
-  integers only. A key whose offset reaches 2^65 is a `limit` error
-  (sea-run carries it into its next object number, which sea-bed's
-  objects do not have; no key of sea-lower-shadow reaches it).
+  integers only. A key whose offset reaches 2^65 is a `limit` error, as
+  in sea-run, which refuses a key step that carries out of the 65 offset
+  bits (no key of sea-lower-shadow reaches it).
 - `SeaBed/Shallow/MemFill.lean`: `sea.mem.fill %m[%p], data`, constant
   data written from an address (cell `k` at `p + k`), after sea-run at
-  sea-mlir ad732ed: `Sea.memFill` on the byte data memory (plain bits, the
+  sea-mlir 067e18ac: `Sea.memFill` on the byte data memory (plain bits, the
   pointer pieces of the cells cleared, `tracked` marks the object of `p`)
   and `Sea.kmemFill` on a `KMem` (a keyed data memory checked as the byte
   memory, a shadow memory not checked and not wrapping, a key with the
-  offset limit of the other key ops). sea-run checks the cells one by one
-  and applies no cell limit to a fill; `checkCells_eq_checkRange` proves
+  offset limit of the other key ops). A fill of more than 2^20 cells is a
+  `limit` error before any cell is checked, as in sea-run (the cell limit
+  of the other range ops), and `Sea.fillOver` is such a fill whose data
+  sea-bed does not read. sea-run checks the cells one by one;
+  `checkCells_eq_checkRange` proves
   that the one-comparison range check gives the same outcome for any
   `0 < n ≤ 2^64` cells. Guards and total values per op, read-over-write
   lemmas (`readBytes_fillCells_inside`, `_of_obj_ne`, `_of_disjoint`,
@@ -241,7 +244,8 @@ memory-safety violations are outcomes, not assumptions.
   dimensions, a box in a `sea.loop` over a keyed memory), each with its
   denotation proved equal to the generated program and its traces
   checked against `sea-run --trace`; the cut of a box by the loop fuel;
-  the `sea.shadow.key` program on which sea-run ad732ed differs; the
+  `sea.shadow.key` in a body, keyed by its object and refused at a base
+  that is not an object start, as outside a box; the
   refusals of sea-mlir's box verifier, of the passive printer and of the
   certificates; and the lemmas of `SeaBed/Shallow/Box.lean` on small
   boxes.
@@ -262,16 +266,19 @@ memory-safety violations are outcomes, not assumptions.
   equal to the generated program and its traces checked against
   `sea-run --trace`; a shadow memory in a `sea.loop`; the refusals of
   sea-mlir's shadow-memory verifier and of the forms sea-bed does not
-  model; and the refusals of the certificate builder and the passive
-  printer.
+  model; regression programs checked against sea-run (among them the
+  `limit` errors of a key step past offset 2^65 and of a
+  `sea.shadow.key` base that is not an object start); and the refusals
+  of the certificate builder and the passive printer.
 - `SeaBed/Tests/MemFill.lean`: seven programs with `sea.mem.fill` (the
   byte memory, tracked, over a stored pointer, out of bounds, through
   null; a keyed memory; shadow memories past the end, at null and across
   offset 2^64; a key-indexed memory; data in the hex and splat forms; a
   shadow memory read at null from an input file that names the null
   object), each with its core, generated defs, `kernel_rfl` and sea-run
-  traces; the refusals of the checker, the passive printer and the
-  certificate builder; uses of the lemmas.
+  traces; the cell limit (fills of 2^20 and 2^20 + 1 cells, and of more
+  cells than sea-bed reads the data of); the refusals of the checker,
+  the passive printer and the certificate builder; uses of the lemmas.
 - `SeaBed/Tests/DeepLoopSummary.lean`: a loop with summary regions (an
   `inv` and a `post`) and sites read at `[*]` and `[2, *]`: the summary
   is kept in the core and evaluates, the denotation and the generator
@@ -423,11 +430,9 @@ cell width, keyed, shadow), so a `KMem` value does not carry it.
   memory, whose inputs sea-run keys by the 129-bit key, that is by its
   object number, where sea-bed's oracle is keyed by object names.
 - **`sea.shadow.key`.** The base must be an object start (offset 0);
-  any other base is a `limit` error at the op (`Sea.shadowKey`).
-  sea-mlir's op contract does not allow it, since the offset of the base
-  is not part of the key. sea-run ad732ed still ignores that offset and
-  goes on; the refusal follows sea-mlir's decision, and sea-run will
-  follow it.
+  any other base is a `limit` error at the op (`Sea.shadowKey`), as in
+  sea-run. sea-mlir's op contract does not allow it, since the offset of
+  the base is not part of the key.
 - **`sea.select`.** A select of a key or of a keyed, shadow or
   key-indexed memory is refused: sea-mlir's `SelectOp` takes only bit
   vectors, addresses, pointers and structs. (`PureOp.select` still has
@@ -444,10 +449,13 @@ cell width, keyed, shadow), so a `KMem` value does not carry it.
   (`dense<[1, 2, -1]> : tensor<3xi8>`), a splat (`dense<0> :
   tensor<4096xi8>`, expanded) and, beyond 100 elements, the hex form of
   the raw little-endian storage (`dense<"0x0102FF"> : tensor<3xi8>`,
-  `⌈w/8⌉` bytes per element). An attribute of more than 2^24 elements is
-  kept as text and refused, as is one whose list does not have the
-  tensor's shape or whose element is out of range for `iN`
-  (`-2^(N-1)` to `2^N - 1`, as MLIR reads it). The checker and the generator refuse what
+  `⌈w/8⌉` bytes per element). Of an attribute of more than 2^24
+  elements only the shape and the element type are kept
+  (`Attr.denseLarge`), and its fill is `EffOp.fillOver`, the `limit` of a
+  fill of more than 2^20 cells, whatever the data. An attribute whose
+  list does not have the tensor's shape or whose element is out of
+  range for `iN` (`-2^(N-1)` to `2^N - 1`, as MLIR reads it) is kept as
+  text and refused. The checker and the generator refuse what
   sea-mlir's verifier refuses (`fillData`: a rank other than 1, cells of
   another type, no cell, cells that do not fit the index space), and a
   tracked fill of a `KMem`. The core holds the
@@ -576,7 +584,7 @@ known.
 
 ### Boxes
 
-sea-mlir's `sea.box.all` (BoxAll.md at ad732ed) is an `i1` op with one
+sea-mlir's `sea.box.all` (BoxAll.md at 067e18ac) is an `i1` op with one
 region, the conjunction of its body over a box of one or two `i64`
 indices; `SeaBed/Shallow/Box.lean` gives its meaning:
 
@@ -627,15 +635,14 @@ indices; `SeaBed/Shallow/Box.lean` gives its meaning:
   at each index and its integer results; the pointer results of a body
   op are not logged (sea-run's `execBodyOp` does not log them), and the
   box's value is logged at the box after the last index.
-- **sea-run ad732ed differs on `sea.shadow.key` in a body.** sea-run
-  evaluates a body's `sea.shadow.key` of an abstract pointer by
-  `evalPureOp`, which drops the pointer's object (keys `0, 1, ...`
-  instead of `obj * 2^65 + off`); sea-bed keeps the key it has outside a
-  box. `SeaBed/Tests/BoxAll.lean` pins sea-bed's run of such a program.
+- **`sea.shadow.key` in a body** has the key it has outside a box,
+  `obj * 2^65 + off`, and the same refusals, in sea-bed and in sea-run
+  067e18ac (sea-run ad732ed dropped the pointer's object there).
+  `SeaBed/Tests/BoxAll.lean` checks such a program against sea-run.
 
 ### Box sets
 
-sea-mlir's `sea.box.set` (BoxSet.md at ad732ed) takes a memory `M`, an
+sea-mlir's `sea.box.set` (BoxSet.md at 067e18ac) takes a memory `M`, an
 address `p`, an `i64` count `n`, a stride `2^a` (attribute, a power of
 two in `[1, 2^62]`, default 1) and a body of one `i64` argument that
 yields an `iC`; it gives the memory

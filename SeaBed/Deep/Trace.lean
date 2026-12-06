@@ -135,8 +135,8 @@ instance : TraceValue Ptr := ⟨Ptr.seaRunToken⟩
 
 /-- sea-run's number of an object: its index in sea-run's object list,
 0 for null and `i` for the `i`-th object made in the run (`newObject`,
-I:1011-1028 at sea-mlir ad732ed; `sea.shadow.key` reads it into a key,
-I:2629-2645). sea-bed's table
+I:1023-1040 at sea-mlir 067e18ac; `sea.shadow.key` reads it into a key,
+I:2348-2376). sea-bed's table
 lists the objects newest first, in the order sea-run makes them, so the
 number is the count of objects up to and including this one. -/
 def ObjTable.seaRunIndex (t : ObjTable) (id : ObjId) : Option Nat :=

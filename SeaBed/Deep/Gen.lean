@@ -68,7 +68,7 @@ lib/Interp/Interpreter.cpp, `S:` lib/Dialect/Sea/Semantics.cpp):
 than 65535 distinct broken `ptr.index` promise sets arise (I:2181-2187),
 which the embedding ignores. The `inplace` of a memory update is
 dropped too: it only promises that the old memory is dead (sea-mlir
-ad732ed, SeaOps.td), and an update makes a new memory from the old one
+067e18ac, SeaOps.td), and an update makes a new memory from the old one
 either way. sea-run refuses an update without it, since it executes
 memory in place only; sea-bed reads the old version as it was.
 
@@ -311,7 +311,7 @@ def memFormOf (v : String) : GenM (Option MemForm) := do
 /-- The number of cells of a load or store of a value of type `t` from a
 memory of the form `f`: a positive multiple of the cell width, one cell
 on a keyed memory (sea-mlir's `verifyCellValue`,
-lib/Dialect/Sea/SeaOps.cpp:1010-1027 at ad732ed). A pointer value is
+lib/Dialect/Sea/SeaOps.cpp:1010-1027 at 067e18ac). A pointer value is
 refused: `KMem` holds integer cells (`SeaBed.Shallow.KMem`). -/
 def kAccessCells (f : MemForm) (t : Ty) : GenM (Option Nat) := do
   match t with
@@ -357,30 +357,47 @@ def checkLen (name : String) (f : MemForm) (v : String) : GenM Unit := do
   let t ← tyOf v
   if t != f.lenTy then problem s!"{name}: operand %{v} of type {t}, expected {f.lenTy}"
 
-/-- The cells of a `sea.mem.fill` of a memory of type `mt`, each as a
-natural number below `2^c` for `iC` cells, or none with a problem. As
-sea-mlir's verifier (`verifyMemFillData`, lib/Dialect/Sea/SeaOps.cpp at
-ad732ed): a 1-D dense integer attribute (`Attr.dense`) of the memory's
-cell type, at least one cell, and cells that fit the index space (one
-index unit per cell on the layouts sea-bed reads). -/
-def fillData (op : Op) (mt : Ty) : GenM (Option (Array Nat)) := do
-  let some (.dense shape elem vals) := op.attr? "data"
-    | problem s!"{op.name} without data sea-bed reads (a dense integer attribute of at most {maxDenseElems} cells)"
+/-- The data of a `sea.mem.fill` as sea-bed reads it: its cells, or,
+for more than `maxDenseElems` cells (`Attr.denseLarge`), their number
+alone. -/
+inductive FillData where
+  /-- The cells, each a natural number below `2^c`. -/
+  | cells (vals : Array Nat)
+  /-- The number of cells, above `maxDenseElems` (and so above
+  `maxMemOpCells`): the fill stops with `limit` whatever its cells
+  (`Sea.fillOver`). -/
+  | over (n : Nat)
+
+/-- The data of a `sea.mem.fill` of a memory of type `mt`, or none with
+a problem. As sea-mlir's verifier (`verifyMemFillData`,
+lib/Dialect/Sea/SeaOps.cpp at 067e18ac): a 1-D dense integer attribute
+(`Attr.dense`, or `Attr.denseLarge` beyond `maxDenseElems` cells) of the
+memory's cell type, at least one cell, and cells that fit the index
+space (one index unit per cell on the layouts sea-bed reads). -/
+def fillData (op : Op) (mt : Ty) : GenM (Option FillData) := do
+  let (shape, elem, vals) ← match op.attr? "data" with
+    | some (.dense shape elem vals) => pure (shape, elem, some vals)
+    | some (.denseLarge shape elem) => pure (shape, elem, none)
+    | _ =>
+      problem s!"{op.name} without data sea-bed reads (a dense integer attribute)"
       return none
   let .mem idx (.int c) _ := mt | return none  -- the memory operand's problem is reported
   if shape.size != 1 then
     problem s!"{op.name}: data must be a 1-D list of cells, got rank {shape.size}"; return none
   if elem != .int c then
     problem s!"{op.name}: data cells {elem} are not the memory's cells i{c}"; return none
-  if vals.isEmpty then problem s!"{op.name}: data must have at least one cell"; return none
+  let n := shape.foldl (· * ·) 1
+  if n == 0 then problem s!"{op.name}: data must have at least one cell"; return none
   let w := match idx with
     | .ptr w => w
     | .key w => 2 * w + 1
     | _ => 64
-  if vals.size ≥ 2 ^ w then
-    problem s!"{op.name}: data of {vals.size} cells does not fit the {w}-bit index space"
+  if n ≥ 2 ^ w then
+    problem s!"{op.name}: data of {n} cells does not fit the {w}-bit index space"
     return none
-  return some (vals.map fun v => (v % (2 ^ c : Int)).toNat)
+  return some (match vals with
+    | some vals => .cells (vals.map fun v => (v % (2 ^ c : Int)).toNat)
+    | none => .over n)
 
 /-- The cells of a fill as a Lean term, `(cellsOf 8 #[1, 2, 255])`; a
 constant array of two or more cells as `(cellsOf 8 (Array.replicate 128 5))`. -/
@@ -578,11 +595,14 @@ def opStmt (op : Op) : GenM Stmt := do
       (← atOwnCtx op s!"Sea.memhavoc {← siteOf op} {a 0} {a 1} {← asU64 (o 2)}{trackedArg op}")
   | "sea.mem.fill" =>
     let mf ← memFormOf (o 0)
-    let some cells ← fillData op (← tyOf (o 0)) | return .eff ""
-    if let some f := mf then
-      noKTracked op
+    let some data ← fillData op (← tyOf (o 0)) | return .eff ""
+    if mf.isSome then noKTracked op
+    match data, mf with
+    | .over n, _ => return .bind x lty s!"Sea.fillOver {a 0} {n}"
+    | .cells cells, some f =>
       return .bind x lty s!"Sea.kmemFill {a 0} {kaddrLit f (a 1)} {cellsLit f.cell cells}"
-    return .bind x lty s!"Sea.memFill {a 0} {a 1} {cellsLit 8 cells}{trackedArg op}"
+    | .cells cells, none =>
+      return .bind x lty s!"Sea.memFill {a 0} {a 1} {cellsLit 8 cells}{trackedArg op}"
   | "sea.mem.is_modified" =>
     if let some _ ← memFormOf (o 0) then noKTrackedOp name
     return .pure x lty s!"{a 0}.isModified {a 1}"
@@ -1015,14 +1035,14 @@ def yieldInBody : String :=
 
 /-- The sea ops that are not memory-effect free and have no memory
 result, which sea-mlir refuses in a `sea.box.all` body as "an op with
-effects" (`boxBodyRefusal`, lib/Dialect/Sea/SeaOps.cpp at ad732ed). -/
+effects" (`boxBodyRefusal`, lib/Dialect/Sea/SeaOps.cpp at 067e18ac). -/
 def boxEffectOps : List String :=
   ["sea.nondet", "sea.struct.nondet", "sea.assume", "sea.assert", "sea.alloca", "sea.malloc",
    "sea.free", "sea.ptr.nondet", "sea.print", "sea.print.mem", "sea.print.scope", "sea.print.end",
    "sea.tracking_on", "sea.tracking_off"]
 
 /-- Why `op` may not be in the body of a `sea.box.all`, or none: sea-mlir's
-`boxBodyRefusal` (SeaOps.cpp at ad732ed), in its order. `last` says
+`boxBodyRefusal` (SeaOps.cpp at 067e18ac), in its order. `last` says
 whether the op ends the body. A read of a dialect lowered to sea
 (`seaimp.load`), which sea-mlir admits, is an op of another dialect
 here: sea-bed does not read `seaimp`. -/
@@ -1048,7 +1068,7 @@ def boxArray (op : Op) (key : String) : GenM (Array Int) := do
   | _ => problem s!"sea.box.all without an i64 array {key}"; return #[]
 
 /-- Check a `sea.box.all` as sea-mlir's op definition and verifier do
-(`BoxAllOp::verifyRegions`, SeaOps.cpp at ad732ed): one region of one
+(`BoxAllOp::verifyRegions`, SeaOps.cpp at 067e18ac): one region of one
 block; 1 or 2 dimensions, each with a lower bound in `[0, 2^63)`, a step
 in `[1, 2^63)` and an `i64` upper bound; an `i1` result; a body whose
 arguments are one `i64` per dimension, that ends with `sea.yield` of an
@@ -1105,7 +1125,7 @@ def checkBoxAll (op : Op) (decode : Op → GenM Unit) :
 that a pointer result is not logged. sea-run's interpreter logs a
 pointer when the next op of the program starts (`afterValue`), which
 the ops of a box body do not do (`execBodyOp`, lib/Interp/Interpreter.cpp
-at ad732ed); integers are logged where they are defined, also in a
+at 067e18ac); integers are logged where they are defined, also in a
 box body. -/
 def Stmt.tracedBox (loc : String) : Stmt → Stmt
   | .pure x "Ptr" e => .pure x "Ptr" e
@@ -1148,7 +1168,7 @@ def boxStmt (op : Op) (trace : Bool) : GenM Stmt := do
 
 /-- The sea ops that are not memory-effect free and have integer or no
 results, which sea-mlir refuses in a `sea.box.set` body as "an op with
-effects" (`boxSetBodyRefusal`, lib/Dialect/Sea/SeaOps.cpp at ad732ed),
+effects" (`boxSetBodyRefusal`, lib/Dialect/Sea/SeaOps.cpp at 067e18ac),
 and the memory updates and `sea.mem.nondet`, which have effects too
 (`sea.load` is pure in sea-mlir and is refused as a non-integer op). -/
 def boxSetEffectOps : List String :=
@@ -1156,7 +1176,7 @@ def boxSetEffectOps : List String :=
     "sea.mem.fill", "sea.mem.nondet", "sea.mem.reset_modified"]
 
 /-- Why `op` may not be in the body of a `sea.box.set`, or none:
-sea-mlir's `boxSetBodyRefusal` (SeaOps.cpp at ad732ed), in its order:
+sea-mlir's `boxSetBodyRefusal` (SeaOps.cpp at 067e18ac), in its order:
 only pure integer ops (no op of another dialect, control flow or nested
 region, op with effects, op without one result, non-integer operand or
 result, `nsw` / `nuw`). `last` says whether the op ends the body. -/
@@ -1183,7 +1203,7 @@ structure BoxSetShape where
   body : Block
 
 /-- Check a `sea.box.set` as sea-mlir's op definition, its verifier
-(`BoxSetOp::verifyRegions`, SeaOps.cpp at ad732ed) and
+(`BoxSetOp::verifyRegions`, SeaOps.cpp at 067e18ac) and
 `verifyShadowMemories` (ShadowMemory.cpp) do, and refuse what sea-bed
 does not model: one region of one block; operands a memory, an address of
 its index type and an `i64` count, and a result of the memory's type;

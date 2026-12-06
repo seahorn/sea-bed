@@ -9,7 +9,7 @@ import Std.Data.HashSet
 # Which memory values are shadow memories
 
 A shadow memory is a memory version whose Mem-SSA chain starts at
-`sea.mem.const %v shadow` (sea-mlir ad732ed, docs/design/ShadowMemories.md
+`sea.mem.const %v shadow` (sea-mlir 067e18ac, docs/design/ShadowMemories.md
 section 1). Its accesses are no program accesses: no null, bounds or
 liveness check, and offsets that do not wrap (`SeaBed.Shallow.KMem`). A
 shadow memory has the same MLIR type as a data memory, so the role is a

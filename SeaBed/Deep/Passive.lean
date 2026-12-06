@@ -195,6 +195,14 @@ def EffOp.value (op : EffOp) (o : Oracle) (t : ObjTable) (args : List Val) : Val
     let m ← m.getKMem f.cell
     let a ← f.addr p
     return (.kmem f.cell (KTotal.fill m a (cellsOf f.cell data)), t)
+  | .fillOver none _, [m, p] => do
+    let m ← m.getMem
+    let _ ← p.getPtr
+    return (.mem m, t)
+  | .fillOver (some f) _, [m, p] => do
+    let m ← m.getKMem f.cell
+    let _ ← f.addr p
+    return (.kmem f.cell m, t)
   | .boxSet b tracked, m :: p :: n :: caps => do
     let m ← m.getMem
     let p ← p.getPtr
@@ -281,6 +289,14 @@ def EffOp.guard (op : EffOp) (t : ObjTable) (args : List Val) : Except Outcome U
   | .kmemFill f data, [m, p] => do
     let _ ← m.getKMem f.cell
     KGuard.fill t (← f.addr p) (cellsOf f.cell data).size
+  | .fillOver none _, [m, p] => do
+    let _ ← m.getMem
+    let _ ← p.getPtr
+    .error .limit
+  | .fillOver (some f) _, [m, p] => do
+    let _ ← m.getKMem f.cell
+    let _ ← f.addr p
+    .error .limit
   | .boxSet b _, m :: p :: n :: caps => do
     let _ ← m.getMem
     let p ← p.getPtr
@@ -346,6 +362,20 @@ theorem EffOp.eval_eq_guard_kboxSet (f : MemForm) (lg : Nat) (b : SetBody) (args
     dsimp only
     split <;> rename_i heq <;> split at heq <;> simp_all <;> (subst_vars; simp)
 
+/-- A `sea.mem.fill` whose data sea-bed does not read is its check, the
+limit, followed by its value. -/
+theorem EffOp.eval_eq_guard_fillOver (f : Option MemForm) (n : Nat) (args : List Val)
+    (o : Oracle) (t : ObjTable) : (EffOp.fillOver f n).eval args o t =
+      ((EffOp.fillOver f n).guard t args).map fun _ => (EffOp.fillOver f n).value o t args := by
+  unfold EffOp.eval EffOp.denote EffOp.guard EffOp.value
+  rcases f with _ | f <;> rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> try rfl
+  · simp only [bind, ReaderT.bind, StateT.bind, Except.bind, liftE, pure, Except.pure,
+      Except.map, Sea.fillOver]
+    cases a.getMem <;> cases b.getPtr <;> rfl
+  · simp only [bind, ReaderT.bind, StateT.bind, Except.bind, liftE, pure, Except.pure,
+      Except.map, Sea.fillOver]
+    cases a.getKMem f.cell <;> cases f.addr b <;> rfl
+
 /-- An op with an effect is its check followed by its value: where the
 check passes, the op computes the let's value and table; where it fails,
 the op fails with the check's outcome. -/
@@ -354,6 +384,7 @@ theorem EffOp.eval_eq_guard (op : EffOp) (args : List Val) (o : Oracle) (t : Obj
   cases op
   case boxSet b tr => exact EffOp.eval_eq_guard_boxSet b tr args o t
   case kboxSet f lg b => exact EffOp.eval_eq_guard_kboxSet f lg b args o t
+  case fillOver f n => exact EffOp.eval_eq_guard_fillOver f n args o t
   all_goals unfold EffOp.eval EffOp.denote EffOp.guard EffOp.value
   all_goals rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨d, _ | ⟨e, _ | ⟨f, rest⟩⟩⟩⟩⟩⟩
   all_goals

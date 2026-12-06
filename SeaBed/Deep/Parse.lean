@@ -327,8 +327,10 @@ def hexBytes (s : String) : Option (Array Nat) := do
 are a list, one integer (a splat), or MLIR's hex form: a string of the
 raw little-endian storage, `⌈w / 8⌉` bytes per element of `w > 1` bits,
 the bytes of one element for a splat. Fails on any other form (a float,
-a count that does not match the shape, more than `maxDenseElems`
-elements). -/
+a count that does not match the shape). Of more than `maxDenseElems`
+elements, only the shape and the element type are kept
+(`Attr.denseLarge`), the elements checked as far as they were read (a
+list, a splat), and a hex string not decoded. -/
 def denseBody : P Attr := do
   ws
   let c ← peek
@@ -352,7 +354,20 @@ def denseBody : P Attr := do
   let elem ← ty
   expect ">"
   let n := dims.foldl (· * ·) 1
-  if n > maxDenseElems then fail "a dense attribute too large to read"
+  -- as MLIR: an element of `iN` is in `-2^(N-1) .. 2^N - 1`
+  let outOfRange (vs : Array Int) : Bool := match elem with
+    | .int w => vs.any fun v => v < -(2 ^ (w - 1) : Nat) || v ≥ (2 ^ w : Nat)
+    | _ => false
+  if n > maxDenseElems then
+    match list, splat with
+    | some (_, shape), _ => if shape != dims then fail "a dense list that does not match its shape"
+    | _, _ => pure ()
+    let read : Array Int := match list, splat with
+      | some (vs, _), _ => vs
+      | _, some v => #[v]
+      | _, _ => #[]
+    if outOfRange read then fail "an integer constant out of range for its type"
+    return .denseLarge dims elem
   let vals ← match list, splat, hex with
     | some (vs, shape), _, _ =>
       if shape == dims then pure vs else fail "a dense list that does not match its shape"
@@ -368,10 +383,7 @@ def denseBody : P Attr := do
       else if bs.size == n * k then pure ((Array.range n).map elemAt)
       else fail "a dense hex string that does not match its shape"
     | none, none, none => fail "a dense attribute"
-  -- as MLIR: an element of `iN` is in `-2^(N-1) .. 2^N - 1`
-  if let .int w := elem then
-    if vals.any fun v => v < -(2 ^ (w - 1) : Nat) || v ≥ (2 ^ w : Nat) then
-      fail "an integer constant out of range for its type"
+  if outOfRange vals then fail "an integer constant out of range for its type"
   return .dense dims elem vals
 
 /-- An attribute value. Unknown forms are kept as text up to the next `,`

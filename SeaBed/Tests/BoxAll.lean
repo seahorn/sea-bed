@@ -14,7 +14,7 @@ import SeaBed.Deep.CertMultiElab
 # `sea.box.all` in the deep embedding, against the generator and sea-run
 
 Three small programs with `sea.box.all` (sea-mlir's docs/design/BoxAll.md
-at ad732ed), in MLIR's generic form as `sea-opt --mlir-print-op-generic`
+at 067e18ac), in MLIR's generic form as `sea-opt --mlir-print-op-generic`
 prints them: a box of one dimension over a byte memory, two boxes in one
 block (one of two dimensions with lower bounds and steps), and a box in
 a `sea.loop` body over a keyed memory. For each, as in
@@ -31,8 +31,8 @@ a `sea.loop` body over a keyed memory. For each, as in
    copied from `sea-run --missing=zero --trace` on the same text and
    inputs (sea-run prints `"<file>":L:C`, here `L:C`).
 
-Then the cut of a box by the loop fuel, a program on which sea-bed and
-sea-run ad732ed differ (`sea.shadow.key` in a box body), the checker's
+Then the cut of a box by the loop fuel, `sea.shadow.key` in a box body
+(on which sea-run ad732ed differed), the checker's
 refusals (sea-mlir's verifier, and the ops sea-bed does not cover), the
 refusals of the passive printer and the certificates, and the lemmas of
 `SeaBed.Shallow.Box` on small boxes.
@@ -589,17 +589,16 @@ its fuel. -/
 #guard (traceAtFuel 8 zerosCore (oracleOf "0=-1\n")).2.2 == "assume-blocked"
 #guard (traceAtFuel 8 zerosCore (oracleOf "0=-1\n")).1.size == 6 + 8 * 3
 
-/-! ## `sea.shadow.key` in a box body: sea-run ad732ed differs
+/-! ## `sea.shadow.key` in a box body
 
 The body reads a key-indexed shadow memory at `sea.shadow.key %a, %i`,
-the key (object of `%a`, offset `i`), after a store of 1 at offset 3. In
-sea-bed (`Sea.shadowKey`, as outside a box) index 3 reads the 1, so the box
-is false and the assert fails. sea-run ad732ed evaluates a box body op by
-op (`execBodyOp`), and `sea.shadow.key` of an abstract base reaches
-`evalPureOp`, which takes the base's bits and drops its object: the keys
-are `0, 1, ..., 7` (object 0), index 3 reads the unwritten key 3, and the
-run halts. Outside a box sea-run gives the key `1 * 2^65 + 3`, as sea-bed
-does. sea-bed follows sea-mlir's semantics of the op, not this run. -/
+the key (object of `%a`, offset `i`), after a store of 1 at offset 3.
+Index 3 reads the 1, so the box is false and the assert fails: in sea-bed
+(`Sea.shadowKey`, as outside a box) and in sea-run 067e18ac, which keys
+an abstract base by its object in a box body as outside one
+(`execShadowKey`: the key `(obj << 65) | off`, with the same refusals).
+sea-run ad732ed took the base's bits there and dropped its object (the
+keys `0, ..., 7`), and its run halted. -/
 
 def keyText : String := "\"builtin.module\"() ({
   \"sea.program\"() <{sym_name = \"key\"}> ({
@@ -627,11 +626,57 @@ def keyText : String := "\"builtin.module\"() ({
 /-- The core of `keyText`. -/
 def keyCore : Prog := (checked keyText).getD { slots := 0, blocks := #[] }
 
--- sea-run --missing=zero --trace ad732ed: the same values but the keys
--- `14:13 = 0` ... `14:13 = 7`, `15:13 = 0` at index 3, and `status: halted`
-#guard (traceAt keyCore Oracle.zero).2 == ("19:5", "assert-failed")
-#guard ((traceAt keyCore Oracle.zero).1.filter (·.startsWith "14:13 = ")).toList ==
-  (List.range 8).map fun i => s!"14:13 = {2 ^ 65 + i}"
+-- sea-run --missing=zero --trace: assert-failed (`box-all-false: index=(3)`)
+#guard traceAt keyCore Oracle.zero == (#[
+    "3:10 = 8", "4:10 = 0", "5:10 = 1", "6:10 = &stack.3[0]", "8:10 = 3",
+    "9:10 = 36893488147419103235", "12:10 = 0", "13:12 = 0", "14:13 = 36893488147419103232",
+    "15:13 = 0", "16:13 = 1", "12:10 = 1", "13:12 = 1", "14:13 = 36893488147419103233",
+    "15:13 = 0", "16:13 = 1", "12:10 = 2", "13:12 = 2", "14:13 = 36893488147419103234",
+    "15:13 = 0", "16:13 = 1", "12:10 = 3", "13:12 = 3", "14:13 = 36893488147419103235",
+    "15:13 = 1", "16:13 = 0", "12:10 = 4", "13:12 = 4", "14:13 = 36893488147419103236",
+    "15:13 = 0", "16:13 = 1", "12:10 = 5", "13:12 = 5", "14:13 = 36893488147419103237",
+    "15:13 = 0", "16:13 = 1", "12:10 = 6", "13:12 = 6", "14:13 = 36893488147419103238",
+    "15:13 = 0", "16:13 = 1", "12:10 = 7", "13:12 = 7", "14:13 = 36893488147419103239",
+    "15:13 = 0", "16:13 = 1", "11:10 = 0"],
+  "19:5", "assert-failed")
+
+/-- `keyText` with the body's key based at `%a + 1`, not an object
+start: `limit` at the body's `sea.shadow.key` at its first index, in
+sea-bed (`Sea.shadowKey`) and in sea-run 067e18ac, which refuses such a
+base in a box body as outside one. -/
+def offkeyText : String := "\"builtin.module\"() ({
+  \"sea.program\"() <{sym_name = \"offkey\"}> ({
+    %0 = \"sea.const\"() <{value = 8 : i64}> : () -> i64
+    %1 = \"sea.const\"() <{value = 0 : i8}> : () -> i8
+    %2 = \"sea.const\"() <{value = 1 : i8}> : () -> i8
+    %3 = \"sea.alloca\"(%0) <{align = 8 : i64, site = 3 : i64}> : (i64) -> !sea.ptr<64>
+    %4 = \"sea.mem.const\"(%1) <{shadow}> : (i8) -> !sea.mem<!sea.key<64>, i8>
+    %5 = \"sea.const\"() <{value = 3 : i65}> : () -> i65
+    %13 = \"sea.const\"() <{value = 1 : i64}> : () -> i64
+    %14 = \"sea.ptr.add\"(%3, %13) : (!sea.ptr<64>, i64) -> !sea.ptr<64>
+    %6 = \"sea.shadow.key\"(%3, %5) : (!sea.ptr<64>, i65) -> !sea.key<64>
+    %7 = \"sea.store\"(%4, %6, %2) <{inplace}> : (!sea.mem<!sea.key<64>, i8>, !sea.key<64>, i8) -> !sea.mem<!sea.key<64>, i8>
+    %8 = \"sea.box.all\"(%0) <{lowerBounds = array<i64: 0>, steps = array<i64: 1>}> ({
+    ^bb0(%arg0: i64):
+      %9 = \"sea.zext\"(%arg0) : (i64) -> i65
+      %10 = \"sea.shadow.key\"(%14, %9) : (!sea.ptr<64>, i65) -> !sea.key<64>
+      %11 = \"sea.load\"(%7, %10) : (!sea.mem<!sea.key<64>, i8>, !sea.key<64>) -> i8
+      %12 = \"sea.icmp\"(%11, %1) <{predicate = 0 : i64}> : (i8, i8) -> i1
+      \"sea.yield\"(%12) : (i1) -> ()
+    }) : (i64) -> i1
+    \"sea.assert\"(%8) : (i1) -> ()
+    \"sea.halt\"() : () -> ()
+  }) : () -> ()
+}) : () -> ()"
+
+-- sea-run --missing=zero --trace: error (sea.shadow.key: the base is not the
+-- start of an object (offset 1 in stack.3)) at 16:13
+#guard ((checked offkeyText).map (traceAt · Oracle.zero)) == some (#[
+    "3:10 = 8", "4:10 = 0", "5:10 = 1", "6:10 = &stack.3[0]", "8:10 = 3", "9:11 = 1",
+    "10:11 = &stack.3[1]", "11:10 = 36893488147419103235", "14:10 = 0", "15:12 = 0"],
+  "16:13", "error")
+#guard ((checked offkeyText).map fun p => (p.runTrAt 8 Oracle.zero .empty {}).1 matches .error .limit) ==
+  some true
 
 -- The generator imports `KMem` for a program with a keyed memory.
 #guard ((match parsePrograms keyText with
@@ -641,7 +686,7 @@ def keyCore : Prog := (checked keyText).getD { slots := 0, blocks := #[] }
 /-! ## The checker's refusals
 
 What sea-mlir's verifier refuses (`BoxAllOp::verifyRegions`,
-`boxBodyRefusal`, lib/Dialect/Sea/SeaOps.cpp at ad732ed), and the body ops
+`boxBodyRefusal`, lib/Dialect/Sea/SeaOps.cpp at 067e18ac), and the body ops
 sea-bed does not cover. -/
 
 /-- A program with the ops `ops` (indented by 4) after `%0 = 4 : i64` and

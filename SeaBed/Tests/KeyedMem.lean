@@ -15,7 +15,7 @@ docs/Details.md, "Memory"), against the generator and sea-run, in the
 form of `SeaBed.Tests.DeepOps`: for each program its core, the
 generator's defs (`#guard_generated`), `core.denote = bb0` by
 `kernel_rfl`, and the evaluator's traced runs, each copied from `sea-run
---missing=zero --trace` (sea-mlir ad732ed) on the same text and inputs.
+--missing=zero --trace` (sea-mlir 067e18ac) on the same text and inputs.
 The programs: a keyed memory, a shadow memory indexed by pointers, a
 key-indexed shadow memory, the no-wrap rule of shadow offsets, and a
 shadow memory carried by a `sea.loop`.
@@ -774,24 +774,34 @@ def keyHavocText : String := "\"builtin.module\"() ({
 /-! ## Regression programs
 
 Each is also run by sea-run (`--missing=zero --trace`, with the input file
-where one is given): the values it prints are those below. Where sea-bed
-stops on purpose, where sea-run goes on, the run is checked only up to
-there.
+where one is given): the values it prints are those below.
 
 * `havnull`: a `sea.memhavoc` of the null pointer is a no-op on a data
   keyed memory (sea-run's default `--memhavoc-null=noop`), so the run
   reaches the load through the null pointer, which fails (`null`); on a
   shadow memory it is a havoc like any other, and the load after it gives
   the input cell (5).
-* `keywrap`: a store of two cells from the last offset of a key (sea-run
-  carries into the next object's key, sea-bed has no object numbers and
-  stops with `limit`, `keyRoom`).
+* `keywrap`: a store of two cells from the last offset of a key: its
+  second cell would carry out of the key's 65 offset bits, and sea-run
+  067e18ac stops with a `limit` error ("shadow key step: offset ...
+  carries out of the key's 65 offset bits into its base"), as sea-bed
+  does (`keyRoom`). sea-run ad732ed carried into the next object's key.
+* `keysetwrap`: the same for a `sea.memset` through a key: two cells
+  from offset `2^65 - 2` run, three stop with `limit`.
+* `ptrstep`: a pointer-indexed shadow access at offset `2^64 - 1`: its
+  second cell is offset `2^64` of the object, its own cell (it does not
+  wrap to offset 0). sea-run 067e18ac refuses a pointer-indexed step that
+  carries out of the pointer's `w + 1` offset bits ("shadow key step:
+  offset ... carries out of the pointer's W+1 offset bits", `limit`);
+  at `w = 64` no access reaches it (the offset is below `2^64` and an
+  access has fewer than `2^64` cells), and sea-bed refuses other pointer
+  widths (`ptr8`).
 * `oobrange`: a `sea.memset` of four cells from offset 6 of an object of
   size 8 on a data keyed memory: `oob`.
-* `offkey`: a `sea.shadow.key` of a base that is not an object start.
-  sea-run ad732ed ignores the offset of the base and goes on; sea-mlir
-  has decided that the op's contract does not allow it, and sea-bed gives
-  it no meaning: `limit` at the op.
+* `offkey`: a `sea.shadow.key` of a base that is not an object start:
+  `limit` at the op, in sea-bed (`Sea.shadowKey`) and in sea-run 067e18ac
+  ("sea.shadow.key: the base is not the start of an object (offset 4 in
+  stack.0)"). sea-run ad732ed ignored the offset of the base and went on.
 * `loopmix`: a shadow memory and a data memory that meet at the same
   `sea.loop`: refused, as sea-run refuses it (`shadow.mixed-chain`).
 * `spoof`: the layout `shadow` written in an MLIR type, which sea-mlir
@@ -831,6 +841,38 @@ def keywrapText : String := "\"builtin.module\"() ({
     %10 = \"sea.const\"() <{value = -1 : i64}> : () -> i64
     %11 = \"sea.store\"(%8, %6, %10) <{inplace}> : (!sea.mem<!sea.key<64>, i32>, !sea.key<64>, i64) -> !sea.mem<!sea.key<64>, i32>
     %12 = \"sea.load\"(%11, %7) : (!sea.mem<!sea.key<64>, i32>, !sea.key<64>) -> i32
+    \"sea.halt\"() : () -> ()
+  }) : () -> ()
+}) : () -> ()"
+
+def keysetwrapText : String := "\"builtin.module\"() ({
+  \"sea.program\"() <{sym_name = \"keysetwrap\"}> ({
+    %0 = \"sea.const\"() <{value = 8 : i64}> : () -> i64
+    %1 = \"sea.const\"() <{value = -2 : i65}> : () -> i65
+    %2 = \"sea.const\"() <{value = 0 : i8}> : () -> i8
+    %3 = \"sea.const\"() <{value = 2 : i129}> : () -> i129
+    %4 = \"sea.const\"() <{value = 3 : i129}> : () -> i129
+    %5 = \"sea.alloca\"(%0) <{align = 1 : i64, site = 0 : i64}> : (i64) -> !sea.ptr<64>
+    %6 = \"sea.shadow.key\"(%5, %1) : (!sea.ptr<64>, i65) -> !sea.key<64>
+    %7 = \"sea.mem.const\"(%2) <{shadow}> : (i8) -> !sea.mem<!sea.key<64>, i8>
+    %8 = \"sea.memset\"(%7, %6, %2, %3) <{inplace}> : (!sea.mem<!sea.key<64>, i8>, !sea.key<64>, i8, i129) -> !sea.mem<!sea.key<64>, i8>
+    %9 = \"sea.memset\"(%8, %6, %2, %4) <{inplace}> : (!sea.mem<!sea.key<64>, i8>, !sea.key<64>, i8, i129) -> !sea.mem<!sea.key<64>, i8>
+    \"sea.halt\"() : () -> ()
+  }) : () -> ()
+}) : () -> ()"
+
+def ptrstepText : String := "\"builtin.module\"() ({
+  \"sea.program\"() <{sym_name = \"ptrstep\"}> ({
+    %0 = \"sea.const\"() <{value = 8 : i64}> : () -> i64
+    %1 = \"sea.const\"() <{value = -1 : i64}> : () -> i64
+    %2 = \"sea.const\"() <{value = 0 : i8}> : () -> i8
+    %3 = \"sea.const\"() <{value = 258 : i16}> : () -> i16
+    %4 = \"sea.alloca\"(%0) <{align = 1 : i64, site = 0 : i64}> : (i64) -> !sea.ptr<64>
+    %5 = \"sea.ptr.add\"(%4, %1) : (!sea.ptr<64>, i64) -> !sea.ptr<64>
+    %6 = \"sea.mem.const\"(%2) <{shadow}> : (i8) -> !sea.mem<!sea.ptr<64>, i8>
+    %7 = \"sea.store\"(%6, %5, %3) <{inplace}> : (!sea.mem<!sea.ptr<64>, i8>, !sea.ptr<64>, i16) -> !sea.mem<!sea.ptr<64>, i8>
+    %8 = \"sea.load\"(%7, %5) : (!sea.mem<!sea.ptr<64>, i8>, !sea.ptr<64>) -> i16
+    %9 = \"sea.load\"(%7, %4) : (!sea.mem<!sea.ptr<64>, i8>, !sea.ptr<64>) -> i8
     \"sea.halt\"() : () -> ()
   }) : () -> ()
 }) : () -> ()"
@@ -958,21 +1000,37 @@ def havnullOracle : Oracle := oracleOf "2@null+0=5\n"
 #guard endOf havnullText havnullOracle ==
   some (#["3:10 = 2", "4:10 = 3", "5:10 = null", "10:10 = 5"], some (.memError .null))
 
--- sea-run goes on (the store and the load see the next object's cells)
-#guard (endOf keywrapText Oracle.zero).map (·.2) == some (some .limit)
-#guard (endOf keywrapText Oracle.zero).any fun (v, _) =>
-  v == #["3:10 = 8", "4:10 = 36893488147419103231", "5:10 = 0", "6:10 = 7",
+-- sea-run: error (shadow key step: offset 36893488147419103231 + 1 carries
+-- out of the key's 65 offset bits into its base) at 14:11
+#guard endOf keywrapText Oracle.zero ==
+  some (#["3:10 = 8", "4:10 = 36893488147419103231", "5:10 = 0", "6:10 = 7",
     "7:10 = &stack.0[0]", "8:10 = &stack.1[0]", "9:10 = 73786976294838206463",
-    "10:10 = 73786976294838206464", "12:10 = 5", "13:11 = 18446744073709551615"]
+    "10:10 = 73786976294838206464", "12:10 = 5", "13:11 = 18446744073709551615"], some .limit)
+#guard (checked keywrapText).map (traceOf · Oracle.zero |>.2.1) == some "14:11"
+
+-- sea-run: error (shadow key step: offset 36893488147419103230 + 2 carries
+-- out of the key's 65 offset bits into its base) at 12:10
+#guard endOf keysetwrapText Oracle.zero ==
+  some (#["3:10 = 8", "4:10 = 36893488147419103230", "5:10 = 0", "6:10 = 2", "7:10 = 3",
+    "8:10 = &stack.0[0]", "9:10 = 73786976294838206462"], some .limit)
+#guard (checked keysetwrapText).map (traceOf · Oracle.zero |>.2.1) == some "12:10"
+
+-- sea-run: halted (`interp.shadow-outside: 2`)
+#guard (checked ptrstepText).map (traceOf · Oracle.zero) ==
+  some (#["3:10 = 8", "4:10 = 18446744073709551615", "5:10 = 0", "6:10 = 258",
+    "7:10 = &stack.0[0]", "8:10 = &stack.0[-1] oob", "11:10 = 258", "12:10 = 0"],
+    "13:5", "halted")
 
 -- sea-run: error (memory access out of bounds: offset 8 in stack.0 of size 8)
 #guard endOf oobText Oracle.zero ==
   some (#["3:10 = 8", "4:10 = 6", "5:10 = 4", "6:10 = 7", "7:10 = 3", "8:10 = &stack.0[0]", "9:10 = &stack.0[6]"], some (.memError .oob))
 
--- sea-run ad732ed halts here, with the same values and `9:10 = 36893488147419103232`
+-- sea-run: error (sea.shadow.key: the base is not the start of an object
+-- (offset 4 in stack.0)) at 9:10
 #guard endOf offkeyText Oracle.zero ==
   some (#["3:10 = 8", "4:10 = 4", "5:10 = 0", "6:10 = 5", "7:10 = &stack.0[0]",
     "8:10 = &stack.0[4]"], some .limit)
+#guard (checked offkeyText).map (traceOf · Oracle.zero |>.2.1) == some "9:10"
 
 #guard refused loopmixText "shadow.mixed-chain:"
 #guard refused spoofText "the layout `shadow` is sea-bed's mark, not an MLIR layout"

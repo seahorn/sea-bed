@@ -165,7 +165,7 @@ def pureOpE : PureOp → Except String Expr
 def effOpE : EffOp → Except String Expr
   | .kmemNondet .. | .kload .. | .kstore .. | .kmemset _ | .kmemmove _ | .kmemhavoc .. =>
     throw "an access to a keyed, shadow or key-indexed memory (not covered by certificates)"
-  | .memFill .. | .kmemFill .. => throw "sea.mem.fill (not covered by certificates)"
+  | .memFill .. | .kmemFill .. | .fillOver .. => throw "sea.mem.fill (not covered by certificates)"
   | .boxSet .. | .kboxSet .. => throw "sea.box.set (not covered by certificates)"
   | op => .ok (effOpE' op)
 where effOpE' : EffOp → Expr

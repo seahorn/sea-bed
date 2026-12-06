@@ -423,7 +423,7 @@ def effValue (op : EffOp) (args : List Nat) (t : String) : M EffRes := do
   | .kmemNondet .., _ | .kload .., _ | .kstore .., _ | .kmemset .., _ | .kmemmove .., _
   | .kmemhavoc .., _ =>
     fail "a keyed, shadow or key-indexed memory (the passive printer covers byte data memories)"
-  | .memFill .., _ | .kmemFill .., _ =>
+  | .memFill .., _ | .kmemFill .., _ | .fillOver .., _ =>
     fail "sea.mem.fill (the passive printer does not cover it yet)"
   | .boxSet .., _ | .kboxSet .., _ =>
     fail "sea.box.set (the passive printer does not cover it yet)"

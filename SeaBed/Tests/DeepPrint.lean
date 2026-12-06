@@ -12,8 +12,8 @@ import SeaBed.Deep.Gen
 
 `sea.print`, `sea.print.mem`, `sea.print.scope` and `sea.print.end` write
 to sea-mlir's print resource and nothing else: a program with prints
-runs as the program without them (sea-mlir ad732ed; `sea-run --trace`
-prints the same values, status and nondet inputs for both, the prints
+runs as the program without them (sea-mlir 067e18ac; `sea-run --trace`
+prints the same values, status, steps and nondet inputs for both, the prints
 only add lines, and a print never ends a run). The program here has
 every form: a tag line, weak and strong `sea.print` (a weak one of a
 name that is no value), `sea.print.scope` and `.end` (and an unmatched

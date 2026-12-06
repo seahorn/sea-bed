@@ -9,7 +9,7 @@ import SeaBed.Shallow.KMem
 
 `sea.mem.fill %m[%p], dense<[d₀, d₁, …]> : tensor<NxiC>` writes cell `k`
 of the data at `p + k` (sea-mlir's SeaOps.td `Sea_MemFillOp` and
-docs/design/MemFill.md at ad732ed; `I:` lib/Interp/Interpreter.cpp,
+docs/design/MemFill.md at 067e18ac; `I:` lib/Interp/Interpreter.cpp,
 `execMem`). It is a memcpy from constant data, the form of an LLVM global
 initializer, not a memset. The op verifier (`verifyMemFillData`) gives a
 1-D list of at least one cell of the memory's cell type, with `N` cells
@@ -20,12 +20,15 @@ and keyed layouts; word layouts are not modelled, as elsewhere).
 
 With memory errors not deferred (sea-run's default), sea-run consumes the
 memory, marks the object of `p` when the fill is `tracked` (a fill always
-writes, so there is no length-0 exception as for memset), and then, for
-`k = 0 … N-1` in order, computes the key of cell `k` (`cellKey`, which
-checks a data access as a load does: null, liveness, `p.off + k <u size`
-in 64 bits) and writes the cell, plain bits, no pointer piece. The first
-failing cell stops the run. There is no cell limit (`maxMemOpCells` is
-not applied to a fill), so a fill of 4096 cells runs.
+writes, so there is no length-0 exception as for memset), stops with a
+`limit` error when `N` exceeds the cell limit of the other range ops
+(`maxMemOpCells = 2^20`: "fill of N cells exceeds the interpreter
+limit", before any cell is checked), and then, for `k = 0 … N-1` in
+order, computes the key of cell `k` (`cellKey`, which checks a data
+access as a load does: null, liveness, `p.off + k <u size` in 64 bits)
+and writes the cell, plain bits, no pointer piece. The first failing
+cell stops the run. So a fill of `2^20` cells runs, and one of `2^20 + 1`
+cells stops with `limit` even when its cells are out of bounds.
 
 The checks of the `N` cells are one comparison here (`checkRange`): every
 cell lies in one object, so they fail for the same reason, and with
@@ -33,6 +36,10 @@ cell lies in one object, so they fail for the same reason, and with
 (`checkCells_eq_checkRange`, which proves the closed form equal to the
 cell-by-cell checks). The cells written before a failing one are not
 observable and are not modelled.
+
+A fill of more than `maxDenseElems` cells (`SeaBed.Deep.Syntax`) has
+data sea-bed does not read; its verdict is the limit whatever the data,
+so the deep embedding gives it as `Sea.fillOver`, the limit alone.
 
 ## The forms
 
@@ -77,9 +84,12 @@ end Mem
 namespace Guard
 
 /-- `sea.mem.fill` of `n` cells: nothing for `n = 0` (the verifier
-refuses it; sea-run's loop then checks no cell), else the range. -/
+refuses it; sea-run's loop then checks no cell), `limit` above
+`maxMemOpCells` (I:1906-1911), else the range. -/
 def memFill (t : ObjTable) (p : Ptr) (n : Nat) : Except Outcome Unit :=
-  if n = 0 then .ok () else checkRange t p n
+  if n = 0 then .ok ()
+  else if n > maxMemOpCells then .error .limit
+  else checkRange t p n
 
 end Guard
 
@@ -96,9 +106,9 @@ end Total
 namespace Sea
 
 /-- `sea.mem.fill %m[%p], data` on the data byte memory (SeaOps.td
-`Sea_MemFillOp`; I:1856-1866 at ad732ed): the range check of the cells,
-then cell `k` of `data` at `p + k`; with `tracked`, the object of `p` is
-marked. -/
+`Sea_MemFillOp`; I:1903-1919 at 067e18ac): the cell limit, then the
+range check of the cells, then cell `k` of `data` at `p + k`; with
+`tracked`, the object of `p` is marked. -/
 def memFill (m : Mem) (p : Ptr) (data : Array (BitVec 8)) (tracked : Bool := false) :
     Sea Mem :=
   fun _ t => (Guard.memFill t p data.size).map fun _ => (Total.memFill m p data tracked, t)
@@ -122,11 +132,13 @@ end KMem
 
 namespace KGuard
 
-/-- `sea.mem.fill` of `n` cells: nothing for `n = 0`, else the range of
-the access (`range`: a data range in one comparison, nothing for a
-shadow access, `keyRoom` for a key). -/
+/-- `sea.mem.fill` of `n` cells: nothing for `n = 0`, `limit` above
+`maxMemOpCells`, else the range of the access (`range`: a data range in
+one comparison, nothing for a shadow access, `keyRoom` for a key). -/
 def fill (t : ObjTable) (a : KAddr) (n : Nat) : Except Outcome Unit :=
-  if n = 0 then .ok () else range t a n
+  if n = 0 then .ok ()
+  else if n > maxMemOpCells then .error .limit
+  else range t a n
 
 end KGuard
 
@@ -140,10 +152,17 @@ end KTotal
 
 namespace Sea
 
-/-- `sea.mem.fill` of a `KMem` (I:1856-1866): the guard of the access,
+/-- `sea.mem.fill` of a `KMem` (I:1903-1919): the guard of the access,
 then cell `k` of `data` at cell `k` from the address. -/
 def kmemFill (m : KMem c) (a : KAddr) (data : Array (BitVec c)) : Sea (KMem c) :=
   fun _ t => (KGuard.fill t a data.size).map fun _ => (KTotal.fill m a data, t)
+
+/-- `sea.mem.fill` of `n` cells, `n > maxDenseElems`, of a memory `m` of
+any form, whose data sea-bed does not read: sea-run's cell limit stops
+it before any cell is read or checked (I:1906-1911), so it is `limit`
+whatever the data and the address. The deep embedding gives only such
+fills this form; `n` is kept for the reader. -/
+def fillOver (_m : α) (_n : Nat) : Sea α := fun _ _ => .error .limit
 
 end Sea
 

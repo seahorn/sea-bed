@@ -168,7 +168,7 @@ def kmemOps : List Lean.Name :=
 
 /-- The constructors of `sea.mem.fill`, which certificates do not cover
 yet (`SeaBed.Tests.MemFill`). -/
-def fillOps : List Lean.Name := [``EffOp.memFill, ``EffOp.kmemFill]
+def fillOps : List Lean.Name := [``EffOp.memFill, ``EffOp.kmemFill, ``EffOp.fillOver]
 
 /-- The constructors of `sea.box.set`, which certificates do not cover
 yet (`SeaBed.Tests.BoxSet`). -/

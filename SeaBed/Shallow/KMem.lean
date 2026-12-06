@@ -10,34 +10,36 @@ import SeaBed.Shallow.MemOps
 `!sea.mem<!sea.ptr<64>, i8>`, a `Mem`. This module defines the other
 memories of sea-mlir's abstract level that sea-bed reads, as one value
 type `KMem c` of `c`-bit cells, and the accesses to them. It follows
-sea-run at sea-mlir ad732ed (`I:` lib/Interp/Interpreter.cpp, `T:`
+sea-run at sea-mlir 067e18ac (`I:` lib/Interp/Interpreter.cpp, `T:`
 include/sea/Dialect/Sea/SeaTypes.td, `V:` lib/Dialect/Sea/SeaDialect.cpp,
 `D:` docs/design/ShadowMemories.md):
 
 * **keyed memories**, `!sea.mem<!sea.ptr<64>, iC, keyed>`: a `C`-bit
   cell at every byte offset, independent of its neighbours: a store at
-  `p + 1` leaves the cell at `p` as it was (T:118-125). An access is one
+  `p + 1` leaves the cell at `p` as it was (T:111-119). An access is one
   whole cell; memset repeats its byte across the cell; a range op of `n`
   bytes acts on the `n` cells from its start.
 * **shadow memories**: a memory whose Mem-SSA chain starts at
   `sea.mem.const %v shadow` (D section 1). Its accesses are no program
   accesses: no null, bounds or liveness check (`shadowKey`,
-  I:1182-1200). Its cells are keyed by (object, offset) with offsets
+  I:1194-1242). Its cells are keyed by (object, offset) with offsets
   that do not wrap: cell `j` of an access at `p` is offset
   `p.off + j` of `p.obj` computed in 65 bits, a cell of its own past
-  offset 2^64 - 1 (I:1188-1190). A shadow memory may have byte cells
+  offset 2^64 - 1 (I:1215-1232). sea-run refuses a step that carries
+  out of the 65 bits (a `limit` error); no access reaches it, as the
+  offset is below 2^64 and an access has fewer than 2^64 cells (sea-bed
+  reads no other pointer width). A shadow memory may have byte cells
   (`!sea.mem<!sea.ptr<64>, i8>` with a shadow root) or keyed cells.
 * **key-indexed memories**, `!sea.mem<!sea.key<64>, iC[, keyed]>`, the
   pair-keyed shadow memories that sea-lower-shadow makes (D section
   3.1). Their index is a `Key`, the value of `sea.shadow.key %b, %o`:
-  in sea-run the (2 * 64 + 1)-bit integer `(obj << 65) | o` (I:2629-2645),
-  here the pair (object of `b`, `o`). Cell `j` from a key is offset
-  `o + j` of its object; sea-run computes `key + j` in 129 bits, and a
-  carry out of the offset would move to sea-run's next object number.
-  sea-bed's objects have no numbers, so an access that reaches offset
-  2^65 is a `limit` error here (`keyRoom`), where sea-run goes on.
-  No sea-lower-shadow key reaches it (its offsets are zero extensions of
-  64-bit offsets).
+  in sea-run the (2 * 64 + 1)-bit integer `(obj << 65) | o`
+  (`execShadowKey`, I:2348-2376), here the pair (object of `b`, `o`).
+  Cell `j` from a key is offset `o + j` of its object, and an access
+  that reaches offset 2^65 is a `limit` error (`keyRoom`), as in sea-run,
+  which refuses a key step that carries out of the 65 offset bits into
+  the object number (I:1196-1213). No sea-lower-shadow key reaches it
+  (its offsets are zero extensions of 64-bit offsets).
 
 The exact layout of a pointer-indexed data memory is the `Mem` of
 `SeaBed.Shallow.Memory`, unchanged. Word layouts (`aligned`,
@@ -74,17 +76,16 @@ namespace SeaBed
 
 /-- A key of a key-indexed shadow memory, `!sea.key<64>`: the object of
 the base pointer and a 65-bit offset (sea-run's `(obj << 65) | off`,
-I:2643-2644). -/
+I:2372-2374). -/
 structure Key where
   obj : ObjId
   off : BitVec 65
   deriving DecidableEq, Repr
 
 /-- `sea.shadow.key %b, %o : !sea.ptr<64>, i65 -> !sea.key<64>`
-(I:2629-2645): the object of `b` and the offset `o`. The offset of `b`
-is not part of the key: sea-run (ad732ed) reads only `b`'s object. See
-`Sea.shadowKey` for the op, which refuses a `b` that is not an object
-start. -/
+(I:2348-2376): the object of `b` and the offset `o`. The offset of `b`
+is not part of the key: `Sea.shadowKey`, the op, refuses a `b` that is
+not an object start, as sea-run does. -/
 def Key.ofPtr (b : Ptr) (o : BitVec 65) : Key := ⟨b.obj, o⟩
 
 /-- A memory of `c`-bit cells keyed by (object, offset): a keyed, shadow
@@ -94,11 +95,11 @@ structure KMem (c : Nat) where
 
 namespace KMem
 
-/-- `sea.mem.const %v`: every cell holds `v` (`Buffer::fill`, I:1571-1574). -/
+/-- `sea.mem.const %v`: every cell holds `v` (`Buffer::fill`, I:1618-1621). -/
 def const (v : BitVec c) : KMem c := ⟨fun _ _ => v⟩
 
 /-- The `n` cells from offset `x` of object `o`, little-endian: the cell
-at `x` holds the low bits (I:1595-1599; `loadCells`, lib/Dialect/Sea/Semantics.cpp:295). -/
+at `x` holds the low bits (I:1642-1646; `loadCells`, lib/Dialect/Sea/Semantics.cpp:295). -/
 def read (m : KMem c) (o : ObjId) (x : Nat) : (n : Nat) → BitVec (c * n)
   | 0 => 0#0
   | n + 1 => m.read o (x + 1) n ++ m.cell o x
@@ -109,7 +110,7 @@ def inCells (o : ObjId) (x n : Nat) (o' : ObjId) (y : Nat) : Bool :=
   decide (o' = o) && decide (x ≤ y) && decide (y < x + n)
 
 /-- Write the `n` cells of `v` from offset `x` of object `o`: cell
-`x + i` holds bits `c i .. c i + c - 1` of `v` (`cellOf`, I:971-981). -/
+`x + i` holds bits `c i .. c i + c - 1` of `v` (`cellOf`, I:977-987). -/
 def write (m : KMem c) (o : ObjId) (x n : Nat) (v : BitVec (c * n)) : KMem c :=
   ⟨fun o' y => if inCells o x n o' y then v.extractLsb' (c * (y - x)) c else m.cell o' y⟩
 
@@ -162,8 +163,8 @@ def keyRoom (k : Key) (n : Nat) : Except Outcome Unit :=
   if k.off.toNat + n ≤ 2 ^ 65 then .ok () else .error .limit
 
 /-- The checks of an access of `n` cells: a data access checks every
-cell (`key`, I:1202-1229, via `cellKey`, I:1438-1444); a shadow access checks
-nothing (I:1182-1200). -/
+cell (`key`, I:1244-1273, via `cellKey`, I:1482-1488); a shadow access checks
+nothing (I:1194-1242). -/
 def access (t : ObjTable) (a : KAddr) (n : Nat) : Except Outcome Unit :=
   match a with
   | .data p => checkCells t p n
@@ -180,14 +181,14 @@ def range (t : ObjTable) (a : KAddr) (n : Nat) : Except Outcome Unit :=
   | .key k => keyRoom k n
 
 /-- `sea.memset`: nothing for length 0; `limit` above `maxMemOpCells`
-(`rangeCells`, I:1485-1501); then the range. -/
+(`rangeCells`, I:1531-1548); then the range. -/
 def memset (t : ObjTable) (a : KAddr) (len : Nat) : Except Outcome Unit :=
   if len = 0 then .ok ()
   else if len > maxMemOpCells then .error .limit
   else range t a len
 
 /-- `sea.memmove`: nothing for length 0; `limit` above `maxMemOpCells`;
-then the source range, then the destination range (I:1756-1760). -/
+then the source range, then the destination range (I:1803-1807). -/
 def memmove (t : ObjTable) (a b : KAddr) (len : Nat) : Except Outcome Unit :=
   if len = 0 then .ok ()
   else if len > maxMemOpCells then .error .limit
@@ -197,9 +198,9 @@ def memmove (t : ObjTable) (a b : KAddr) (len : Nat) : Except Outcome Unit :=
 
 /-- `sea.memhavoc`: nothing for length 0. A data havoc of the null
 pointer itself is a no-op (sea-run's default `--memhavoc-null=noop`,
-I:1731-1738); a shadow one is not, null is a key like any other there.
+I:1778-1785); a shadow one is not, null is a key like any other there.
 Then `limit` above `maxMemOpCells`, then the first and the last cell of
-a data range (I:1895-1918). -/
+a data range (I:1948-1976). -/
 def memhavoc (t : ObjTable) (a : KAddr) (len : Nat) : Except Outcome Unit :=
   if len = 0 then .ok ()
   else match a with
@@ -242,33 +243,33 @@ namespace Sea
 
 /-- `sea.mem.nondet [site]` of a `c`-bit memory: the cells are the
 oracle's values for the site (sea-run's input `<site>@<obj>+<off>`,
-`Interpreter::read`, I:1514-1544). -/
+`Interpreter::read`, I:1561-1591). -/
 def kmemNondet (c site : Nat) : Sea (KMem c) :=
   fun o t => .ok (⟨o.wcell site c⟩, t)
 
 /-- `sea.load` of `n` cells (an `c n`-bit integer): the access's checks,
-then the cells little-endian (I:1582-1661). -/
+then the cells little-endian (I:1629-1708). -/
 def kload (n : Nat) (m : KMem c) (a : KAddr) : Sea (BitVec (c * n)) :=
   fun _ t => (KGuard.access t a n).map fun _ => (m.read a.obj a.off n, t)
 
 /-- `sea.store` of `n` cells: the access's checks, then the new version
-(I:1846-1854). -/
+(I:1893-1901). -/
 def kstore (n : Nat) (m : KMem c) (a : KAddr) (v : BitVec (c * n)) : Sea (KMem c) :=
   fun _ t => (KGuard.access t a n).map fun _ => (m.write a.obj a.off n v, t)
 
-/-- `sea.memset` of `len` cells to the cell `v` (I:1867-1885). -/
+/-- `sea.memset` of `len` cells to the cell `v` (I:1920-1938). -/
 def kmemset (m : KMem c) (a : KAddr) (v : BitVec c) (len : Nat) : Sea (KMem c) :=
   fun _ t => (KGuard.memset t a len).map fun _ => (KTotal.memset m a v len, t)
 
 /-- `sea.memmove` of `len` cells from `b` in `src` to `a` in `m`: the
 source cells are read first, so overlapping ranges behave as C's
-`memmove` (I:1790-1806, I:1886-1894). The source is the version given. -/
+`memmove` (I:1837-1853, I:1939-1947). The source is the version given. -/
 def kmemmove (m : KMem c) (a : KAddr) (src : KMem c) (b : KAddr) (len : Nat) :
     Sea (KMem c) :=
   fun _ t => (KGuard.memmove t a b len).map fun _ => (KTotal.memmove m a src b len, t)
 
 /-- `sea.memhavoc [site]` of `len` cells: the cells get the oracle's
-values for the site (I:1895-1918). -/
+values for the site (I:1948-1976). -/
 def kmemhavoc (site : Nat) (m : KMem c) (a : KAddr) (len : Nat) : Sea (KMem c) :=
   fun o t => (KGuard.memhavoc t a len).map fun _ => (KTotal.memhavoc (o.wcell site c) m a len, t)
 
@@ -276,8 +277,10 @@ def kmemhavoc (site : Nat) (m : KMem c) (a : KAddr) (len : Nat) : Sea (KMem c) :
 start of its object (offset 0), else a `limit` error. sea-mlir's op
 contract (SeaOps.td) requires the base to be an object start, since the
 key is built from the object alone and the offset of `b` would be lost;
-sea-run ad732ed still ignores that offset, which sea-mlir has decided to
-refuse, and sea-bed gives such a base no meaning. -/
+sea-run refuses such a base with a `limit` error at the op, in a box
+body as outside one (`execShadowKey`, I:2352-2363). Its other refusal
+there, an object number that does not fit the key's base bits, applies
+only to keys of fewer than 32 base bits. -/
 def shadowKey (b : Ptr) (o : BitVec 65) : Sea Key :=
   fun _ t => if b.off = 0 then .ok (Key.ofPtr b o, t) else .error .limit
 
@@ -371,7 +374,7 @@ end KMem
 
 /-- `sea.mem.const %v : !sea.mem<!sea.ptr<64>, i8>` of a data byte
 memory: every byte is `v`, no pointer piece, nothing modified
-(`Buffer::fill`, I:1571-1574). -/
+(`Buffer::fill`, I:1618-1621). -/
 def Mem.const (v : BitVec 8) : Mem := { byte := fun _ _ => v }
 
 end SeaBed

@@ -194,7 +194,14 @@ FLAG_WARNINGS = [
 
 
 # the messages of sea-run's Limit errors (the interpreter stops on a case
-# the semantics leaves open)
+# the semantics leaves open). sea-run 067e18ac sets the kind Limit
+# explicitly at: the cell limits of memset, memmove, memhavoc, mem.fill and
+# box.set ("exceeds the interpreter limit"), box.set's offsets beyond
+# 2^63, sea.shadow.key's refusals (a base that is not an object start, an
+# object with no key, a key or pointer step that carries out of its
+# offset bits) and --max-poison-sets; its other errors that are not memory
+# safety or layout get the kind Limit by default, of which the rest of the
+# list are those sea-bed meets.
 LIMIT_MESSAGES = [
     "exceeds the interpreter limit",
     "pointer cell as an integer",
@@ -203,6 +210,10 @@ LIMIT_MESSAGES = [
     "ptr.from_int",
     "ordered ptr.cmp",
     "offsets beyond 2^63",
+    "sea.shadow.key: the base is not the start of an object",
+    "has no key in",
+    "shadow key step: offset",
+    "distinct sets of broken ptr.index promises",
 ]
 
 
