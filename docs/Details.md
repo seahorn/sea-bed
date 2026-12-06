@@ -556,7 +556,10 @@ with the meaning of `SeaBed/Shallow/Loop.lean`:
 - **Version-indexed memory.** sea-run executes memory in place and stops
   with `interp.loop-input-version` when a memory input of a loop is not
   the current version of its chain; the Lean semantics reads the version
-  it is given. run.py flags such runs.
+  it is given. run.py flags such runs. sea-run also stops at a memory
+  update without `inplace` (it executes memory in place only); run.py
+  counts such a run as `cut`, with `--values` when sea-run's trace is a
+  prefix of Lean's.
 
 Costs. The evaluator runs 400,000 iterations of a three-op loop with its
 trace in 0.55 s. The generated trace program, run by `#eval` in the

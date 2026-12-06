@@ -63,8 +63,9 @@ counted apart, unknown ones are listed, and neither fails the exit code.
 
 A run that sea-run stops at an op it does not execute (a memory update
 without `inplace`: sea-run executes memory in place only, while the op
-means a new memory from the old) is `cut` too, when sea-run's trace is a
-prefix of Lean's.
+means a new memory from the old) is `cut` too: with --values when
+sea-run's trace is a prefix of Lean's (else a length mismatch), without
+--values by sea-run's status alone.
 
 With --values, the comparison is by values, not only by end status: the
 program is generated with `sea-bed-gen --trace`, so that its runs print
