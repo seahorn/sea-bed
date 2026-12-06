@@ -61,6 +61,11 @@ an error, stuck) with no more values than sea-run's is `unknown`: sea-run
 might or might not end so after more steps. Cut and unknown runs are
 counted apart, unknown ones are listed, and neither fails the exit code.
 
+A run that sea-run stops at an op it does not execute (a memory update
+without `inplace`: sea-run executes memory in place only, while the op
+means a new memory from the old) is `cut` too, when sea-run's trace is a
+prefix of Lean's.
+
 With --values, the comparison is by values, not only by end status: the
 program is generated with `sea-bed-gen --trace`, so that its runs print
 every value they compute (SeaBed/Deep/Trace.lean), and sea-run runs with
@@ -198,6 +203,13 @@ LIMIT_MESSAGES = [
 ]
 
 
+# the messages of sea-run's refusals of ops it does not execute (the op has
+# a meaning, the interpreter does not run it); such a run is `cut`
+UNSUPPORTED_MESSAGES = [
+    "memory update without inplace",
+]
+
+
 # the words of each engine: the stage where a program is found unsupported,
 # the stage after it, the stage after the run, the verdicts of a run that
 # times out or fails, and the name of the time column in the summary
@@ -230,7 +242,8 @@ def status_of(text):
     """sea-run's status; an `error` is refined by its kind, read from the
     message (the text output does not print the kind): error:null,
     error:oob, error:free, error:limit for the known limit messages, and
-    error:other for any other stop."""
+    error:other for any other stop; `unsupported` for an op sea-run does
+    not execute (UNSUPPORTED_MESSAGES)."""
     m = re.search(r"^status: (\S+)", text, re.M)
     if not m:
         return None
@@ -247,6 +260,8 @@ def status_of(text):
             return "error:free"
         if any(k in msg for k in LIMIT_MESSAGES):
             return "error:limit"
+        if any(k in msg for k in UNSUPPORTED_MESSAGES):
+            return "unsupported"
         return "error:other"
     return st
 
@@ -312,7 +327,10 @@ def step_verdict(sea_st, lean_st):
     """The verdict of a run by its end statuses: `match` or `mismatch`;
     a run that sea-run cuts at --max-steps is `cut` when Lean's ends by
     its loop fuel (`assume-blocked`), else `unknown` (sea-run might have
-    ended so after more steps, or not)."""
+    ended so after more steps, or not); a run that sea-run stops at an op
+    it does not execute (`unsupported`) is `cut`."""
+    if sea_st == "unsupported":
+        return "cut"
     if sea_st == "step-limit":
         return "cut" if lean_st == "assume-blocked" else "unknown"
     return "match" if sea_st == lean_st else "mismatch"
@@ -330,6 +348,14 @@ def compare_values(sea_vals, sea_at, sea_st, lean):
                     f"{a[0]} = {a[1]}", f"{b[0]} = {b[1]}", i)
     n = min(len(sea_vals), len(lv))
     lst = lean_status(lean["status"], lean["detail"])
+    if sea_st == "unsupported":
+        # sea-run stops at an op it does not execute: its trace must be a
+        # prefix of Lean's, which goes on past the op
+        if len(lv) < len(sea_vals):
+            i = n
+            return ("mismatch", "length", f"#{i}", f"{sea_vals[i][0]} = {sea_vals[i][1]}",
+                    "(end)", n)
+        return ("cut", "", "", "", "", n)
     if sea_st == "step-limit":
         # sea-run's run is cut: its trace must be a prefix of Lean's
         if len(lv) < len(sea_vals):
