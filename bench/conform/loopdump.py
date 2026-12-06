@@ -19,7 +19,7 @@ Its directory holds, per seed n, a program `seed-n.mlir` and inputs
      the corpus against the binary) and sea-run's run with sea-bed's, by
      value trace, end location and status (run.py's compare_values; a
      run that sea-run cuts at --max-steps is `cut` or `unknown`, and one
-     it stops at a memory update without inplace is `cut` or a length
+     it stops at an in-place-only refusal is `cut` or a length
      mismatch, as in run.py).
 
 The `read:` lines are not compared: sea-bed's runs do not log the keys

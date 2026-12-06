@@ -557,7 +557,9 @@ with the meaning of `SeaBed/Shallow/Loop.lean`:
   with `interp.loop-input-version` when a memory input of a loop is not
   the current version of its chain; the Lean semantics reads the version
   it is given. run.py flags such runs. sea-run also stops at a memory
-  update without `inplace` (it executes memory in place only); run.py
+  update without `inplace` and at a second update of one version (it
+  executes memory in place only; `inplace` only licenses reusing the
+  storage, and a broken promise does not change the meaning); run.py
   counts such a run as `cut`, with `--values` when sea-run's trace is a
   prefix of Lean's.
 
