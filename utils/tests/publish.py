@@ -186,20 +186,13 @@ sys.exit(code)
     (repo / "link").symlink_to(secret)
     save()
     run("--check-range", clean, "HEAD", code=1)
-    # Public deletions are safe; tag publication is explicitly outside this tool.
+    # Public deletions are safe.
     zero = "0" * 40
     run(
         "--pre-push",
         "origin",
         "https://github.com/seahorn/sea-bed.git",
         stdin=f"(delete) {zero} refs/heads/old {clean}\n",
-    )
-    run(
-        "--pre-push",
-        "origin",
-        "https://github.com/seahorn/sea-bed.git",
-        stdin=f"refs/tags/test {tip} refs/tags/test {zero}\n",
-        code=2,
     )
     run(
         "--pre-push",
@@ -241,6 +234,28 @@ sys.exit(code)
             code=code,
         )
     git("push", "-q", "public", clean + ":refs/heads/main")
+    # A new tag is allowed on a commit already in public main; its name and,
+    # if annotated, its message are checked. Tags are never moved.
+    def tag_push(name, sha, code, old=zero):
+        run(
+            "--pre-push",
+            "public",
+            "https://github.com/seahorn/sea-bed.git",
+            stdin=f"refs/tags/{name} {sha} refs/tags/{name} {old}\n",
+            code=code,
+        )
+
+    tag_push("v1", clean, 0)
+    tag_push("v1", base, 0)
+    tag_push("v1", tip, 2)
+    tag_push("v1", clean, 2, old=base)
+    tag_push(secret, clean, 1)
+    git("tag", "-a", "-m", "Release v2", "v2", clean)
+    tag_push("v2", git("rev-parse", "v2"), 0)
+    git("tag", "-a", "-m", secret, "v3", clean)
+    tag_push("v3", git("rev-parse", "v3"), 1)
+    git("tag", "-a", "-m", "Release v4", "v4", tip)
+    tag_push("v4", git("rev-parse", "v4"), 2)
     run(
         "--pre-push",
         "public",

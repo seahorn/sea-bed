@@ -215,9 +215,10 @@ to about 3 GB, so `-P 4` needs about 12 GB.
 2. Update the release notes at the top of this file: the version, what
    is in it, and what changed.
 3. After the release notes are merged, a maintainer tags the merged
-   commit of public `main` as `vX.Y.Z`, by hand. `just publish` and the
-   pre-push hook refuse tags, so that no tag is pushed by accident; the
-   tag is a separate, reviewed step.
+   commit of public `main` as `vX.Y.Z`, by hand, and pushes the tag
+   (`git push public vX.Y.Z`). `just publish` never pushes tags; the
+   pre-push hook accepts a new tag only on a commit already in public
+   `main`, so a tag publishes no unreviewed content.
 4. The new tag runs `.github/workflows/docs.yml`, which deploys the
    manual.
 
