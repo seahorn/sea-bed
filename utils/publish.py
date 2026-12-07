@@ -278,6 +278,39 @@ def push_destination(root, remote):
     return urls[0]
 
 
+def public_tag(checker, url, local_sha, remote_ref, remote_sha):
+    """A new tag on a commit already in public main publishes no new content
+    beyond its name and, for an annotated tag, its message; both are checked.
+    """
+    if set(remote_sha) != {"0"}:
+        raise GateError("public tags are not moved; delete and review instead")
+    kind = git(checker.root, "cat-file", "-t", local_sha).decode().strip()
+    if kind not in ("commit", "tag"):
+        raise GateError("public tags must name a commit")
+    target = commit(checker.root, local_sha)
+    base = remote_main(checker.root, url)
+    if set(base) == {"0"}:
+        raise GateError("public tags need a public main")
+    ancestor = subprocess.run(
+        ["git", "--no-replace-objects", "-C", str(checker.root), "merge-base",
+         "--is-ancestor", target, base],
+        capture_output=True,
+        check=False,
+    )
+    if ancestor.returncode == 1:
+        raise GateError("public tags must name a commit already in public main")
+    if ancestor.returncode:
+        raise GateError("git operation failed; inspect repository configuration locally")
+    count = checker.scan_text(local_sha, "TAG_NAME.md", remote_ref)
+    if kind == "tag":
+        body = git(checker.root, "cat-file", "tag", local_sha)
+        count += checker.scan_text(
+            local_sha, "TAG_MESSAGE.md", body.decode("utf-8", "replace")
+        )
+    print(f"publish-check: tag names public commit {target}")
+    return int(count != 0)
+
+
 def hook(checker, remote, url):
     if not public_url(url):
         print("publish-check: non-public remote; skipped")
@@ -294,10 +327,11 @@ def hook(checker, remote, url):
             raise GateError("malformed pre-push object ID")
         if set(local_sha) == {"0"}:  # Deletion publishes no new content.
             continue
+        if remote_ref.startswith("refs/tags/"):
+            result |= public_tag(checker, url, local_sha, remote_ref, remote_sha)
+            continue
         if not remote_ref.startswith("refs/heads/"):
-            raise GateError(
-                "public pushes support branch refs only; tags need a separate release review"
-            )
+            raise GateError("public pushes support branch and tag refs only")
         if set(remote_sha) == {"0"}:
             base = remote_main(checker.root, url)
         else:

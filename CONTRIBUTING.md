@@ -98,9 +98,10 @@ pull requests, where the job checks only the pull request's commits.
    repository.
 
 The pre-push hook applies the same check to any push to the public
-repository, and refuses tags: a release tag is made by a maintainer
-after a separate review (`docs/Release.md`). Hooks are local guards
-against accidents, not enforcement.
+repository. It accepts a new tag only on a commit already in public
+`main`, checks the tag's name and message, and refuses to move a tag; a
+release tag is made by a maintainer (`docs/Release.md`). Hooks are local
+guards against accidents, not enforcement.
 
 ## License
 
