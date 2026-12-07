@@ -1,3 +1,71 @@
+# sea-bed 0.9.0
+
+sea-bed 0.9.0 follows sea-mlir
+[v0.9.0](https://github.com/seahorn/sea-mlir/releases/tag/v0.9.0). From
+this release on, a sea-bed release takes the number of the sea-mlir
+release it follows and has been checked against. It is still a research
+prototype; names, statements and the tools' output may change between
+0.x releases.
+
+## What changed since 0.1.0
+
+- **`sea.loop`.** The shallow embedding has loops (`SeaBed/Shallow/Loop.lean`):
+  an oracle keyed by loop context, a loop cut by a fuel (running out of
+  fuel blocks the run), summaries with their refinement lemmas, and
+  `loopSafe_of_inductive`. The deep embedding reads, checks, denotes and
+  generates `sea.loop`, its summary regions (`inv`, `post j`) and inputs
+  keyed by context, as `sea-run` reads them.
+- **Keyed and shadow memories.** Memories of `w`-bit cells indexed by a
+  pointer, by `!sea.key` or by a pair of keys (`SeaBed/Shallow/KMem.lean`),
+  and `sea.shadow.key`. Shadow roles are inferred as sea-mlir's
+  MemoryRoles infers them (`SeaBed/Deep/Roles.lean`).
+- **`sea.mem.fill`** on byte and keyed memories (`SeaBed/Shallow/MemFill.lean`),
+  with dense data read as MLIR reads it (a list, a splat, hex). A fill of
+  more than 2^20 cells stops with `limit`, as in `sea-run`.
+- **`sea.box.all`** and **`sea.box.set`** (stage 2): claims over an index
+  box and a memory set over a box (`SeaBed/Shallow/Box.lean`,
+  `SeaBed/Shallow/BoxSet.lean`).
+- **Print ops** are no-ops (their output is not compared).
+- **Memory updates without `inplace`** are accepted, with value
+  semantics: `inplace` only lets sea-mlir reuse the storage. `sea-run`
+  executes memory in place only and refuses them; `bench/conform/run.py`
+  counts such runs as cut.
+- **Manual.** The Lean code in the manual is colored like sea-mlir's code
+  blocks.
+
+Not yet covered: `sea.free`, CFG loops (cycles of blocks), word layouts,
+placement, structs, and safety proofs of the large generated programs.
+The passive form and the certificates cover loop-free programs without
+keyed memories, fills or boxes, and refuse the others with a message;
+docs/Details.md lists what each part refuses.
+
+## Which sea-mlir it follows
+
+- The reference semantics is that of `sea-run` in abstract mode at
+  sea-mlir v0.9.0 (commit `23fcb30b`, checked at `f5bd86bf`, which has
+  the same code; its sea-mlir code is that of v0.8.0, commit `067e18ac`,
+  built with LLVM `3ef8b8cd3ba3`),
+  with the deliberate differences listed in docs/Details.md: a load reads
+  the memory version it is given, and a memory update without `inplace`
+  runs.
+- Documentation comments cite sea-mlir's sources by file and line. The
+  parts added for this release cite `067e18ac`; older parts cite the
+  commits they were written against (`e15adaa`, `7883f99`, `fa8f224`).
+- The conformance corpus is the five families of
+  [seahorn/sea-mlir-bench](https://github.com/seahorn/sea-mlir-bench) at
+  commit `1916e53`: vcc (234 programs), stellar (119), firedancer (128),
+  crafted (20) and nki (356), 857 in all. Against `sea-run` v0.9.0, 852
+  agree, values included, and 0 disagree; the other 5 use `seaimp` ops,
+  which sea-bed does not read. The generated engine agrees on the same
+  852 against `sea-run` at `067e18ac`, the same sea-mlir code.
+  The passive form agrees with the evaluator on every compared run.
+- Certificates: the 843 programs of the 0.1.0 corpus certify with the
+  standard axioms only; the 9 programs with `sea.mem.fill` and the 5 with
+  `seaimp` ops are refused with a message.
+
+The building, checks, release and versioning sections below hold for
+this release.
+
 # sea-bed 0.1.0
 
 The first public release of sea-bed: Lean semantics for the `sea` MLIR
@@ -107,11 +175,12 @@ Every pull request and every push to main runs the CI jobs of
 | build | `lake build` (the tests in `SeaBed/Tests` are part of it), the tools, a smoke run of each tool, the unit tests of `bench/conform/reach.py` |
 | docs | the manual builds without unexpected warnings, and `docs/verso/check.py` passes on the rendered site |
 
-### The pre-release gate: the whole corpus certifies
+### The pre-release gate: the corpus certifies
 
 The certificates are tested in CI on small programs only. Before a
-release, every program of the conformance corpus must certify with
-`sea_cert_multi_file`, using the standard axioms only. This gate needs a
+release, every program of the conformance corpus that the certificates
+cover must certify with `sea_cert_multi_file`, using the standard axioms
+only. This gate needs a
 sea-mlir build (`sea-opt`) and a checkout of sea-mlir-bench, so it runs
 locally and not in CI:
 
@@ -126,7 +195,10 @@ ls <sea-mlir-bench>/{vcc,stellar,firedancer,crafted,nki}/*.mlir \
 `sea-opt`, runs its certificate in `sea-bed-elab`, and fails on a program
 that does not certify or whose theorem uses an axiom other than
 `propext`, `Classical.choice` and `Quot.sound`; `xargs` then exits
-non-zero. The gate passes when all 843 programs certify.
+non-zero. The gate passes when every program certifies, except those
+refused with a message for an op the certificates do not cover (for
+0.9.0: the 9 programs with `sea.mem.fill` and the 5 with `seaimp` ops;
+`xargs` then exits 123, and the log names each refusal).
 
 Cost, as measured on the corpus with 4 parallel jobs (`-P 4`): all 843
 programs certify, each with only `propext`, `Classical.choice` and
@@ -138,8 +210,8 @@ to about 3 GB, so `-P 4` needs about 12 GB.
 
 ## Making a release
 
-1. Run the certificate gate above on the commit to release; all 843
-   programs must certify.
+1. Run the certificate gate above on the commit to release; every
+   program must certify or be refused with a message.
 2. Update the release notes at the top of this file: the version, what
    is in it, and what changed.
 3. After the release notes are merged, a maintainer tags the merged
