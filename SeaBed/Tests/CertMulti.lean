@@ -160,7 +160,7 @@ info: SeaBed.Tests.CertMulti.DeadArg.bb1 (o : Oracle) (t : ObjTable) (v0 v2 : Bi
 -- A checked program from its generic form (a join of `condBr` targets
 -- with arguments): the statement is about the builder's `File.A`, whose
 -- value, its lists and blocks unfolded, is the term of the checked program.
-sea_cert_multi_file SeaBed.Tests.CertMulti.File "SeaBed/Tests/cert_join.mlir"
+sea_cert_multi_file SeaBed.Tests.CertMulti.File "./cert_join.mlir"
 
 /--
 info: SeaBed.Tests.CertMulti.File.cert (o : Oracle) (t : ObjTable) :

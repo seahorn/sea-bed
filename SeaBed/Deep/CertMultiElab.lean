@@ -568,7 +568,8 @@ syntax (name := seaCertMultiProg) "sea_cert_multi_prog " ident term : command
 
 @[command_elab seaCertMultiFile] def elabMultiFile : CommandElab := fun stx => do
   let some path := stx[2].isStrLit? | throwUnsupportedSyntax
-  let text ← IO.FS.readFile path
+  let resolved ← Check.resolveFixturePath path
+  let text ← IO.FS.readFile resolved
   match parsePrograms text with
   | .error e => throwError "sea_cert: parse error {e}"
   | .ok ps =>

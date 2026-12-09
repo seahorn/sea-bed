@@ -276,4 +276,20 @@ def checkBuilt (ns : Name) (core : Prog) : CommandElabM Unit := do
   unless v.type == mkConst ``Prog && v.levelParams.isEmpty && unfoldsTo (← getEnv) ns e v.value do
     throwError "sea_cert: {aName}, the program the builder encoded, differs from the checked program"
 
+/-- Resolve a fixture path for file-loading commands (`sea_cert_multi_file`,
+`sea_deep_file`). The base directory is chosen strictly from the literal
+spelling so Lake's cache never depends on whether another file exists:
+- absolute paths stay unchanged;
+- `./` and `../` paths resolve relative to the declaring Lean source file;
+- bare relative paths resolve relative to the working directory. -/
+def resolveFixturePath (path : String) : CommandElabM System.FilePath := do
+  let p : System.FilePath := path
+  if p.isAbsolute then
+    return p
+  if path.startsWith "./" || path.startsWith "../" then
+    let srcFile : System.FilePath := ← getFileName
+    if let some dir := srcFile.parent then
+      return dir / p
+  return p
+
 end SeaBed.Deep.Cert.Check
