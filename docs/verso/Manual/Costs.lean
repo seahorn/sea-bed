@@ -125,8 +125,9 @@ cannot write a pointer constant other than null, and the final check none; the
 checker never produces one (it decodes `sea.ptr.null` as an op).
 
 A certificate equates a deep program with a shallow term. It does not prove
-the program safe. sea-bed has safety proofs for its examples; it has none
-yet for a benchmark-size program.
+the program safe. `SeaBed.Sym` proves safety for small multi-block and loop
+examples (such as 64-bit arithmetic specs); sea-bed has no safety proofs yet for
+a benchmark-size program.
 
 # Commands
 

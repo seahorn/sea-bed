@@ -56,6 +56,12 @@ import SeaBed.Examples.Deep
 import SeaBed.Examples.CountLoop
 import SeaBed.Examples.MemsetLoop
 import SeaBed.Bench.Arith
+import SeaBed.Sym
+import SeaBed.Tests.SymPassive
+import SeaBed.Tests.SymDeep
+import SeaBed.Tests.SymDeepAdapter
+import SeaBed.Tests.SymRegressions
+import SeaBed.Tests.SymExact
 
 /-! # SeaBed
 
@@ -70,4 +76,7 @@ a resolved program with its compiled evaluator (`sea-bed-run`). The passive
 form of a program (`passivize`, proved sound) and its printed text, elaborated
 by a manual elaborator (`sea-bed-elab`), are in `SeaBed/Deep/Passive*.lean`.
 The certificates (`SeaBed/Deep/Cert*.lean`) give a shallow term of a program
-and a kernel-checked proof that it is the program's outcome. -/
+and a kernel-checked proof that it is the program's outcome. `SeaBed/Sym` adds
+direct `Sym` + `Grind` VCGen tactics for both passive certificates and
+deep-embedding programs (with `sea_deep_file`, `sea_deep_text`, and `<ns>.At<b>`
+live-in block adapters). -/

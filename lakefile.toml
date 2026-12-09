@@ -4,8 +4,29 @@
 name = "sea-bed"
 defaultTargets = ["SeaBed"]
 
+[[input_file]]
+name = "sym_deposit_mlir"
+path = "SeaBed/Tests/sym_deposit.mlir"
+text = true
+
+[[input_file]]
+name = "sym_inflation_mlir"
+path = "SeaBed/Tests/sym_inflation.mlir"
+text = true
+
+[[input_file]]
+name = "cert_join_mlir"
+path = "SeaBed/Tests/cert_join.mlir"
+text = true
+
+[[input_file]]
+name = "sym_concat_mlir"
+path = "SeaBed/Tests/sym_concat.mlir"
+text = true
+
 [[lean_lib]]
 name = "SeaBed"
+needs = ["sym_deposit_mlir", "sym_inflation_mlir", "cert_join_mlir", "sym_concat_mlir"]
 
 [[lean_exe]]
 name = "sea-bed-gen"
