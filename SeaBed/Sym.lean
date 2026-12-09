@@ -6,3 +6,4 @@ import SeaBed.Sym.PassiveTactic
 import SeaBed.Sym.DeepLoad
 import SeaBed.Sym.Deep
 import SeaBed.Sym.DeepTactic
+import SeaBed.Sym.Exact
