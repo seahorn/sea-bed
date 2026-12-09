@@ -8,6 +8,7 @@ import Manual.Deep
 import Manual.Dialect
 import Manual.Passive
 import Manual.Cert
+import Manual.Sym
 import Manual.Trust
 import Manual.Costs
 
@@ -29,6 +30,8 @@ shortTitle := "sea-bed"
 {include 1 Manual.Passive}
 
 {include 1 Manual.Cert}
+
+{include 1 Manual.Sym}
 
 {include 1 Manual.Trust}
 

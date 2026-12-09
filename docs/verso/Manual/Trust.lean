@@ -67,6 +67,18 @@ applies the shallow op directly.
   * `sea_cert_file`, `sea_cert_multi_file`
   * a shallow term and the theorem `cert`
   * the parser, the checker, and the final check (its encoder and its comparison), all run as compiled code
+*
+  * `sea_passive_vcgen`
+  * proof of `Sea.Safe` via `safe_of_cert`
+  * nothing beyond the passive certificate route; the kernel checks the symbolic proof
+*
+  * `sea_deep_file`, `sea_deep_vcgen` / `loop`
+  * `A : Prog` and proof of `Sea.Safe`
+  * on file inputs, the parser, the checker, and the deep structure check; the tactic itself is untrusted
+*
+  * `SeaBed.Sym.Exact`
+  * typed `VC` and `SafeAt ↔ vc.eval`
+  * nothing beyond `Prog` and `ProgWF`; kernel checks coverage and exactness
 :::
 
 Three remarks on the table.
@@ -89,10 +101,13 @@ proves that the term is the outcome of the program.
 On the file routes the parser and the checker are trusted because nothing
 in Lean's logic describes the MLIR text. They decide which `Prog` a file
 is: the checker decodes each op name and its attributes into a constructor,
-and a wrong decoding would go unnoticed by any proof. The conformance tests
-are the evidence for the decoding. The checker's type checks need less
-trust. A program that passes them by mistake still has a denotation, in
-which the ill-typed op is `stuck`.
+and a wrong decoding would go unnoticed by any proof. The conformance tests are the evidence for the decoding. For incremental builds where only the MLIR file changes, the file commands (`sea_cert_file`,
+`sea_cert_multi_file`, `sea_deep_file`) re-run only when that MLIR path is declared as a
+Lake `[[input_file]]` in the consuming library's `needs`; otherwise Lake may reuse a cached
+proof built from an older version of the file. Clean builds and edits to the Lean file
+still re-run the command.
+The checker's type checks need less trust. A program that passes them by mistake still
+has a denotation, in which the ill-typed op is `stuck`.
 
 # Axioms
 

@@ -86,13 +86,18 @@ Prog: slots, block indices, decoded ops        SeaBed/Deep/Core.lean
    ├─ passivize (proved sound)                 passive form, printed and
    │                                           elaborated by sea-bed-elab
    │
-   └─ sea_cert_file                            a shallow term bb0 and a theorem
-                                               (P.denote o t).map (·.1) = bb0 o t
+   ├─ sea_cert_file                            a shallow term bb0 and a theorem
+   │                                           (P.denote o t).map (·.1) = bb0 o t
+   │
+   ├─ sea_passive_vcgen                        proves Sea.Safe from sea_cert_multi
+   │
+   └─ sea_deep_file + sea_deep_vcgen / loop    proves Sea.Safe on denote / denoteAt lf
+                                               directly on Prog
 ```
 
 The parser and the checker are ordinary compiled Lean functions. `Prog.denote`
-is defined in Lean's logic and is the meaning of the program; the four
-branches below it are four uses of that meaning.
+is defined in Lean's logic and is the meaning of the program; the branches below
+it are uses of that meaning.
 
 The evaluator runs a program on concrete inputs, so that sea-bed can be tested
 against `sea-run` on benchmark programs. The generator writes a program as
@@ -102,7 +107,9 @@ two do not scale: Lean needs minutes and gigabytes to elaborate a generated
 block of ten thousand ops, and benchmark programs have hundreds of thousands.
 The passive form makes elaboration fast; the certifying compiler also produces
 a theorem, checked by Lean's kernel, that the shallow term it builds is the
-outcome of the deep program.
+outcome of the deep program. `sea_passive_vcgen` and `sea_deep_vcgen` then prove
+`Sea.Safe` properties via symbolic execution over passive certificates or
+directly over `Prog`.
 
 # How to read this manual
 
@@ -111,10 +118,10 @@ monad, the outcomes and the memory model of the shallow embedding, then the
 data types and the denotation of the deep one. The third reads the semantics
 from the side of sea-mlir: which part of the dialect sea-bed covers, the
 definition of each op, and how the definitions are tested against `sea-run`.
-The next two describe how sea-bed handles large programs: the passive form,
-and certificates. A chapter on trust lists, for each path through the picture, what a reader
-must believe. The last chapter gives measured costs, limits and the commands
-to try.
+The next three describe how sea-bed handles large programs and proves them safe:
+the passive form, certificates, and symbolic execution (`SeaBed.Sym`). A
+chapter on trust lists, for each path through the picture, what a reader must
+believe. The last chapter gives measured costs, limits and the commands to try.
 
 The manual explains ideas and shows statements. It does not walk through
 proofs. Signatures, constructor lists and theorem statements in boxes are
@@ -141,6 +148,9 @@ describes; the links open a copy of the file bundled with the manual.
 *
   * Certificates
   * `SeaBed/Deep/Cert`, `CertOps`, `CertElab`, `CertMulti`, `CertMultiElab`, `CertCheck`
+*
+  * Symbolic execution and verification conditions
+  * `SeaBed/Sym/Passive`, `PassiveTactic`, `DeepLoad`, `Deep`, `DeepTactic`, `Exact`
 :::
 
 sea-bed is experimental. Its deep embedding and the programs it generates
