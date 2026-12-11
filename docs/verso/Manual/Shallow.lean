@@ -8,6 +8,7 @@ import SeaBed.Shallow.Blocks
 import SeaBed.Shallow.Ops
 import SeaBed.Shallow.MemOps
 import SeaBed.Shallow.Loop
+import SeaBed.Shallow.LoopWrite
 import SeaBed.Examples.StoreLoad
 import SeaBed.Examples.Join
 import SeaBed.Examples.Diamonds
@@ -34,7 +35,8 @@ Sources:
 [`Ops.lean`](source/SeaBed/Shallow/Ops.lean.html),
 [`MemOps.lean`](source/SeaBed/Shallow/MemOps.lean.html),
 [`Blocks.lean`](source/SeaBed/Shallow/Blocks.lean.html),
-[`Loop.lean`](source/SeaBed/Shallow/Loop.lean.html).
+[`Loop.lean`](source/SeaBed/Shallow/Loop.lean.html),
+[`LoopWrite.lean`](source/SeaBed/Shallow/LoopWrite.lean.html).
 
 # A first program
 
@@ -373,3 +375,191 @@ enclosing loop. `Sea.summary` is the summary without postconditions.
 [`CountLoop.lean`](source/SeaBed/Examples/CountLoop.lean.html) proves a
 counting loop safe through both: with an exit postcondition, the assert
 after the loop follows from the postcondition alone.
+
+# Loops that write memory
+
+A loop that stores to memory changes the memory once per iteration. A proof
+would like to say what the loop does in one step, without unrolling it. The
+theorems of this section do that. The idea of a per-cell invariant and a
+small set of representative cells comes from the local bundles of Wesley,
+Christakis, Navas, Trefler, Wüstholz and Gurfinkel, "Compositional
+Verification of Smart Contracts Through Communication Abstraction", SAS 2021
+([arXiv 2107.08583](https://arxiv.org/abs/2107.08583)). Here the indices are
+arithmetic, there is one loop, and an iteration may write several cells.
+
+Source:
+[`SeaBed/Shallow/LoopWrite.lean`](source/SeaBed/Shallow/LoopWrite.lean.html).
+Its checks are in
+[`SeaBed/Tests/LoopWrite.lean`](source/SeaBed/Tests/LoopWrite.lean.html).
+
+## The counted loop
+
+`Sea.loop` gives its body no iteration index. Iteration `n` runs under the
+context `[.iter n]`, which only the oracle sees. To speak of what iteration
+`i` writes, the theorems use the counted form.
+
+{docstring SeaBed.LoopWrite.counted}
+
+The state is the index and the memory. A loop is the counted loop when its
+body, on each reachable state, does what `counted` does: the other parts of
+the state (the counter, the induction pointers, the exit test) are functions
+of `i`. `loopFrom_sim`
+takes a `sea.loop` to its counted form on that condition, and
+`storeLoop_eq_counted`
+does it for a loop of stores with a 64-bit counter.
+
+## Memory as cells
+
+The theorems are about a view of the memory as cells. For the byte memory
+the view is `memView`: a byte cell holds its bits and
+its pointer piece, and each object has a mark cell for modification
+tracking. A store writes the mark cell of its object too. Two memories with
+the same view are equal.
+
+{docstring SeaBed.LoopWrite.memView_ext}
+
+## Two forms of the effect
+
+There are two ways to say that a writing loop is one write. They need
+different premises, and neither is stronger than the other.
+
+The _disjointness form_ says: the loop ends with the memory that each
+iteration would write if it ran on the initial memory. It needs the
+iterations not to interfere. The _tiling form_ says: the loop ends with a
+`sea.box.set` of a declared value. It needs the iterations to fill adjacent
+tiles with that value.
+
+Use disjointness when the iterations write unrelated cells, for example
+`a[f(i)] := e(i)` with `f` injective, and `e` may read memory that the loop
+does not write. Use tiling when the loop fills one contiguous range with a
+value that depends on the offset only, and you do not want to argue about
+what the body reads.
+
+## The disjointness form
+
+{docstring SeaBed.LoopWrite.loop_effect}
+
+The premises:
+
+ * `Footprint`: iteration `i` writes only the cells
+   `W i`. Without it the effect has no cells to put together.
+ * `Pair`: the footprints of two distinct iterations
+   are disjoint. Without it a later iteration overwrites an earlier one, and
+   the last write is not the write of any run on the initial memory.
+ * `NoReadEarlier`: iteration `i` has the same
+   outcome, and the same values on its footprint, from any memory that
+   agrees with the initial one off the footprints of the iterations
+   before it. Only a read after a write matters. Reading a cell that a later
+   iteration writes is fine, and so is reading the iteration's own footprint.
+   The outcome is included, so an assert or an access check may not depend on
+   an earlier write either.
+ * `KeepsTable`: the body creates no object, so every
+   iteration sees the table the loop started with.
+ * Fuel above the number of iterations: with less, the loop is cut and ends
+   as `blocked`.
+
+The oracle is not restricted. The result has two parts. If some iteration
+fails when run on the initial memory, the loop fails with the outcome of the
+first such iteration. Otherwise the loop ends with the initial table and a
+memory described by `Summary`: on the footprint of
+iteration `j`, what `j` writes from the initial memory, and the initial
+memory elsewhere. That memory is the only one with this description
+(`summary_unique`).
+
+The read premise is needed. Take a loop that copies byte `i` to byte
+`i + 1`. Each iteration writes one cell, and no two write the same one, so
+`Footprint` and `Pair` hold. But iteration `1` reads the cell that iteration
+`0` wrote.
+
+```lean
+def Demo.copyStep (p : Ptr) (i : Nat) (m : Mem) : Sea Mem := do
+  let v ← Sea.load 1 m (p.add (BitVec.ofNat 64 i))
+  Sea.store 1 m (p.add (BitVec.ofNat 64 (i + 1))) v
+```
+
+Run as a loop on a memory whose byte at offset `x` is `x`, it copies byte
+`0` to the right: the first five bytes end as `0, 0, 0, 0, 0`. Run on the
+initial memory, iteration `1` would write `1` at offset `2`, where the loop
+has `0`. So the loop is not its effect from the initial memory. The tests
+check both runs, so `NoReadEarlier` cannot be dropped.
+
+## The tiling form
+
+{docstring SeaBed.LoopWrite.tile_effect}
+
+The loop declares a `value` of each offset. Each continuing iteration changes
+only its tile (`Tile`), keeps every other cell
+(`Frame`), and leaves the tile holding `value`. The
+next tile starts where this one ends, without wrap. The exit passes the
+memory unchanged. Then the exit memory is the initial memory with the cells
+from the start of the first tile set to `value`.
+
+There is no premise on what the body reads. The value is checked on the
+memory the iteration ends with, so a copy loop does not break the theorem: it
+simply does not satisfy `hvalue`, because its value is not a function of the
+offset. There is no `Pair`, because adjacent tiles without wrap are disjoint,
+and no `KeepsTable`. What tiling costs is generality: the value depends on
+the offset alone, and the tiles form one ascending run. The tile each step
+writes must hold no pointer piece, because the value check reads bytes only
+and a set writes plain bits. Pointer pieces elsewhere are allowed.
+
+## A store loop is a `sea.box.set`
+
+{docstring SeaBed.LoopWrite.storeLoop_eq_boxSet}
+
+The loop `for (i = 0; i <u n; ++i) p[i] := g(i)` of byte stores runs as one
+`sea.box.set` of `g`. The cells must be in bounds of a known object, and
+there must be at most `maxMemOpCells` of them: sea-run refuses a larger
+`sea.box.set` with a `limit` error, so a longer loop has no such effect. The
+value `g` is a function of the index alone, because the body of a
+`sea.box.set` is pure integer code. An effect whose values read memory or the
+oracle is still described by `loop_effect`, but not by a `sea.box.set`.
+
+## A `sea.box.all` at chosen cells
+
+A `sea.box.all` assumption says that every cell of a region satisfies a
+property of its own value. A proof rarely needs all of them. It can use the
+assumption at a few cells, the representatives, and the loop theorems above
+say which cells those are.
+
+{docstring SeaBed.LoopWrite.AllCells}
+
+{docstring SeaBed.LoopWrite.Instances}
+
+`boxAll1_pure` shows that a one-dimension `sea.box.all`
+with a pure body is `AllCells`: it holds exactly when the body holds at every
+index of the box.
+
+Instantiation is always sound.
+
+{docstring SeaBed.LoopWrite.allCells_sound}
+
+An obligation proved under the instances holds under the whole assumption.
+This is the direction a proof needs. A proof that fails, though, has not
+shown a real counterexample. The converse is the next theorem.
+
+{docstring SeaBed.LoopWrite.allCells_complete}
+
+A countermodel under the instances is a real countermodel when three things
+hold:
+
+ * Coverage: every cell the obligation reads in the region is an instance.
+ * Satisfiability off the instances: the property is satisfiable at every
+   other cell of the region, so the real memory can be filled in.
+ * Free memory: the memory model can set cells independently, which
+   `mem_byte_free` shows for the bytes of a `Mem`.
+
+The two middle conditions are needed, and the library shows it with small
+counterexamples. `complete_needs_sat`: with an
+unsatisfiable property at a cell that is not an instance, the instances have
+a countermodel, but no memory satisfies the assumption.
+`complete_needs_cover`: if the obligation reads a cell
+of the region that is not an instance, a memory with a bad value there is a
+countermodel under the instances, and there is none under the assumption.
+
+The property is a predicate of one cell. A property that relates different
+cells is not of this form, and instantiation at a few cells cannot stand for
+it. For example, "all cells are pairwise distinct" over more cells than a
+cell has values is unsatisfiable by the pigeonhole principle, while
+every instance at fewer cells is satisfiable. Completeness fails for such a
+property, so it is excluded.
