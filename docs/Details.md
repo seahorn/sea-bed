@@ -152,6 +152,16 @@ memory-safety violations are outcomes, not assumptions.
   instantiated at some cells is sound, and complete when the instances
   cover the cells read and the body is satisfiable elsewhere
   (`LoopWrite.allCells_sound`, `LoopWrite.allCells_complete`).
+- `SeaBed/Shallow/LoopWriteMulti.lean`: loops whose tiles interleave.
+  A loop adds its tiles to the set of cells a memory is painted on,
+  without a disjointness premise (`LoopWrite.painted_loop`); two loops
+  in sequence whose tiles are adjacent in turn end with the memory of
+  one `sea.box.set` over the whole range (`LoopWrite.two_loop_effect`).
+  A ghost check inside one iteration shows that its updates write
+  distinct cells (`LoopWrite.distinct_of_ghost`). Views whose cells can
+  be set freely, for completeness of instantiation: `KMem` cells and
+  entries, and the `w`-byte loads of non-overlapping entries of a byte
+  memory (`LoopWrite.mem_entry_free`).
 - `SeaBed/Shallow/KMem.lean`: the memories other than the byte data
   memory, as one value type `KMem c` of `c`-bit cells keyed by object
   and offset, and their accesses, after sea-run at sea-mlir 067e18ac:
@@ -277,6 +287,12 @@ memory-safety violations are outcomes, not assumptions.
   `LoopWrite.tile_effect`, and a small instance of
   `LoopWrite.allCells_complete`, with every premise discharged; and the
   axioms of the theorems of `SeaBed/Shallow/LoopWrite.lean`.
+- `SeaBed/Tests/LoopWriteMulti.lean`: two loops of `sea.memset`s that
+  write the two halves of each tile, with every premise of
+  `LoopWrite.two_loop_effect` discharged, so every byte of the range is
+  1; their runs, also with the second loop based elsewhere; a pointer
+  piece under a load; the ghost check of distinct writes on disjoint
+  and on overlapping updates; and the axioms.
 - `SeaBed/Tests/KeyedMem.lean`: four programs on keyed, shadow and
   key-indexed memories (a keyed memory with inputs, a shadow memory with
   range ops past the end of an object and through a branch, a
