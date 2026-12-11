@@ -207,6 +207,14 @@ def bytesOf (k : Nat) : Except Outcome (Mem × ObjTable) → Option (List Nat)
 
 /-! ## A common base is needed -/
 
+/-- A tile of base `b + 16` is a tile of base `b` with 16 added to its start. -/
+example (b : Ptr) (lo len : BitVec 64) (o : ObjId) (k : BitVec 64) :
+    Tile (b.add 16) lo len o k ↔ Tile b (16 + lo) len o k := by
+  have h : (b.add 16).off - b.off = 16 := by
+    show b.off + 16 - b.off = 16
+    bv_omega
+  rw [tile_rebase b (b.add 16) lo len rfl, h]
+
 /-- The two loops, the second based at `q`. -/
 def twoLoopsAt (fuel : Nat) (p q : Ptr) (n : BitVec 64) (m0 : Mem) : Sea Mem := do
   let e₁ ← Sea.loop fuel (halfBody p n 0) () (0, m0)
@@ -223,10 +231,26 @@ def twoLoopsAt (fuel : Nat) (p q : Ptr) (n : BitVec 64) (m0 : Mem) : Sea Mem := 
 
 /-! ## Free views -/
 
+/-- `kmem_cell_free` is the `hfree` of `allCells_complete`: over a region of
+one object, with a satisfiable per-entry `P`, a countermodel under the
+instances is a real one. -/
+example (o : ObjId) (φ : KMem 8 → Prop)
+    (hrd : ∀ m m' : KMem 8, True → (∀ c, c = (o, 0) → m.cell c.1 c.2 = m'.cell c.1 c.2) →
+      φ m' → φ m)
+    (m : KMem 8) (hinst : Instances (fun (m : KMem 8) (c : ObjId × Nat) => m.cell c.1 c.2)
+      (fun c => c.1 = o) (fun c => c = (o, 0)) (fun _ v => v = 0) m) (hφ : ¬ φ m) :
+    ∃ m', AllCells (fun (m : KMem 8) (c : ObjId × Nat) => m.cell c.1 c.2) (fun c => c.1 = o)
+      (fun _ v => v = 0) m' ∧ ¬ φ m' :=
+  allCells_complete _ (Region := fun c => c.1 = o) (I := fun c => c = (o, 0))
+    (Rd := fun c => c = (o, 0)) (P := fun _ v => v = 0) (φ := φ) (fun _ _ => True)
+    (fun _ g => (kmem_cell_free (c := 8) g).imp fun _ h => ⟨h, trivial⟩)
+    (fun m m' h => hrd m m' h) (fun _ hc _ => hc) (fun _ _ _ => ⟨0, rfl⟩) m hinst hφ
+
 -- A cell holding a pointer piece has the byte 0, but a load of it stops
 -- with `limit`: the byte view is the load's value only without pieces.
 #guard (m0.writePtr p0 p0).byte obj 0 == 0
 #guard ((Sea.load 1 (m0.writePtr p0 p0) p0).run' Oracle.zero tbl) matches .error .limit
+#guard loadView 1 (m0.writePtr p0 p0) p0 == none
 
 /-- `mem_entry_free` is the `hfree` of `allCells_complete` for the view
 of the `w`-byte loads of `N` entries, keeping the cells outside them. -/
@@ -237,7 +261,7 @@ example (p : Ptr) (w N : Nat) (hw : 0 < w) (hN : w * N ≤ 2 ^ 64) :
         m'.byte o x = m.byte o x ∧ m'.piece o x = m.piece o x) :=
   fun m g => mem_entry_free p w N hw hN m g
 
--- sea-mlir's guard `N ule (2^64 - 1) udiv w` gives the premise.
+-- A guard `N ≤ (2^64 - 1) / w` on 64-bit values gives the premise.
 example (N w : BitVec 64) (h : N ≤ BitVec.allOnes 64 / w) : w.toNat * N.toNat ≤ 2 ^ 64 :=
   entries_of_guard N w h
 

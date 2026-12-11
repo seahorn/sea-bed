@@ -155,8 +155,9 @@ memory-safety violations are outcomes, not assumptions.
 - `SeaBed/Shallow/LoopWriteMulti.lean`: loops whose tiles interleave.
   A loop adds its tiles to the set of cells a memory is painted on,
   without a disjointness premise (`LoopWrite.painted_loop`); two loops
-  in sequence whose tiles are adjacent in turn end with the memory of
-  one `sea.box.set` over the whole range (`LoopWrite.two_loop_effect`).
+  in sequence with the same trip count and one base, whose tiles are
+  adjacent in turn, end with the memory of one untracked `sea.box.set`
+  over the whole range (`LoopWrite.two_loop_effect`).
   A ghost check inside one iteration shows that its updates write
   distinct cells (`LoopWrite.distinct_of_ghost`). Views whose cells can
   be set freely, for completeness of instantiation: `KMem` cells and

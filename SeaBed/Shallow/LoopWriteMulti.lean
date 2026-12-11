@@ -39,8 +39,9 @@ range; `painted_loop` needs no adjacency and no disjointness. More
 loops compose the same way: each adds its tiles to the painted set.
 Both loops are based at the one pointer `b`, a value fixed before the
 first loop. A base `b₂` of the same object is `b` with `b₂.off - b.off`
-added to the tiles (`tile_rebase`), so the statement covers it, and the
-adjacency premise then fails unless the shifted tiles still interleave.
+added to the tiles; `tile_rebase` is what reduces a second base to the
+common one. The adjacency premise then holds only if the shifted tiles
+still interleave.
 
 ## Distinct writes
 
@@ -93,10 +94,12 @@ def Painted (paint : ObjId → BitVec 64 → BitVec 8) (m0 : Mem) (U : ObjId →
     (U o k → m.byte o k = paint o k ∧ m.piece o k = none) ∧
     (¬ U o k → m.byte o k = m0.byte o k ∧ m.piece o k = m0.piece o k)
 
+/-- Nothing is painted in the start memory. -/
 theorem Painted.empty (paint : ObjId → BitVec 64 → BitVec 8) (m0 : Mem) :
     Painted paint m0 (fun _ _ => False) m0 :=
   ⟨rfl, fun _ _ => ⟨False.elim, fun _ => ⟨rfl, rfl⟩⟩⟩
 
+/-- `Painted` depends on the set `U` only up to equivalence. -/
 theorem Painted.congr {paint : ObjId → BitVec 64 → BitVec 8} {m0 m : Mem}
     {U U' : ObjId → BitVec 64 → Prop} (h : Painted paint m0 U m) (hU : ∀ o k, U o k ↔ U' o k) :
     Painted paint m0 U' m :=
@@ -346,7 +349,7 @@ the tile `Tile b (loj r) (lenj r)` and leaving it holding `value` of
 the offset with no pointer piece, both exiting at `rank = T` with the
 memory unchanged, and the tiles interleaved and adjacent for `r < T`
 (`tiles2_union`): the second loop ends with the memory that
-`sea.box.set` writes over the whole range from `lo1 0` to `lo1 T`. No
+an untracked `sea.box.set` writes over the whole range from `lo1 0` to `lo1 T`. No
 disjointness premise: a cell written twice holds `value` either way. -/
 theorem two_loop_effect
     (body₁ : X₁ → S₁ → Sea (LoopStep S₁ E₁)) (x₁ : X₁) (inv₁ : S₁ → Prop) (mem₁ : S₁ → Mem)
@@ -433,7 +436,6 @@ theorem tile_rebase (b b₂ : Ptr) (lo len : BitVec 64) (hobj : b₂.obj = b.obj
   have : k - (b₂.off + lo) = k - (b.off + (b₂.off - b.off + lo)) := by bv_omega
   simp only [Tile, hobj, this]
 
-
 end Two
 
 /-! ## Distinct writes in one iteration -/
@@ -513,7 +515,7 @@ private theorem cell_ghost_memset (D : KMem 8) (p : Ptr) (L : Nat) (o' : ObjId) 
           ⟨of_decide_eq_true h'.1, of_decide_eq_true h'.2.1, of_decide_eq_true h'.2.2⟩)),
         ite_eq_right_of_eq_false _ _ (eq_false hc)]
 
-theorem ghost_aux (site fuel : Nat) (o : Oracle) :
+private theorem ghost_aux (site fuel : Nat) (o : Oracle) :
     ∀ (us prev : List (Ptr × BitVec 64)) (D : KMem 8) (t t' : ObjTable),
       (∀ u ∈ us, u.1.off.toNat + u.2.toNat ≤ 2 ^ 64 ∧ u.2.toNat ≤ fuel) →
       (∀ w ∈ prev, w.1.off.toNat + w.2.toNat ≤ 2 ^ 64) →
@@ -667,7 +669,8 @@ theorem kmem_entry_free {c : Nat} (w x0 : Nat) (m : KMem c)
     have hjc : j / c < w := by
       rw [Nat.div_lt_iff_lt_mul hc]; rwa [Nat.mul_comm] at hj
     have h1 : x0 ≤ x0 + w * i + j / c := by rw [Nat.add_assoc]; exact Nat.le_add_right _ _
-    have h2 : x0 + w * i + j / c - x0 = w * i + j / c := by rw [Nat.add_assoc]; exact Nat.add_sub_cancel_left _ _
+    have h2 : x0 + w * i + j / c - x0 = w * i + j / c := by
+      rw [Nat.add_assoc]; exact Nat.add_sub_cancel_left _ _
     simp only [h1, ↓reduceIte, h2, entry_div w i _ hjc,
       entry_mod w i _ hjc, BitVec.getLsbD_extractLsb', Nat.mod_lt _ hc, decide_true,
       Bool.true_and]
@@ -684,18 +687,21 @@ pointer other than null. -/
 def loadView (w : Nat) (m : Mem) (q : Ptr) : Option (BitVec (8 * w)) :=
   if m.bitsOnly q w then some (m.readBytes q w) else none
 
-theorem run'_load (w : Nat) (m : Mem) (q : Ptr) (o : Oracle) (t : ObjTable)
+/-- A load whose cells pass their check gives `loadView`: the bytes, or `limit`. -/
+theorem load_loadView (w : Nat) (m : Mem) (q : Ptr) (o : Oracle) (t : ObjTable)
     (h : checkCells t q w = .ok ()) :
     (Sea.load w m q).run' o t =
       match loadView w m q with
       | some v => .ok (v, t)
       | none => .error .limit := by
   show (match checkCells t q w with
-    | .ok () => if m.bitsOnly q w then Except.ok (m.readBytes q w, t) else Except.error Outcome.limit
+    | .ok () =>
+      if m.bitsOnly q w then Except.ok (m.readBytes q w, t) else Except.error Outcome.limit
     | .error e => Except.error e : Except Outcome (BitVec (8 * w) × ObjTable)) = _
   rw [h, loadView]
   cases m.bitsOnly q w <;> rfl
 
+/-- A load's check passes at `q` exactly when each of its `n` cells holds bits. -/
 theorem bitsOnly_iff (m : Mem) (q : Ptr) (n : Nat) :
     m.bitsOnly q n = true ↔ ∀ j < n, m.bitsCell (q.add (BitVec.ofNat 64 j)) = true := by
   induction n generalizing q with
@@ -817,6 +823,7 @@ theorem mem_entry_free (p : Ptr) (w N : Nat) (hw : 0 < w) (hN : w * N ≤ 2 ^ 64
       rfl
   · simp only [setEntries, hx, dite_false, and_self]
 
+/-- The guard `N ≤ (2^64 - 1) / w` on 64-bit values gives `w N ≤ 2^64`. -/
 theorem entries_of_guard (N w : BitVec 64) (h : N ≤ BitVec.allOnes 64 / w) :
     w.toNat * N.toNat ≤ 2 ^ 64 := by
   rw [BitVec.le_def, BitVec.toNat_udiv, BitVec.toNat_allOnes] at h
@@ -825,12 +832,10 @@ theorem entries_of_guard (N w : BitVec 64) (h : N ≤ BitVec.allOnes 64 / w) :
   · have := (Nat.le_div_iff_mul_le hw).mp h
     rw [Nat.mul_comm]; omega
 
+/-- Without pointer pieces, a load's view is its bytes. -/
 theorem loadView_of_noPtr (w : Nat) (m : Mem) (h : m.NoPtr) (q : Ptr) :
     loadView w m q = some (m.readBytes q w) := by
-  have : m.bitsOnly q w = true :=
-    (bitsOnly_iff _ _ _).mpr fun j _ => by
-      simp only [Mem.bitsCell, Ptr.add_obj, Ptr.add_off]; rw [h]
-  simp [loadView, this]
+  simp [loadView, Mem.bitsOnly_of_noPtr m q w h]
 
 end Free
 
