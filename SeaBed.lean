@@ -12,6 +12,8 @@ import SeaBed.Shallow.KMem
 import SeaBed.Shallow.MemFill
 import SeaBed.Shallow.Box
 import SeaBed.Shallow.BoxSet
+import SeaBed.Shallow.LoopWrite
+import SeaBed.Shallow.LoopWriteMulti
 import SeaBed.Deep.Syntax
 import SeaBed.Deep.Parse
 import SeaBed.Deep.Regions
@@ -49,6 +51,8 @@ import SeaBed.Tests.Cert
 import SeaBed.Tests.CertMulti
 import SeaBed.Tests.CertOps
 import SeaBed.Tests.Loop
+import SeaBed.Tests.LoopWrite
+import SeaBed.Tests.LoopWriteMulti
 import SeaBed.Examples.StoreLoad
 import SeaBed.Examples.Join
 import SeaBed.Examples.Diamonds

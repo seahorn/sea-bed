@@ -265,6 +265,10 @@ theorem KGuard.boxSet_shadow (t : ObjTable) (p : Ptr) (n : BitVec 64) (a : Nat) 
 
 namespace Mem
 
+/-- A set of no cell is the memory itself. -/
+theorem setRun_zero (m : Mem) (p : Ptr) (f : BitVec 64 → BitVec 8) : m.setRun p 0 f = m := by
+  cases m; simp [setRun, inRange]
+
 theorem byte_setRun (m : Mem) (p : Ptr) (n : Nat) (f : BitVec 64 → BitVec 8) (o : ObjId)
     (x : BitVec 64) : (m.setRun p n f).byte o x =
       if inRange p n o x then f (x - p.off) else m.byte o x := rfl
