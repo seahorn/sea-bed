@@ -9,6 +9,7 @@ import SeaBed.Shallow.Ops
 import SeaBed.Shallow.MemOps
 import SeaBed.Shallow.Loop
 import SeaBed.Shallow.LoopWrite
+import SeaBed.Shallow.LoopWriteMulti
 import SeaBed.Examples.StoreLoad
 import SeaBed.Examples.Join
 import SeaBed.Examples.Diamonds
@@ -563,3 +564,63 @@ it. For example, "all cells are pairwise distinct" over more cells than a
 cell has values is unsatisfiable by the pigeonhole principle, while
 every instance at fewer cells is satisfiable. Completeness fails for such a
 property, so it is excluded.
+
+## Several loops, and distinct writes
+
+Source:
+[`SeaBed/Shallow/LoopWriteMulti.lean`](source/SeaBed/Shallow/LoopWriteMulti.lean.html).
+Its checks are in
+[`SeaBed/Tests/LoopWriteMulti.lean`](source/SeaBed/Tests/LoopWriteMulti.lean.html).
+
+Two loops can fill one range together, each writing half of every tile. Neither
+loop alone is a `sea.box.set`, because its tiles leave gaps. Take two loops in
+sequence with the same trip count and one base, where iteration `r` of each
+loop changes only its own tile and leaves it holding one value function of the
+offset, and the tiles are adjacent in the order `L1(r)`, `L2(r)`, `L1(r + 1)`.
+Then the memory after the second loop is the memory of one untracked
+`sea.box.set` over the whole range.
+
+{docstring SeaBed.LoopWrite.two_loop_effect}
+
+No disjointness is assumed. The proof tracks the set of cells written so far
+(`Painted`), not a written prefix. A cell written twice holds the value either
+way, because the value is one function of the cell, so the set after a loop is
+the union of its tiles, overlaps or not. Adjacency is used only at the end, to
+show that the union of the tiles is one range.
+
+A tile must hold its value with no pointer piece (a premise of the theorem). The loops
+write bits, so the cells they paint have no piece, and the `sea.box.set` they
+are compared with writes none. If a tile could keep a piece, the two memories
+would differ there.
+
+Both loops must be based at one pointer. A base of the same object that
+differs by an offset is the first with that offset added to the tiles
+(`tile_rebase`), which reduces it to the common base. The adjacency premise
+then holds only if the shifted tiles still interleave.
+
+Inside one iteration, a ghost check can show that its updates write distinct
+cells. `distinctGhost` runs, before each update, a `sea.box.all` asserting
+that a shadow memory is unmarked over the update's cells, and then marks them.
+
+{docstring SeaBed.LoopWrite.distinct_of_ghost}
+
+The check has two premises on the updates, and each is needed. No update's
+range may wrap past offset 2^64: the shadow memory keys cells by offsets that
+do not wrap, while the check reads `ptr.add`, which does. The fuel must be at
+least each update's length: a box cut short by its fuel ends the run
+`blocked`, which is not a violation, so a safe program would prove nothing
+about such a run.
+
+To use `allCells_complete` the memory needs a view whose cells can be set
+freely. `kmem_cell_free` does it for the cells of a keyed memory, and
+`kmem_entry_free` for its entries of `w` cells at stride `w`. For a byte
+memory, `mem_entry_free` does it for the `N` entries of `w` bytes at stride
+`w`, when `w N ≤ 2^64`, so the entries do not overlap; `entries_of_guard` gets
+that bound from a guard `N ≤ (2^64 - 1) / w` on 64-bit values.
+
+A byte view is faithful only without pointer pieces. A load of a cell that
+holds a piece of a non-null pointer stops with `limit`, whatever the cell's
+byte is. `loadView` is the view of a load itself, its bytes or none, and
+`load_loadView` relates a load to it. It equals the bytes when the memory has
+no pointer pieces (`loadView_of_noPtr`). Where pieces may exist, the byte view
+of `mem_byte_free` is not what the loads read.
