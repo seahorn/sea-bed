@@ -550,7 +550,7 @@ hold:
  * Free memory: the memory model can set cells independently, which
    `mem_byte_free` shows for the bytes of a `Mem`.
 
-The two middle conditions are needed, and the library shows it with small
+The first two conditions cannot be dropped, and the library shows it with small
 counterexamples. `complete_needs_sat`: with an
 unsatisfiable property at a cell that is not an instance, the instances have
 a countermodel, but no memory satisfies the assumption.
