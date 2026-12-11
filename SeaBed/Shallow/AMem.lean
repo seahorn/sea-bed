@@ -30,13 +30,14 @@ lib/Interp/Interpreter.cpp, `T:` include/sea/Dialect/Sea/SeaTypes.td,
 * No check: no null, bounds or liveness check (`key` returns before the
   pointer checks; `checkRange` passes every non-pointer index,
   I:1276-1279). The `align` and promise checks only warn
-  (`checkAlign`, I:1313-1336; `checkPromise`, I:1453-1480).
+  (`checkAlign`, I:1314-1337; `checkPromise`, I:1453-1480).
 * A load of `n` cells reads cells `a, a + 1, ..., a + n - 1`,
   little-endian (I:1641-1718), and a store writes them (`cellOf`,
   I:976-987; I:1893-1901). In the keyed layout an access is one whole
   cell (`verifyCellValue`, O:1010-1023), whose width is whole bytes
-  (V:52-58). In the exact layout of a byte-addressed index the cell is
-  one byte (V:72-75), and a load of `n` bytes reads the `n` consecutive
+  (V:52-58). In the exact layout of a byte-addressed index (`unit` defaults to 8,
+  T:21-31) the cell is
+  one byte (V:74-76), and a load of `n` bytes reads the `n` consecutive
   bytes from `a`, wrapping past 2^64 - 1.
 * Initial contents: `sea.mem.const %v` fills every cell with `v`
   (`Buffer::fill`, I:1618-1621; I:1575-1576); `sea.mem.nondet [site]`
@@ -56,6 +57,8 @@ address is not read (`SeaBed.Deep.Inputs`); any initial memory is an
 `AMem` all the same. The range ops (`sea.memset`, `sea.memmove`,
 `sea.memhavoc`, `sea.mem.fill`), the provenance of placed address bits
 (`trackProv`, read only by the print ops), addresses stored as cells,
+pointers stored as cells (sea-run fails a load of one as an integer,
+I:1701-1703), `tracked` updates (an error on placed memory, I:1871-1874),
 word-addressed memories and other address widths are not modelled.
 
 ## Free views
@@ -203,8 +206,8 @@ theorem read_write_self (m : AMem c) (a : BitVec 64) (n : Nat) (hn : n ≤ 2 ^ 6
   rw [Nat.mul_comm] at this ⊢
   omega
 
-/-- A write leaves every cell outside its `n` cells unchanged: in a keyed
-memory a store at `a + 1` does not touch the cell at `a`. -/
+/-- A write leaves every cell outside its `n` cells unchanged: a one-byte
+store at `a + 1` does not touch the byte at `a`. -/
 theorem cell_write_of_not_mem (m : AMem c) (a : BitVec 64) (n : Nat) (v : BitVec (c * n))
     (y : BitVec 64) (h : n ≤ (y - a).toNat) : (m.write a n v).cell y = m.cell y := by
   simp only [write, inCells, show ¬ (y - a).toNat < n by omega, decide_false,
@@ -226,18 +229,6 @@ theorem amem_cell_free {c : Nat} (g : BitVec 64 → BitVec c) :
 
 /-- The address of entry `i` of `w` cells from `p`, wrapping. -/
 def entryAddr (p : BitVec 64) (w i : Nat) : BitVec 64 := p + BitVec.ofNat 64 (w * i)
-
-private theorem entry_div (w i r : Nat) (hr : r < w) : (w * i + r) / w = i := by
-  rw [Nat.mul_comm, Nat.add_comm, Nat.add_mul_div_right _ _ (by omega), Nat.div_eq_of_lt hr]
-  omega
-
-private theorem entry_mod (w i r : Nat) (hr : r < w) : (w * i + r) % w = r := by
-  rw [Nat.mul_comm, Nat.add_comm, Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt hr]
-
-private theorem entry_lt (w N i r : Nat) (hi : i < N) (hr : r < w) : w * i + r < w * N := by
-  have : w * (i + 1) ≤ w * N := Nat.mul_le_mul_left _ hi
-  rw [Nat.mul_succ] at this
-  omega
 
 /-- **Entries of an address memory can be set freely.** For `w N ≤
 2^64` (the `N` entries of `w` cells from `p` do not overlap, wrapping

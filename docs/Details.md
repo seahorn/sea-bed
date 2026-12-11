@@ -336,7 +336,7 @@ memory-safety violations are outcomes, not assumptions.
 
 Not yet: `sea.free`, CFG loops (a cycle of blocks) in the deep
 embedding, word layouts (`aligned`, `unaligned`), memories indexed by
-`!sea.ptr<w>` with `w` other than 64 or by `!sea.addr`, pointers in the
+`!sea.ptr<w>` with `w` other than 64 or by `!sea.addr` (in the deep embedding; `AMem` is a shallow model), pointers in the
 cells of a keyed or shadow memory, the inputs of key-indexed memories,
 placement, structs, and proofs of generated programs beyond the
 examples.

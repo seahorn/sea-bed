@@ -172,7 +172,7 @@ The 19 ops of the dialect that sea-bed does not cover are:
 *
   * Placed programs
   * `sea.addr.add`, `sea.addr.diff`, `sea.addr.cmp`, `sea.addr.to_int`, `sea.addr.from_int`, `sea.addr.to_bits`, `sea.addr.from_bits`, `sea.segment`
-  * sea-bed has no `!sea.addr` and does not place objects at addresses
+  * the deep embedding has no `!sea.addr` (a shallow model only: `AMem`) and does not place objects at addresses
 *
   * Structs
   * `sea.struct.create`, `sea.struct.nondet`, `sea.struct.extract`, `sea.struct.insert`
@@ -205,7 +205,7 @@ memory, a hexdump needs `i8`, the operand type classes) are not checked
 by sea-bed: `sea-mlir` rejects such files before any run, and sea-bed
 drops the op.
 
-Types are left out with them: `!sea.addr`, pointers and keys of other
+Types are left out with them: `!sea.addr` (in the deep embedding), pointers and keys of other
 widths, memories with a word layout (`aligned`, `unaligned`) or with other
 indices, pointer-indexed exact memories of cells wider than a byte (which
 `sea-mlir` does not admit either), and structs. The

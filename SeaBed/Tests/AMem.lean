@@ -147,7 +147,8 @@ info: 'SeaBed.AMem.run'_aload_one' depends on axioms: [propext, Quot.sound]
 -/
 #guard_msgs in #print axioms AMem.run'_aload_one
 /--
-info: 'SeaBed.Tests.AMem.entries_complete' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'SeaBed.Tests.AMem.entries_complete' depends on axioms:
+[propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs in #print axioms entries_complete
 
