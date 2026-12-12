@@ -603,8 +603,9 @@ The trip count need not be one number fixed before the loops. A program can
 check at each loop's exit that the iteration number equals a count computed
 from the exit values, and after the second loop that the two counts are
 equal. `two_loop_effect_count` takes the counts as functions of the exits
-(`count₁`, `count₂`), names the first loop's exit `e₁` of the run, and
-concludes the effect under the adjacency of the tiles below `count₁ e₁` and the
+(`count₁`, `count₂`) and is stated for any exit `e₁` at which the first loop
+of the run stops, so a consumer applies it to its own split run. It concludes
+the effect under the adjacency of the tiles below `count₁ e₁` and the
 equality of the counts of this pair of exits, the check after the second loop.
 Counts are numbers; a 64-bit count `trips` is `(trips e).toNat`, and the
 equality of the 64-bit counts gives that of the numbers.

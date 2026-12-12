@@ -13,11 +13,11 @@ value 1: iteration `i` of the first writes `[4i, 4i + 2)`, of the second
 are (`twoLoops_effect`, every premise of `two_loop_effect` discharged),
 so every byte below `4n` is 1 (`twoLoops_bytes`). With trip counts
 read at the exits (`two_loop_effect_count`), loops of their own bounds
-are one range when their exit counters agree (`twoLoopsC_effect`). With the second loop
-based elsewhere the written set has gaps. A pointer piece makes a load
-stop where the byte view reads 0, and `mem_entry_free` is the `hfree`
-of `allCells_complete` for entry loads. The ghost check of `distinct`
-passes on disjoint updates and fails on overlapping ones.
+are one range when their exit counters agree (`twoLoopsC_effect`). With
+the second loop based elsewhere the written set has gaps. A pointer
+piece makes a load stop where the byte view reads 0, and `mem_entry_free`
+is the `hfree` of `allCells_complete` for entry loads. The ghost check of
+`distinct` passes on disjoint updates and fails on overlapping ones.
 -/
 
 namespace SeaBed.Tests.LoopWriteMulti
@@ -265,10 +265,11 @@ discharged on the first loop's actual exit (`loop_exit_post`): there
 theorem twoLoopsC_effect (fuel : Nat) (p : Ptr) (n₁ n₂ : BitVec 64) (m0 : Mem) (o : Oracle)
     (t : ObjTable) (e : BitVec 64 × Mem) (t' : ObjTable) (h4 : 4 * n₁.toNat < 2 ^ 64)
     (h : (twoLoopsC fuel p n₁ n₂ m0).run' o t = .ok (e, t')) :
-    ∃ e₁ t₁, (Sea.loop fuel (halfBodyC p n₁ 0) () (0, m0)).run' o t = .ok (e₁, t₁) ∧
+    ∀ e₁ t₁, (Sea.loop fuel (halfBodyC p n₁ 0) () (0, m0)).run' o t = .ok (e₁, t₁) →
       (e.1 = e₁.1 →
         e.2 = Total.boxSet m0 (p.add (lo 0 0)) (lo 0 e₁.1.toNat - lo 0 0) false
           (fun _ => 1)) := by
+  intro e₁ t₁ h₁ heq
   have hind : ∀ n off v t (s s' : BitVec 64 × Mem) t', s.1 ≤ n →
       (halfBodyC p n off () s).run' v t = .ok (.next s', t') → s'.1 ≤ n := by
     intro n off v t s s' t' _ hb
@@ -286,7 +287,7 @@ theorem twoLoopsC_effect (fuel : Nat) (p : Ptr) (n₁ n₂ : BitVec 64) (m0 : Me
       (halfBodyC p n off () s).run' v t = .ok (.exit e, t') →
         Prod.snd e = s.2 ∧ s.1.toNat = e.1.toNat := fun n off v t s e t' hs hb =>
     (halfC_exit p n off v t s e t' hs hb).imp_right And.left
-  obtain ⟨e₁, t₁, h₁, hc⟩ := two_loop_effect_count (halfBodyC p n₁ 0) ()
+  have hc := two_loop_effect_count (halfBodyC p n₁ 0) ()
     (fun s => s.1 ≤ n₁) Prod.snd Prod.snd (fun s => s.1.toNat) (halfBodyC p n₂ 2) ()
     (fun s => s.1 ≤ n₂) Prod.snd Prod.snd (fun s => s.1.toNat) (fun m => (0, m)) p (lo 0)
     (fun _ => 2) (lo 2) (fun _ => 2) (fun _ => 1) (fun e => e.1.toNat) (fun e => e.1.toNat)
@@ -301,12 +302,12 @@ theorem twoLoopsC_effect (fuel : Nat) (p : Ptr) (n₁ n₂ : BitVec 64) (m0 : Me
     (fun v t s s' t' _ hb => half_within p n₂ 2 v t s s' t' (halfC_next hb))
     (fun v t s s' t' _ hb => half_value p n₂ 2 v t s s' t' (halfC_next hb))
     (fun v t s s' t' _ hb => half_clean p n₂ 2 v t s s' t' (halfC_next hb))
-    (hexit n₂ 2) fuel fuel o t e t' h
-  refine ⟨e₁, t₁, h₁, fun heq => hc ?_ (congrArg BitVec.toNat heq)⟩
+    (hexit n₂ 2) fuel fuel o t e t' h e₁ t₁ h₁
   have he₁ : e₁.1 = n₁ := loop_exit_post (halfBodyC p n₁ 0) () (fun s => s.1 ≤ n₁)
     (fun e => e.1 = n₁) (hind n₁ 0)
     (fun v t s e t' hs hb => (halfC_exit p n₁ 0 v t s e t' hs hb).2.2)
     fuel (0, m0) o t e₁ t₁ (BitVec.le_def.mpr (Nat.zero_le _)) h₁
+  refine hc ?_ (congrArg BitVec.toNat heq)
   intro r hr
   rw [he₁] at hr
   have h2 : (2 : BitVec 64).toNat = 2 := rfl
@@ -323,8 +324,8 @@ def bytesOfC (k : Nat) : Except Outcome ((BitVec 64 × Mem) × ObjTable) → Opt
   | .ok (e, t) => bytesOf k (.ok (e.2, t))
   | .error _ => none
 
--- Equal counts: one range. Counts 3 and 2: the check after the second
--- loop fails, and the last tile is half written.
+-- Equal counts: one range. Counts 3 and 2: the second loop stops early
+-- (a check after it would fail), and the last tile is half written.
 #guard bytesOfC 14 ((twoLoopsC 10 p0 3 3 m0).run' Oracle.zero tbl) =
   some [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0]
 #guard bytesOfC 14 ((twoLoopsC 10 p0 3 2 m0).run' Oracle.zero tbl) =
@@ -411,6 +412,14 @@ info: 'SeaBed.LoopWrite.two_loop_effect' depends on axioms: [propext, Classical.
 info: 'SeaBed.LoopWrite.two_loop_effect_count' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs in #print axioms two_loop_effect_count
+/--
+info: 'SeaBed.LoopWrite.painted_loop_count' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in #print axioms painted_loop_count
+/--
+info: 'SeaBed.LoopWrite.loop_exit_post' does not depend on any axioms
+-/
+#guard_msgs in #print axioms loop_exit_post
 /--
 info: 'SeaBed.Tests.LoopWriteMulti.twoLoopsC_effect' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/

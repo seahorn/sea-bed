@@ -409,18 +409,7 @@ theorem tile_painted (b : Ptr) (lo len : BitVec 64) (value : BitVec 64 → BitVe
   conv => lhs; rw [hk]
   exact hvalue _ hlt
 
-/-- **The effect of two loops with interleaved tiles, with trip counts
-read at the exits.** As `two_loop_effect`, but loop `j` exits at
-`rank = countj e` for the exit `e` it takes, a count that may depend on
-the exit's values. The conclusion names the first loop's exit `e₁` of
-the run: if the tiles are interleaved and adjacent for
-`r < count₁ e₁` and the second loop's count at its exit equals
-`count₁ e₁` (a check after the second loop, on this pair of exits), the
-second loop ends with the memory that an untracked `sea.box.set` writes
-over the range from `lo1 0` to `lo1 (count₁ e₁)`. Counts are numbers; a
-64-bit trip count `trips` is `count e = (trips e).toNat`, and an equality
-of the 64-bit counts gives the one of the numbers. -/
-theorem two_loop_effect_count
+private theorem two_loop_effect_count_aux
     (body₁ : X₁ → S₁ → Sea (LoopStep S₁ E₁)) (x₁ : X₁) (inv₁ : S₁ → Prop) (mem₁ : S₁ → Mem)
     (emem₁ : E₁ → Mem) (rank₁ : S₁ → Nat)
     (body₂ : X₂ → S₂ → Sea (LoopStep S₂ E₂)) (x₂ : X₂) (inv₂ : S₂ → Prop) (mem₂ : S₂ → Mem)
@@ -504,6 +493,72 @@ theorem two_loop_effect_count
       BitVec.toNat_sub_of_le (by simpa [BitVec.le_def] using hle)
     simp [Total.boxSet, Sea.boxSetCells_zero, hsub]
 
+/-- **The effect of two loops with interleaved tiles, with trip counts
+read at the exits.** As `two_loop_effect`, but loop `j` exits at
+`rank = countj e` for the exit `e` it takes, a count that may depend on
+the exit's values. The conclusion is stated for any exit `e₁` and
+time `t₁` at which the first loop of the run stops, so a consumer
+applies it to its own split run: if the tiles are interleaved and
+adjacent for `r < count₁ e₁` and the second loop's count at its exit
+equals `count₁ e₁` (a check after the second loop, on this pair of
+exits), the second loop ends with the memory that an untracked
+`sea.box.set` writes over the range from `lo1 0` to `lo1 (count₁ e₁)`. Counts are numbers; a
+64-bit trip count `trips` is `count e = (trips e).toNat`, and an equality
+of the 64-bit counts gives the one of the numbers. -/
+theorem two_loop_effect_count
+    (body₁ : X₁ → S₁ → Sea (LoopStep S₁ E₁)) (x₁ : X₁) (inv₁ : S₁ → Prop) (mem₁ : S₁ → Mem)
+    (emem₁ : E₁ → Mem) (rank₁ : S₁ → Nat)
+    (body₂ : X₂ → S₂ → Sea (LoopStep S₂ E₂)) (x₂ : X₂) (inv₂ : S₂ → Prop) (mem₂ : S₂ → Mem)
+    (emem₂ : E₂ → Mem) (rank₂ : S₂ → Nat) (init₂ : Mem → S₂)
+    (b : Ptr) (lo1 len1 lo2 len2 : Nat → BitVec 64) (value : BitVec 64 → BitVec 8)
+    (count₁ : E₁ → Nat) (count₂ : E₂ → Nat)
+    (s₀ : S₁) (hinit₁ : inv₁ s₀) (hrank₁0 : rank₁ s₀ = 0)
+    (hinit₂ : ∀ m, inv₂ (init₂ m) ∧ rank₂ (init₂ m) = 0 ∧ mem₂ (init₂ m) = m)
+    (hind₁ : ∀ v t s s' t', inv₁ s → (body₁ x₁ s).run' v t = .ok (.next s', t') → inv₁ s')
+    (hrank₁ : ∀ v t s s' t', inv₁ s → (body₁ x₁ s).run' v t = .ok (.next s', t') →
+      rank₁ s' = rank₁ s + 1)
+    (hwithin₁ : ∀ v t s s' t', inv₁ s → (body₁ x₁ s).run' v t = .ok (.next s', t') →
+      Frame (Tile b (lo1 (rank₁ s)) (len1 (rank₁ s))) (mem₁ s) (mem₁ s'))
+    (hvalue₁ : ∀ v t s s' t', inv₁ s → (body₁ x₁ s).run' v t = .ok (.next s', t') →
+      ∀ k < (len1 (rank₁ s)).toNat,
+        (mem₁ s').byte b.obj (b.off + lo1 (rank₁ s) + BitVec.ofNat 64 k) =
+          value (lo1 (rank₁ s) + BitVec.ofNat 64 k))
+    (hclean₁ : ∀ v t s s' t', inv₁ s → (body₁ x₁ s).run' v t = .ok (.next s', t') →
+      ∀ o k, Tile b (lo1 (rank₁ s)) (len1 (rank₁ s)) o k → (mem₁ s').piece o k = none)
+    (hexit₁ : ∀ v t s e t', inv₁ s → (body₁ x₁ s).run' v t = .ok (.exit e, t') →
+      emem₁ e = mem₁ s ∧ rank₁ s = count₁ e)
+    (hind₂ : ∀ v t s s' t', inv₂ s → (body₂ x₂ s).run' v t = .ok (.next s', t') → inv₂ s')
+    (hrank₂ : ∀ v t s s' t', inv₂ s → (body₂ x₂ s).run' v t = .ok (.next s', t') →
+      rank₂ s' = rank₂ s + 1)
+    (hwithin₂ : ∀ v t s s' t', inv₂ s → (body₂ x₂ s).run' v t = .ok (.next s', t') →
+      Frame (Tile b (lo2 (rank₂ s)) (len2 (rank₂ s))) (mem₂ s) (mem₂ s'))
+    (hvalue₂ : ∀ v t s s' t', inv₂ s → (body₂ x₂ s).run' v t = .ok (.next s', t') →
+      ∀ k < (len2 (rank₂ s)).toNat,
+        (mem₂ s').byte b.obj (b.off + lo2 (rank₂ s) + BitVec.ofNat 64 k) =
+          value (lo2 (rank₂ s) + BitVec.ofNat 64 k))
+    (hclean₂ : ∀ v t s s' t', inv₂ s → (body₂ x₂ s).run' v t = .ok (.next s', t') →
+      ∀ o k, Tile b (lo2 (rank₂ s)) (len2 (rank₂ s)) o k → (mem₂ s').piece o k = none)
+    (hexit₂ : ∀ v t s e t', inv₂ s → (body₂ x₂ s).run' v t = .ok (.exit e, t') →
+      emem₂ e = mem₂ s ∧ rank₂ s = count₂ e)
+    (fuel₁ fuel₂ : Nat) (o : Oracle) (t : ObjTable) (e : E₂) (t' : ObjTable)
+    (h : (do
+        let e₁ ← Sea.loop fuel₁ body₁ x₁ s₀
+        Sea.loop fuel₂ body₂ x₂ (init₂ (emem₁ e₁))).run' o t = .ok (e, t')) :
+    ∀ e₁ t₁, (Sea.loop fuel₁ body₁ x₁ s₀).run' o t = .ok (e₁, t₁) →
+      (∀ r < count₁ e₁, lo2 r = lo1 r + len1 r ∧ (lo1 r).toNat + (len1 r).toNat < 2 ^ 64 ∧
+        lo1 (r + 1) = lo2 r + len2 r ∧ (lo2 r).toNat + (len2 r).toNat < 2 ^ 64) →
+      count₂ e = count₁ e₁ →
+      emem₂ e = Total.boxSet (mem₁ s₀) (b.add (lo1 0)) (lo1 (count₁ e₁) - lo1 0) false
+        (fun j => value (lo1 0 + j)) := by
+  intro e₁ t₁ h₁ hadj hc
+  obtain ⟨e₁', t₁', h₁', hr⟩ := two_loop_effect_count_aux body₁ x₁ inv₁ mem₁ emem₁ rank₁ body₂ x₂
+    inv₂ mem₂ emem₂ rank₂ init₂ b lo1 len1 lo2 len2 value count₁ count₂ s₀ hinit₁ hrank₁0
+    hinit₂ hind₁ hrank₁ hwithin₁ hvalue₁ hclean₁ hexit₁ hind₂ hrank₂ hwithin₂ hvalue₂ hclean₂
+    hexit₂ fuel₁ fuel₂ o t e t' h
+  rw [h₁] at h₁'
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Except.ok.inj h₁')
+  exact hr hadj hc
+
 /-- **The effect of two loops with interleaved tiles.** Two loops in
 sequence, the second started from the first's exit memory, each with
 exact iteration numbers `rank`, iteration `r` of loop `j` changing only
@@ -519,8 +574,7 @@ theorem two_loop_effect
     (emem₁ : E₁ → Mem) (rank₁ : S₁ → Nat)
     (body₂ : X₂ → S₂ → Sea (LoopStep S₂ E₂)) (x₂ : X₂) (inv₂ : S₂ → Prop) (mem₂ : S₂ → Mem)
     (emem₂ : E₂ → Mem) (rank₂ : S₂ → Nat) (init₂ : Mem → S₂)
-    (b : Ptr) (lo1 len1 lo2 len2 : Nat → BitVec 64) (value : BitVec 64 → BitVec 8)
-    (T : Nat)
+    (b : Ptr) (lo1 len1 lo2 len2 : Nat → BitVec 64) (value : BitVec 64 → BitVec 8) (T : Nat)
     (s₀ : S₁) (hinit₁ : inv₁ s₀) (hrank₁0 : rank₁ s₀ = 0)
     (hinit₂ : ∀ m, inv₂ (init₂ m) ∧ rank₂ (init₂ m) = 0 ∧ mem₂ (init₂ m) = m)
     (hind₁ : ∀ v t s s' t', inv₁ s → (body₁ x₁ s).run' v t = .ok (.next s', t') → inv₁ s')
@@ -549,15 +603,16 @@ theorem two_loop_effect
       ∀ o k, Tile b (lo2 (rank₂ s)) (len2 (rank₂ s)) o k → (mem₂ s').piece o k = none)
     (hexit₂ : ∀ v t s e t', inv₂ s → (body₂ x₂ s).run' v t = .ok (.exit e, t') →
       emem₂ e = mem₂ s ∧ rank₂ s = T)
-    (hadj : (∀ r < T, lo2 r = lo1 r + len1 r ∧ (lo1 r).toNat + (len1 r).toNat < 2 ^ 64 ∧
-      lo1 (r + 1) = lo2 r + len2 r ∧ (lo2 r).toNat + (len2 r).toNat < 2 ^ 64))
+    (hadj : ∀ r < T, lo2 r = lo1 r + len1 r ∧ (lo1 r).toNat + (len1 r).toNat < 2 ^ 64 ∧
+      lo1 (r + 1) = lo2 r + len2 r ∧ (lo2 r).toNat + (len2 r).toNat < 2 ^ 64)
     (fuel₁ fuel₂ : Nat) (o : Oracle) (t : ObjTable) (e : E₂) (t' : ObjTable)
     (h : (do
         let e₁ ← Sea.loop fuel₁ body₁ x₁ s₀
         Sea.loop fuel₂ body₂ x₂ (init₂ (emem₁ e₁))).run' o t = .ok (e, t')) :
     emem₂ e = Total.boxSet (mem₁ s₀) (b.add (lo1 0)) (lo1 T - lo1 0) false
       (fun j => value (lo1 0 + j)) := by
-  obtain ⟨_, _, _, hc⟩ := two_loop_effect_count body₁ x₁ inv₁ mem₁ emem₁ rank₁ body₂ x₂ inv₂ mem₂
+  obtain ⟨_, _, _, hc⟩ := two_loop_effect_count_aux body₁ x₁ inv₁ mem₁ emem₁ rank₁ body₂ x₂ inv₂
+    mem₂
     emem₂ rank₂ init₂ b lo1 len1 lo2 len2 value (fun _ => T) (fun _ => T) s₀ hinit₁ hrank₁0
     hinit₂ hind₁ hrank₁ hwithin₁ hvalue₁ hclean₁ hexit₁ hind₂ hrank₂ hwithin₂ hvalue₂ hclean₂
     hexit₂ fuel₁ fuel₂ o t e t' h
