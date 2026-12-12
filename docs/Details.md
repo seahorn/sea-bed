@@ -163,6 +163,15 @@ memory-safety violations are outcomes, not assumptions.
   be set freely, for completeness of instantiation: `KMem` cells and
   entries, and the `w`-byte loads of non-overlapping entries of a byte
   memory (`LoopWrite.mem_entry_free`).
+- `SeaBed/Shallow/AMem.lean`: address-indexed memories
+  (`!sea.mem<!sea.addr<64>, iC, keyed>` and the exact byte memory
+  `!sea.mem<!sea.addr<64>, i8>`) as `AMem c`, a `c`-bit cell at every
+  64-bit address, with their loads and stores after sea-run: no check,
+  addresses wrap modulo 2^64, an exact load of `n` bytes reads the `n`
+  bytes from its address. Their cells and their non-overlapping entries
+  can be set freely (`LoopWrite.amem_cell_free`,
+  `LoopWrite.amem_entry_free`). Not read by the deep embedding, so not
+  checked against sea-run; no range ops and no `sea.mem.nondet`.
 - `SeaBed/Shallow/KMem.lean`: the memories other than the byte data
   memory, as one value type `KMem c` of `c`-bit cells keyed by object
   and offset, and their accesses, after sea-run at sea-mlir 067e18ac:
@@ -294,6 +303,10 @@ memory-safety violations are outcomes, not assumptions.
   1; their runs, also with the second loop based elsewhere; a pointer
   piece under a load; the ghost check of distinct writes on disjoint
   and on overlapping updates; and the axioms.
+- `SeaBed/Tests/AMem.lean`: runs of the loads and stores of address
+  memories, a store that wraps past the last address, the free lemmas
+  as the `hfree` of `LoopWrite.allCells_complete` for cells, bytes and
+  wrapping entries, and the axioms.
 - `SeaBed/Tests/KeyedMem.lean`: four programs on keyed, shadow and
   key-indexed memories (a keyed memory with inputs, a shadow memory with
   range ops past the end of an object and through a branch, a
@@ -323,7 +336,7 @@ memory-safety violations are outcomes, not assumptions.
 
 Not yet: `sea.free`, CFG loops (a cycle of blocks) in the deep
 embedding, word layouts (`aligned`, `unaligned`), memories indexed by
-`!sea.ptr<w>` with `w` other than 64 or by `!sea.addr`, pointers in the
+`!sea.ptr<w>` with `w` other than 64 or by `!sea.addr` (in the deep embedding; `AMem` is a shallow model), pointers in the
 cells of a keyed or shadow memory, the inputs of key-indexed memories,
 placement, structs, and proofs of generated programs beyond the
 examples.

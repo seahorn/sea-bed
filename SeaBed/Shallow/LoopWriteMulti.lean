@@ -644,11 +644,13 @@ theorem kmem_cell_free {c : Nat} (g : ObjId × Nat → BitVec c) :
     ∃ m' : KMem c, ∀ a, m'.cell a.1 a.2 = g a :=
   ⟨⟨fun o y => g (o, y)⟩, fun _ => rfl⟩
 
-private theorem entry_div (w i r : Nat) (hr : r < w) : (w * i + r) / w = i := by
+/-- Division of an entry index: `(w i + r) / w = i` for `r < w`. -/
+theorem entry_div (w i r : Nat) (hr : r < w) : (w * i + r) / w = i := by
   rw [Nat.mul_comm, Nat.add_comm, Nat.add_mul_div_right _ _ (by omega), Nat.div_eq_of_lt hr]
   omega
 
-private theorem entry_mod (w i r : Nat) (hr : r < w) : (w * i + r) % w = r := by
+/-- Remainder of an entry offset: `(w i + r) % w = r` for `r < w`. -/
+theorem entry_mod (w i r : Nat) (hr : r < w) : (w * i + r) % w = r := by
   rw [Nat.mul_comm, Nat.add_comm, Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt hr]
 
 /-- The entries of `w` cells of a `KMem`, entry `(o, i)` at offset
@@ -725,7 +727,8 @@ private theorem entry_off (a : BitVec 64) (x y : Nat) (h : x + y < 2 ^ 64) :
     bv_omega
   rw [this, ← BitVec.ofNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt h]
 
-private theorem entry_lt (w N i r : Nat) (hi : i < N) (hr : r < w) : w * i + r < w * N := by
+/-- Cell `r` of entry `i < N` is below `w N`. -/
+theorem entry_lt (w N i r : Nat) (hi : i < N) (hr : r < w) : w * i + r < w * N := by
   have : w * (i + 1) ≤ w * N := Nat.mul_le_mul_left _ hi
   rw [Nat.mul_succ] at this
   omega

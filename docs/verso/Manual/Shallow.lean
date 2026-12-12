@@ -10,6 +10,7 @@ import SeaBed.Shallow.MemOps
 import SeaBed.Shallow.Loop
 import SeaBed.Shallow.LoopWrite
 import SeaBed.Shallow.LoopWriteMulti
+import SeaBed.Shallow.AMem
 import SeaBed.Examples.StoreLoad
 import SeaBed.Examples.Join
 import SeaBed.Examples.Diamonds
@@ -624,3 +625,17 @@ byte is. `loadView` is the view of a load itself, its bytes or none, and
 `load_loadView` relates a load to it. It equals the bytes when the memory has
 no pointer pieces (`loadView_of_noPtr`). Where pieces may exist, the byte view
 of `mem_byte_free` is not what the loads read.
+
+Address-indexed memories, `!sea.mem<!sea.addr<64>, iC, keyed>` and the exact
+byte memory `!sea.mem<!sea.addr<64>, i8>`, have a model of their own, `AMem c`
+in
+[`SeaBed/Shallow/AMem.lean`](source/SeaBed/Shallow/AMem.lean.html): a
+`c`-bit cell at every 64-bit address, with loads and stores that check
+nothing and addresses that wrap modulo 2^64, as in sea-run. The deep
+embedding does not read `!sea.addr` yet, so the model is not checked against
+sea-run. The cell view is what a keyed load or a one-byte load reads, and
+`amem_cell_free` sets it freely at any width. For `w`-byte loads at stride
+`w`, the entries may wrap past the last address; `w N ≤ 2^64` is all that keeps
+them apart.
+
+{docstring SeaBed.LoopWrite.amem_entry_free}
