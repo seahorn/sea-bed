@@ -24,6 +24,10 @@ because `paint` is one function of the cell. `painted_loop` lifts this
 to a loop whose iterations are numbered exactly by `rank` (0 at the
 start, one more at each continuing iteration) and exit at `rank = T`
 with the memory unchanged: the loop adds the tiles `W r`, `r < T`.
+`painted_loop_count` is the same with the count read at the exit taken,
+`rank = count e`; `painted_loop` is its case of a fixed `T`.
+`loop_exit_post` gives a property of the exit a run takes from an
+inductive invariant.
 
 ## Two loops with interleaved tiles
 
@@ -42,6 +46,14 @@ first loop. A base `b₂` of the same object is `b` with `b₂.off - b.off`
 added to the tiles; `tile_rebase` is what reduces a second base to the
 common one. The adjacency premise then holds only if the shifted tiles
 still interleave.
+
+`two_loop_effect_count` reads each loop's trip count at its exit
+(`count₁ e₁`, `count₂ e`), as a program does that checks the iteration
+number against a count computed from the exit values. Its conclusion
+names the first loop's exit `e₁` of the run; the adjacency below
+`count₁ e₁` and the equality `count₂ e = count₁ e₁` (a check after the
+second loop) are premises on that pair of exits, not on all exits.
+`two_loop_effect` is its case of one fixed `T`.
 
 ## Distinct writes
 
@@ -128,15 +140,17 @@ section Loop
 
 variable {X S E : Type}
 
-/-- **The written set of one loop.** A loop whose iterations are
-numbered exactly by `rank` (0 at the start, one more at each `next`),
-whose continuing iteration `r` changes only `W r` and leaves it holding
-`paint` with no pointer piece, and whose exit passes the memory
-unchanged at `rank s = T`, adds the cells `W r`, `r < T`, to the cells a
-memory is painted on. -/
-theorem painted_loop (body : X → S → Sea (LoopStep S E)) (x : X) (inv : S → Prop)
+/-- **The written set of one loop, with the trip count read at the
+exit.** A loop whose iterations are numbered exactly by `rank` (0 at the
+start, one more at each `next`), whose continuing iteration `r` changes
+only `W r` and leaves it holding `paint` with no pointer piece, and
+whose exit `e` passes the memory unchanged at `rank s = count e`, adds
+the cells `W r`, `r < count e`, for the exit `e` it takes, to the cells
+a memory is painted on. `count` is used only at the exit taken. -/
+theorem painted_loop_count (body : X → S → Sea (LoopStep S E)) (x : X) (inv : S → Prop)
     (mem : S → Mem) (emem : E → Mem) (rank : S → Nat) (W : Nat → ObjId → BitVec 64 → Prop)
-    (paint : ObjId → BitVec 64 → BitVec 8) (T : Nat) (m0 : Mem) (U : ObjId → BitVec 64 → Prop)
+    (paint : ObjId → BitVec 64 → BitVec 8) (count : E → Nat) (m0 : Mem)
+    (U : ObjId → BitVec 64 → Prop)
     (hind : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') → inv s')
     (hrank : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
       rank s' = rank s + 1)
@@ -145,14 +159,14 @@ theorem painted_loop (body : X → S → Sea (LoopStep S E)) (x : X) (inv : S �
     (hvalue : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
       ∀ o k, W (rank s) o k → (mem s').byte o k = paint o k ∧ (mem s').piece o k = none)
     (hexit : ∀ v t s e t', inv s → (body x s).run' v t = .ok (.exit e, t') →
-      emem e = mem s ∧ rank s = T) :
+      emem e = mem s ∧ rank s = count e) :
     ∀ fuel s0 o t e t', inv s0 → rank s0 = 0 → Painted paint m0 U (mem s0) →
       (Sea.loop fuel body x s0).run' o t = .ok (e, t') →
-      Painted paint m0 (fun o k => U o k ∨ ∃ r < T, W r o k) (emem e) := by
+      Painted paint m0 (fun o k => U o k ∨ ∃ r < count e, W r o k) (emem e) := by
   have key : ∀ fuel n s o t e t', inv s →
       Painted paint m0 (fun o k => U o k ∨ ∃ r < rank s, W r o k) (mem s) →
       (loopFrom body x fuel n s).run' o t = .ok (e, t') →
-      Painted paint m0 (fun o k => U o k ∨ ∃ r < T, W r o k) (emem e) := by
+      Painted paint m0 (fun o k => U o k ∨ ∃ r < count e, W r o k) (emem e) := by
     intro fuel
     induction fuel with
     | zero => intro n s o t e t' _ _ h; cases h
@@ -190,6 +204,59 @@ theorem painted_loop (body : X → S → Sea (LoopStep S E)) (x : X) (inv : S �
   intro o' k
   rw [hr]
   exact ⟨.inl, fun h => h.resolve_right (fun ⟨_, hr', _⟩ => absurd hr' (Nat.not_lt_zero _))⟩
+
+/-- **The written set of one loop.** A loop whose iterations are
+numbered exactly by `rank` (0 at the start, one more at each `next`),
+whose continuing iteration `r` changes only `W r` and leaves it holding
+`paint` with no pointer piece, and whose exit passes the memory
+unchanged at `rank s = T`, adds the cells `W r`, `r < T`, to the cells a
+memory is painted on. The fixed count of `painted_loop_count`. -/
+theorem painted_loop (body : X → S → Sea (LoopStep S E)) (x : X) (inv : S → Prop)
+    (mem : S → Mem) (emem : E → Mem) (rank : S → Nat) (W : Nat → ObjId → BitVec 64 → Prop)
+    (paint : ObjId → BitVec 64 → BitVec 8) (T : Nat) (m0 : Mem) (U : ObjId → BitVec 64 → Prop)
+    (hind : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') → inv s')
+    (hrank : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
+      rank s' = rank s + 1)
+    (hwithin : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
+      Frame (W (rank s)) (mem s) (mem s'))
+    (hvalue : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
+      ∀ o k, W (rank s) o k → (mem s').byte o k = paint o k ∧ (mem s').piece o k = none)
+    (hexit : ∀ v t s e t', inv s → (body x s).run' v t = .ok (.exit e, t') →
+      emem e = mem s ∧ rank s = T) :
+    ∀ fuel s0 o t e t', inv s0 → rank s0 = 0 → Painted paint m0 U (mem s0) →
+      (Sea.loop fuel body x s0).run' o t = .ok (e, t') →
+      Painted paint m0 (fun o k => U o k ∨ ∃ r < T, W r o k) (emem e) :=
+  painted_loop_count body x inv mem emem rank W paint (fun _ => T) m0 U hind hrank hwithin
+    hvalue hexit
+
+/-- **A property of the exit taken.** If the invariant is inductive and
+every exit from a state of the invariant satisfies `post`, the exit a
+run of the loop ends with satisfies `post`. This is how a premise on the
+exit actually taken (as the adjacency of `two_loop_effect_count`, for
+`r` below the first loop's count) is discharged. -/
+theorem loop_exit_post (body : X → S → Sea (LoopStep S E)) (x : X) (inv : S → Prop)
+    (post : E → Prop)
+    (hind : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') → inv s')
+    (hexit : ∀ v t s e t', inv s → (body x s).run' v t = .ok (.exit e, t') → post e) :
+    ∀ fuel s0 o t e t', inv s0 → (Sea.loop fuel body x s0).run' o t = .ok (e, t') → post e := by
+  have key : ∀ fuel n s o t e t', inv s →
+      (loopFrom body x fuel n s).run' o t = .ok (e, t') → post e := by
+    intro fuel
+    induction fuel with
+    | zero => intro n s o t e t' _ h; cases h
+    | succ fuel ih =>
+      intro n s o t e t' hs h
+      rw [run'_loopFrom_succ] at h
+      cases hb : (body x s).run' (o.shift [.iter n]) t with
+      | error e' => rw [hb] at h; cases h
+      | ok p =>
+        obtain ⟨a, t₁⟩ := p
+        rw [hb] at h
+        cases a with
+        | next s' => exact ih (n + 1) s' o t₁ e t' (hind _ _ _ _ _ hs hb) h
+        | exit e' => cases h; exact hexit _ _ _ _ _ hs hb
+  intro fuel s0 o t e t' hs h
+  exact key fuel 0 s0 o t e t' hs h
 
 end Loop
 
@@ -342,6 +409,101 @@ theorem tile_painted (b : Ptr) (lo len : BitVec 64) (value : BitVec 64 → BitVe
   conv => lhs; rw [hk]
   exact hvalue _ hlt
 
+/-- **The effect of two loops with interleaved tiles, with trip counts
+read at the exits.** As `two_loop_effect`, but loop `j` exits at
+`rank = countj e` for the exit `e` it takes, a count that may depend on
+the exit's values. The conclusion names the first loop's exit `e₁` of
+the run: if the tiles are interleaved and adjacent for
+`r < count₁ e₁` and the second loop's count at its exit equals
+`count₁ e₁` (a check after the second loop, on this pair of exits), the
+second loop ends with the memory that an untracked `sea.box.set` writes
+over the range from `lo1 0` to `lo1 (count₁ e₁)`. Counts are numbers; a
+64-bit trip count `trips` is `count e = (trips e).toNat`, and an equality
+of the 64-bit counts gives the one of the numbers. -/
+theorem two_loop_effect_count
+    (body₁ : X₁ → S₁ → Sea (LoopStep S₁ E₁)) (x₁ : X₁) (inv₁ : S₁ → Prop) (mem₁ : S₁ → Mem)
+    (emem₁ : E₁ → Mem) (rank₁ : S₁ → Nat)
+    (body₂ : X₂ → S₂ → Sea (LoopStep S₂ E₂)) (x₂ : X₂) (inv₂ : S₂ → Prop) (mem₂ : S₂ → Mem)
+    (emem₂ : E₂ → Mem) (rank₂ : S₂ → Nat) (init₂ : Mem → S₂)
+    (b : Ptr) (lo1 len1 lo2 len2 : Nat → BitVec 64) (value : BitVec 64 → BitVec 8)
+    (count₁ : E₁ → Nat) (count₂ : E₂ → Nat)
+    (s₀ : S₁) (hinit₁ : inv₁ s₀) (hrank₁0 : rank₁ s₀ = 0)
+    (hinit₂ : ∀ m, inv₂ (init₂ m) ∧ rank₂ (init₂ m) = 0 ∧ mem₂ (init₂ m) = m)
+    (hind₁ : ∀ v t s s' t', inv₁ s → (body₁ x₁ s).run' v t = .ok (.next s', t') → inv₁ s')
+    (hrank₁ : ∀ v t s s' t', inv₁ s → (body₁ x₁ s).run' v t = .ok (.next s', t') →
+      rank₁ s' = rank₁ s + 1)
+    (hwithin₁ : ∀ v t s s' t', inv₁ s → (body₁ x₁ s).run' v t = .ok (.next s', t') →
+      Frame (Tile b (lo1 (rank₁ s)) (len1 (rank₁ s))) (mem₁ s) (mem₁ s'))
+    (hvalue₁ : ∀ v t s s' t', inv₁ s → (body₁ x₁ s).run' v t = .ok (.next s', t') →
+      ∀ k < (len1 (rank₁ s)).toNat,
+        (mem₁ s').byte b.obj (b.off + lo1 (rank₁ s) + BitVec.ofNat 64 k) =
+          value (lo1 (rank₁ s) + BitVec.ofNat 64 k))
+    (hclean₁ : ∀ v t s s' t', inv₁ s → (body₁ x₁ s).run' v t = .ok (.next s', t') →
+      ∀ o k, Tile b (lo1 (rank₁ s)) (len1 (rank₁ s)) o k → (mem₁ s').piece o k = none)
+    (hexit₁ : ∀ v t s e t', inv₁ s → (body₁ x₁ s).run' v t = .ok (.exit e, t') →
+      emem₁ e = mem₁ s ∧ rank₁ s = count₁ e)
+    (hind₂ : ∀ v t s s' t', inv₂ s → (body₂ x₂ s).run' v t = .ok (.next s', t') → inv₂ s')
+    (hrank₂ : ∀ v t s s' t', inv₂ s → (body₂ x₂ s).run' v t = .ok (.next s', t') →
+      rank₂ s' = rank₂ s + 1)
+    (hwithin₂ : ∀ v t s s' t', inv₂ s → (body₂ x₂ s).run' v t = .ok (.next s', t') →
+      Frame (Tile b (lo2 (rank₂ s)) (len2 (rank₂ s))) (mem₂ s) (mem₂ s'))
+    (hvalue₂ : ∀ v t s s' t', inv₂ s → (body₂ x₂ s).run' v t = .ok (.next s', t') →
+      ∀ k < (len2 (rank₂ s)).toNat,
+        (mem₂ s').byte b.obj (b.off + lo2 (rank₂ s) + BitVec.ofNat 64 k) =
+          value (lo2 (rank₂ s) + BitVec.ofNat 64 k))
+    (hclean₂ : ∀ v t s s' t', inv₂ s → (body₂ x₂ s).run' v t = .ok (.next s', t') →
+      ∀ o k, Tile b (lo2 (rank₂ s)) (len2 (rank₂ s)) o k → (mem₂ s').piece o k = none)
+    (hexit₂ : ∀ v t s e t', inv₂ s → (body₂ x₂ s).run' v t = .ok (.exit e, t') →
+      emem₂ e = mem₂ s ∧ rank₂ s = count₂ e)
+    (fuel₁ fuel₂ : Nat) (o : Oracle) (t : ObjTable) (e : E₂) (t' : ObjTable)
+    (h : (do
+        let e₁ ← Sea.loop fuel₁ body₁ x₁ s₀
+        Sea.loop fuel₂ body₂ x₂ (init₂ (emem₁ e₁))).run' o t = .ok (e, t')) :
+    ∃ e₁ t₁, (Sea.loop fuel₁ body₁ x₁ s₀).run' o t = .ok (e₁, t₁) ∧
+      ((∀ r < count₁ e₁, lo2 r = lo1 r + len1 r ∧ (lo1 r).toNat + (len1 r).toNat < 2 ^ 64 ∧
+        lo1 (r + 1) = lo2 r + len2 r ∧ (lo2 r).toNat + (len2 r).toNat < 2 ^ 64) →
+        count₂ e = count₁ e₁ →
+        emem₂ e = Total.boxSet (mem₁ s₀) (b.add (lo1 0)) (lo1 (count₁ e₁) - lo1 0) false
+          (fun j => value (lo1 0 + j))) := by
+  let paint : ObjId → BitVec 64 → BitVec 8 := fun _ k => value (k - b.off)
+  rw [run'_bind] at h
+  cases h₁ : (Sea.loop fuel₁ body₁ x₁ s₀).run' o t with
+  | error e' => rw [h₁] at h; cases h
+  | ok p =>
+    obtain ⟨e₁, t₁⟩ := p
+    rw [h₁] at h
+    refine ⟨e₁, t₁, rfl, fun hadj hc => ?_⟩
+    have p1 := painted_loop_count body₁ x₁ inv₁ mem₁ emem₁ rank₁
+      (fun r => Tile b (lo1 r) (len1 r)) paint count₁ (mem₁ s₀) (fun _ _ => False)
+      hind₁ hrank₁ hwithin₁
+      (fun v t s s' t' hs hb => tile_painted b _ _ value _ (hvalue₁ v t s s' t' hs hb)
+        (hclean₁ v t s s' t' hs hb))
+      hexit₁ fuel₁ s₀ o t e₁ t₁ hinit₁ hrank₁0 (Painted.empty paint _) h₁
+    obtain ⟨hi2, hr2, hm2⟩ := hinit₂ (emem₁ e₁)
+    have p2 := painted_loop_count body₂ x₂ inv₂ mem₂ emem₂ rank₂
+      (fun r => Tile b (lo2 r) (len2 r)) paint count₂ (mem₁ s₀) _
+      hind₂ hrank₂ hwithin₂
+      (fun v t s s' t' hs hb => tile_painted b _ _ value _ (hvalue₂ v t s s' t' hs hb)
+        (hclean₂ v t s s' t' hs hb))
+      hexit₂ fuel₂ (init₂ (emem₁ e₁)) o t₁ e t' hi2 hr2 (by rw [hm2]; exact p1) h
+    rw [hc] at p2
+    obtain ⟨hle, hu⟩ := tiles2_union b lo1 len1 lo2 len2 (count₁ e₁) hadj
+    have p3 := p2.congr (U' := TileN b (lo1 0) ((lo1 (count₁ e₁)).toNat - (lo1 0).toNat)) (by
+      intro o' k
+      rw [← hu]
+      constructor
+      · rintro ((hf | ⟨r, hr, hw⟩) | ⟨r, hr, hw⟩)
+        · exact hf.elim
+        · exact ⟨r, hr, .inl hw⟩
+        · exact ⟨r, hr, .inr hw⟩
+      · rintro ⟨r, hr, hw | hw⟩
+        · exact .inl (.inr ⟨r, hr, hw⟩)
+        · exact .inr ⟨r, hr, hw⟩)
+    rw [painted_range_eq value _ _ b (lo1 0) _ p3]
+    have hsub : (lo1 (count₁ e₁) - lo1 0).toNat = (lo1 (count₁ e₁)).toNat - (lo1 0).toNat :=
+      BitVec.toNat_sub_of_le (by simpa [BitVec.le_def] using hle)
+    simp [Total.boxSet, Sea.boxSetCells_zero, hsub]
+
 /-- **The effect of two loops with interleaved tiles.** Two loops in
 sequence, the second started from the first's exit memory, each with
 exact iteration numbers `rank`, iteration `r` of loop `j` changing only
@@ -350,13 +512,15 @@ the offset with no pointer piece, both exiting at `rank = T` with the
 memory unchanged, and the tiles interleaved and adjacent for `r < T`
 (`tiles2_union`): the second loop ends with the memory that
 an untracked `sea.box.set` writes over the whole range from `lo1 0` to `lo1 T`. No
-disjointness premise: a cell written twice holds `value` either way. -/
+disjointness premise: a cell written twice holds `value` either way.
+The fixed count of `two_loop_effect_count`. -/
 theorem two_loop_effect
     (body₁ : X₁ → S₁ → Sea (LoopStep S₁ E₁)) (x₁ : X₁) (inv₁ : S₁ → Prop) (mem₁ : S₁ → Mem)
     (emem₁ : E₁ → Mem) (rank₁ : S₁ → Nat)
     (body₂ : X₂ → S₂ → Sea (LoopStep S₂ E₂)) (x₂ : X₂) (inv₂ : S₂ → Prop) (mem₂ : S₂ → Mem)
     (emem₂ : E₂ → Mem) (rank₂ : S₂ → Nat) (init₂ : Mem → S₂)
-    (b : Ptr) (lo1 len1 lo2 len2 : Nat → BitVec 64) (value : BitVec 64 → BitVec 8) (T : Nat)
+    (b : Ptr) (lo1 len1 lo2 len2 : Nat → BitVec 64) (value : BitVec 64 → BitVec 8)
+    (T : Nat)
     (s₀ : S₁) (hinit₁ : inv₁ s₀) (hrank₁0 : rank₁ s₀ = 0)
     (hinit₂ : ∀ m, inv₂ (init₂ m) ∧ rank₂ (init₂ m) = 0 ∧ mem₂ (init₂ m) = m)
     (hind₁ : ∀ v t s s' t', inv₁ s → (body₁ x₁ s).run' v t = .ok (.next s', t') → inv₁ s')
@@ -385,50 +549,19 @@ theorem two_loop_effect
       ∀ o k, Tile b (lo2 (rank₂ s)) (len2 (rank₂ s)) o k → (mem₂ s').piece o k = none)
     (hexit₂ : ∀ v t s e t', inv₂ s → (body₂ x₂ s).run' v t = .ok (.exit e, t') →
       emem₂ e = mem₂ s ∧ rank₂ s = T)
-    (hadj : ∀ r < T, lo2 r = lo1 r + len1 r ∧ (lo1 r).toNat + (len1 r).toNat < 2 ^ 64 ∧
-      lo1 (r + 1) = lo2 r + len2 r ∧ (lo2 r).toNat + (len2 r).toNat < 2 ^ 64)
+    (hadj : (∀ r < T, lo2 r = lo1 r + len1 r ∧ (lo1 r).toNat + (len1 r).toNat < 2 ^ 64 ∧
+      lo1 (r + 1) = lo2 r + len2 r ∧ (lo2 r).toNat + (len2 r).toNat < 2 ^ 64))
     (fuel₁ fuel₂ : Nat) (o : Oracle) (t : ObjTable) (e : E₂) (t' : ObjTable)
     (h : (do
         let e₁ ← Sea.loop fuel₁ body₁ x₁ s₀
         Sea.loop fuel₂ body₂ x₂ (init₂ (emem₁ e₁))).run' o t = .ok (e, t')) :
     emem₂ e = Total.boxSet (mem₁ s₀) (b.add (lo1 0)) (lo1 T - lo1 0) false
       (fun j => value (lo1 0 + j)) := by
-  let paint : ObjId → BitVec 64 → BitVec 8 := fun _ k => value (k - b.off)
-  rw [run'_bind] at h
-  cases h₁ : (Sea.loop fuel₁ body₁ x₁ s₀).run' o t with
-  | error e' => rw [h₁] at h; cases h
-  | ok p =>
-    obtain ⟨e₁, t₁⟩ := p
-    rw [h₁] at h
-    have p1 := painted_loop body₁ x₁ inv₁ mem₁ emem₁ rank₁
-      (fun r => Tile b (lo1 r) (len1 r)) paint T (mem₁ s₀) (fun _ _ => False)
-      hind₁ hrank₁ hwithin₁
-      (fun v t s s' t' hs hb => tile_painted b _ _ value _ (hvalue₁ v t s s' t' hs hb)
-        (hclean₁ v t s s' t' hs hb))
-      hexit₁ fuel₁ s₀ o t e₁ t₁ hinit₁ hrank₁0 (Painted.empty paint _) h₁
-    obtain ⟨hi2, hr2, hm2⟩ := hinit₂ (emem₁ e₁)
-    have p2 := painted_loop body₂ x₂ inv₂ mem₂ emem₂ rank₂
-      (fun r => Tile b (lo2 r) (len2 r)) paint T (mem₁ s₀) _
-      hind₂ hrank₂ hwithin₂
-      (fun v t s s' t' hs hb => tile_painted b _ _ value _ (hvalue₂ v t s s' t' hs hb)
-        (hclean₂ v t s s' t' hs hb))
-      hexit₂ fuel₂ (init₂ (emem₁ e₁)) o t₁ e t' hi2 hr2 (by rw [hm2]; exact p1) h
-    obtain ⟨hle, hu⟩ := tiles2_union b lo1 len1 lo2 len2 T hadj
-    have p3 := p2.congr (U' := TileN b (lo1 0) ((lo1 T).toNat - (lo1 0).toNat)) (by
-      intro o' k
-      rw [← hu]
-      constructor
-      · rintro ((hf | ⟨r, hr, hw⟩) | ⟨r, hr, hw⟩)
-        · exact hf.elim
-        · exact ⟨r, hr, .inl hw⟩
-        · exact ⟨r, hr, .inr hw⟩
-      · rintro ⟨r, hr, hw | hw⟩
-        · exact .inl (.inr ⟨r, hr, hw⟩)
-        · exact .inr ⟨r, hr, hw⟩)
-    rw [painted_range_eq value _ _ b (lo1 0) _ p3]
-    have hsub : (lo1 T - lo1 0).toNat = (lo1 T).toNat - (lo1 0).toNat :=
-      BitVec.toNat_sub_of_le (by simpa [BitVec.le_def] using hle)
-    simp [Total.boxSet, Sea.boxSetCells_zero, hsub]
+  obtain ⟨_, _, _, hc⟩ := two_loop_effect_count body₁ x₁ inv₁ mem₁ emem₁ rank₁ body₂ x₂ inv₂ mem₂
+    emem₂ rank₂ init₂ b lo1 len1 lo2 len2 value (fun _ => T) (fun _ => T) s₀ hinit₁ hrank₁0
+    hinit₂ hind₁ hrank₁ hwithin₁ hvalue₁ hclean₁ hexit₁ hind₂ hrank₂ hwithin₂ hvalue₂ hclean₂
+    hexit₂ fuel₁ fuel₂ o t e t' h
+  exact hc hadj rfl
 
 /-- A tile of base `b₂` is a tile of base `b` with the offset `b₂.off - b.off` added. -/
 theorem tile_rebase (b b₂ : Ptr) (lo len : BitVec 64) (hobj : b₂.obj = b.obj) (o : ObjId)

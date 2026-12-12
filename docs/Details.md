@@ -157,7 +157,9 @@ memory-safety violations are outcomes, not assumptions.
   without a disjointness premise (`LoopWrite.painted_loop`); two loops
   in sequence with the same trip count and one base, whose tiles are
   adjacent in turn, end with the memory of one untracked `sea.box.set`
-  over the whole range (`LoopWrite.two_loop_effect`).
+  over the whole range (`LoopWrite.two_loop_effect`); with trip counts
+  read at the exits, the same holds when the counts of the two exits a
+  run takes are equal (`LoopWrite.two_loop_effect_count`).
   A ghost check inside one iteration shows that its updates write
   distinct cells (`LoopWrite.distinct_of_ghost`). Views whose cells can
   be set freely, for completeness of instantiation: `KMem` cells and
@@ -300,7 +302,9 @@ memory-safety violations are outcomes, not assumptions.
 - `SeaBed/Tests/LoopWriteMulti.lean`: two loops of `sea.memset`s that
   write the two halves of each tile, with every premise of
   `LoopWrite.two_loop_effect` discharged, so every byte of the range is
-  1; their runs, also with the second loop based elsewhere; a pointer
+  1; the same with trip counts read at the exits
+  (`LoopWrite.two_loop_effect_count`); their runs, also with the second
+  loop based elsewhere or with unequal counts; a pointer
   piece under a load; the ghost check of distinct writes on disjoint
   and on overlapping updates; and the axioms.
 - `SeaBed/Tests/AMem.lean`: runs of the loads and stores of address

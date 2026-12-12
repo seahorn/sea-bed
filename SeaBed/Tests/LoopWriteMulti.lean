@@ -11,7 +11,9 @@ count `n` write the halves of tiles of 4 bytes with `sea.memset` of the
 value 1: iteration `i` of the first writes `[4i, 4i + 2)`, of the second
 `[4i + 2, 4i + 4)`. Neither loop alone is a `sea.box.set`; together they
 are (`twoLoops_effect`, every premise of `two_loop_effect` discharged),
-so every byte below `4n` is 1 (`twoLoops_bytes`). With the second loop
+so every byte below `4n` is 1 (`twoLoops_bytes`). With trip counts
+read at the exits (`two_loop_effect_count`), loops of their own bounds
+are one range when their exit counters agree (`twoLoopsC_effect`). With the second loop
 based elsewhere the written set has gaps. A pointer piece makes a load
 stop where the byte view reads 0, and `mem_entry_free` is the `hfree`
 of `allCells_complete` for entry loads. The ghost check of `distinct`
@@ -205,6 +207,129 @@ def bytesOf (k : Nat) : Except Outcome (Mem × ObjTable) → Option (List Nat)
 #guard bytesOf 14 ((twoLoops 10 p0 3 m0).run' Oracle.zero tbl) =
   some [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0]
 
+/-! ## Trip counts read at the exits -/
+
+/-- The half loop whose exit returns its counter with the memory, so that
+its trip count is read from the exit value. -/
+def halfBodyC (p : Ptr) (n off : BitVec 64) (_ : Unit) (s : BitVec 64 × Mem) :
+    Sea (LoopStep (BitVec 64 × Mem) (BitVec 64 × Mem)) :=
+  if s.1 < n then do
+    let m' ← Sea.memset s.2 (p.add (4 * s.1 + off)) 1 2
+    pure (.next (s.1 + 1, m'))
+  else pure (.exit s)
+
+/-- Two loops of their own bounds `n₁`, `n₂`; the result is the second
+loop's exit, counter and memory. -/
+def twoLoopsC (fuel : Nat) (p : Ptr) (n₁ n₂ : BitVec 64) (m0 : Mem) :
+    Sea (BitVec 64 × Mem) := do
+  let e₁ ← Sea.loop fuel (halfBodyC p n₁ 0) () (0, m0)
+  Sea.loop fuel (halfBodyC p n₂ 2) () (0, e₁.2)
+
+/-- A continuing iteration of `halfBodyC` is one of `halfBody`. -/
+theorem halfC_next {p : Ptr} {n off : BitVec 64} {v : Oracle} {t : ObjTable}
+    {s s' : BitVec 64 × Mem} {t' : ObjTable}
+    (h : (halfBodyC p n off () s).run' v t = .ok (.next s', t')) :
+    (halfBody p n off () s).run' v t = .ok (.next s', t') := by
+  unfold halfBodyC at h
+  unfold halfBody
+  split at h
+  · rw [ite_eq_left_of_eq_true _ _ (eq_true ‹_›), run'_bind]
+    rw [run'_bind] at h
+    revert h
+    cases (Sea.memset s.2 (p.add (4 * s.1 + off)) 1 2).run' v t with
+    | error _ => intro h; cases h
+    | ok q => intro h; cases h; rfl
+  · cases h
+
+theorem halfC_exit (p : Ptr) (n off : BitVec 64) (v : Oracle) (t : ObjTable)
+    (s e : BitVec 64 × Mem) (t' : ObjTable) (hs : s.1 ≤ n)
+    (h : (halfBodyC p n off () s).run' v t = .ok (.exit e, t')) :
+    e.2 = s.2 ∧ s.1.toNat = e.1.toNat ∧ e.1 = n := by
+  unfold halfBodyC at h
+  split at h
+  · rw [run'_bind] at h
+    revert h
+    cases (Sea.memset s.2 (p.add (4 * s.1 + off)) 1 2).run' v t with
+    | error _ => intro h; cases h
+    | ok _ => intro h; cases h
+  · cases h
+    refine ⟨rfl, rfl, ?_⟩
+    bv_omega
+
+/-- **Trip counts read at the exits.** Each loop's count is its exit
+counter, `count e = e.1.toNat`. If the second loop's exit counter equals
+the first one's (the check after the second loop), both loops are the
+`sea.box.set` of the `4 e₁.1` bytes from `p` to 1. The adjacency is
+discharged on the first loop's actual exit (`loop_exit_post`): there
+`e₁.1 = n₁`. -/
+theorem twoLoopsC_effect (fuel : Nat) (p : Ptr) (n₁ n₂ : BitVec 64) (m0 : Mem) (o : Oracle)
+    (t : ObjTable) (e : BitVec 64 × Mem) (t' : ObjTable) (h4 : 4 * n₁.toNat < 2 ^ 64)
+    (h : (twoLoopsC fuel p n₁ n₂ m0).run' o t = .ok (e, t')) :
+    ∃ e₁ t₁, (Sea.loop fuel (halfBodyC p n₁ 0) () (0, m0)).run' o t = .ok (e₁, t₁) ∧
+      (e.1 = e₁.1 →
+        e.2 = Total.boxSet m0 (p.add (lo 0 0)) (lo 0 e₁.1.toNat - lo 0 0) false
+          (fun _ => 1)) := by
+  have hind : ∀ n off v t (s s' : BitVec 64 × Mem) t', s.1 ≤ n →
+      (halfBodyC p n off () s).run' v t = .ok (.next s', t') → s'.1 ≤ n := by
+    intro n off v t s s' t' _ hb
+    obtain ⟨hlt, rfl⟩ := half_next p n off (halfC_next hb)
+    show s.1 + 1 ≤ n
+    bv_omega
+  have hrank : ∀ n off v t (s s' : BitVec 64 × Mem) t', s.1 ≤ n →
+      (halfBodyC p n off () s).run' v t = .ok (.next s', t') →
+        s'.1.toNat = s.1.toNat + 1 := by
+    intro n off v t s s' t' _ hb
+    obtain ⟨hlt, rfl⟩ := half_next p n off (halfC_next hb)
+    show (s.1 + 1).toNat = s.1.toNat + 1
+    bv_omega
+  have hexit : ∀ n off v t (s e : BitVec 64 × Mem) t', s.1 ≤ n →
+      (halfBodyC p n off () s).run' v t = .ok (.exit e, t') →
+        Prod.snd e = s.2 ∧ s.1.toNat = e.1.toNat := fun n off v t s e t' hs hb =>
+    (halfC_exit p n off v t s e t' hs hb).imp_right And.left
+  obtain ⟨e₁, t₁, h₁, hc⟩ := two_loop_effect_count (halfBodyC p n₁ 0) ()
+    (fun s => s.1 ≤ n₁) Prod.snd Prod.snd (fun s => s.1.toNat) (halfBodyC p n₂ 2) ()
+    (fun s => s.1 ≤ n₂) Prod.snd Prod.snd (fun s => s.1.toNat) (fun m => (0, m)) p (lo 0)
+    (fun _ => 2) (lo 2) (fun _ => 2) (fun _ => 1) (fun e => e.1.toNat) (fun e => e.1.toNat)
+    (0, m0) (BitVec.le_def.mpr (Nat.zero_le _)) rfl
+    (fun _ => ⟨BitVec.le_def.mpr (Nat.zero_le _), rfl, rfl⟩)
+    (hind n₁ 0) (hrank n₁ 0)
+    (fun v t s s' t' _ hb => half_within p n₁ 0 v t s s' t' (halfC_next hb))
+    (fun v t s s' t' _ hb => half_value p n₁ 0 v t s s' t' (halfC_next hb))
+    (fun v t s s' t' _ hb => half_clean p n₁ 0 v t s s' t' (halfC_next hb))
+    (hexit n₁ 0)
+    (hind n₂ 2) (hrank n₂ 2)
+    (fun v t s s' t' _ hb => half_within p n₂ 2 v t s s' t' (halfC_next hb))
+    (fun v t s s' t' _ hb => half_value p n₂ 2 v t s s' t' (halfC_next hb))
+    (fun v t s s' t' _ hb => half_clean p n₂ 2 v t s s' t' (halfC_next hb))
+    (hexit n₂ 2) fuel fuel o t e t' h
+  refine ⟨e₁, t₁, h₁, fun heq => hc ?_ (congrArg BitVec.toNat heq)⟩
+  have he₁ : e₁.1 = n₁ := loop_exit_post (halfBodyC p n₁ 0) () (fun s => s.1 ≤ n₁)
+    (fun e => e.1 = n₁) (hind n₁ 0)
+    (fun v t s e t' hs hb => (halfC_exit p n₁ 0 v t s e t' hs hb).2.2)
+    fuel (0, m0) o t e₁ t₁ (BitVec.le_def.mpr (Nat.zero_le _)) h₁
+  intro r hr
+  rw [he₁] at hr
+  have h2 : (2 : BitVec 64).toNat = 2 := rfl
+  have hl0 : (lo 0 r).toNat = 4 * r := by
+    simp only [lo]; bv_omega
+  have hl2 : (lo 2 r).toNat = 4 * r + 2 := by
+    simp only [lo]; bv_omega
+  refine ⟨?_, by rw [hl0, h2]; omega, ?_, by rw [hl2, h2]; omega⟩
+  · simp only [lo]; bv_omega
+  · simp only [lo, BitVec.ofNat_add]; bv_omega
+
+/-- The bytes of the memory of an exit `(counter, memory)`. -/
+def bytesOfC (k : Nat) : Except Outcome ((BitVec 64 × Mem) × ObjTable) → Option (List Nat)
+  | .ok (e, t) => bytesOf k (.ok (e.2, t))
+  | .error _ => none
+
+-- Equal counts: one range. Counts 3 and 2: the check after the second
+-- loop fails, and the last tile is half written.
+#guard bytesOfC 14 ((twoLoopsC 10 p0 3 3 m0).run' Oracle.zero tbl) =
+  some [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0]
+#guard bytesOfC 14 ((twoLoopsC 10 p0 3 2 m0).run' Oracle.zero tbl) =
+  some [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0]
+
 /-! ## A common base is needed -/
 
 /-- A tile of base `b + 16` is a tile of base `b` with 16 added to its start. -/
@@ -282,6 +407,14 @@ example : [(p0, (4 : BitVec 64)), (p0.add 4, 4)].Pairwise DisjointUpd :=
 info: 'SeaBed.LoopWrite.two_loop_effect' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs in #print axioms two_loop_effect
+/--
+info: 'SeaBed.LoopWrite.two_loop_effect_count' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in #print axioms two_loop_effect_count
+/--
+info: 'SeaBed.Tests.LoopWriteMulti.twoLoopsC_effect' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in #print axioms twoLoopsC_effect
 /--
 info: 'SeaBed.LoopWrite.distinct_of_ghost' depends on axioms: [propext, Quot.sound]
 -/
