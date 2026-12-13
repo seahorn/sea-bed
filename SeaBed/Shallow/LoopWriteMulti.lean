@@ -70,6 +70,14 @@ update's range check gives it. The fuel premise is needed because a box
 cut by its fuel ends the run `blocked`, which is not a violation, so a
 safe program would prove nothing about such a run.
 
+`distinct_of_ghost_shadow` reads the same check for updates of a shadow
+memory, whose cells are the numbers `p.off.toNat + i` that do not wrap
+(`ShadowDisjointUpd`). It needs only the fuel premise: two such ranges
+that share a cell share the larger of their starts, a cell below 2^64
+that the later check reads at its own offset. The check is not complete
+there: an update that passes offset 2^64 is read by `ptr.add` at
+wrapped offsets, which may hold an earlier update's marks.
+
 ## Views that can be set freely
 
 `allCells_complete` needs a view of the memory whose cells can be set
@@ -816,6 +824,124 @@ theorem distinct_of_ghost (site fuel : Nat) (us : List (Ptr × BitVec 64)) (o : 
     (h : (distinctGhost site fuel (KMem.const 0) us).run' o t = .ok ((), t')) :
     us.Pairwise DisjointUpd :=
   (ghost_aux site fuel o us [] _ t t' hus (fun _ h => by cases h)
+    (fun _ _ => ⟨fun _ ⟨_, h, _⟩ => (by cases h), fun _ => rfl⟩) h).1
+
+/-- Two shadow updates, a pointer and a length each, write no common
+cell: different objects, or no common offset, offsets being the numbers
+a shadow access reaches (`p.off.toNat + i`, without wrap). -/
+def ShadowDisjointUpd (u w : Ptr × BitVec 64) : Prop :=
+  u.1.obj ≠ w.1.obj ∨ ∀ i < u.2.toNat, ∀ j < w.2.toNat, u.1.off.toNat + i ≠ w.1.off.toNat + j
+
+private theorem ghost_aux_shadow (site fuel : Nat) (o : Oracle) :
+    ∀ (us prev : List (Ptr × BitVec 64)) (D : KMem 8) (t t' : ObjTable),
+      (∀ u ∈ us, u.2.toNat ≤ fuel) →
+      Marks D prev → (distinctGhost site fuel D us).run' o t = .ok ((), t') →
+      us.Pairwise ShadowDisjointUpd ∧ ∀ u ∈ us, ∀ w ∈ prev, ShadowDisjointUpd w u := by
+  intro us
+  induction us with
+  | nil => intro _ _ _ _ _ _ _; exact ⟨.nil, fun _ h => by cases h⟩
+  | cons u us ih =>
+    obtain ⟨p, len⟩ := u
+    intro prev D t t' hus hmarks h
+    have hf := hus (p, len) (by simp)
+    simp only at hf
+    simp only [distinctGhost, run'_bind, ghost_check D p len fuel hf] at h
+    by_cases hall : ∀ j < len.toNat, (D.read p.obj (p.off + BitVec.ofNat 64 j).toNat 1 == 0) = true
+    · have hd := decide_eq_true hall
+      simp only [run'_check, hd, ↓reduceIte] at h
+      -- a cell of the new range below offset 2^64 is uncovered
+      have hfree : ∀ y, p.off.toNat ≤ y → y < p.off.toNat + len.toNat → y < 2 ^ 64 →
+          ¬ Covered prev p.obj y := by
+        intro y h1 h2 h3
+        have hj := hall (y - p.off.toNat) (by omega)
+        have hoff : (p.off + BitVec.ofNat 64 (y - p.off.toNat)).toNat = y := by
+          rw [BitVec.toNat_add, BitVec.toNat_ofNat,
+            Nat.mod_eq_of_lt (a := y - p.off.toNat) (by omega),
+            Nat.mod_eq_of_lt (by omega)]
+          omega
+        rw [hoff] at hj
+        simp only [KMem.read, beq_iff_eq] at hj
+        apply (hmarks p.obj y).mp
+        have h0 : (0#0 ++ D.cell p.obj y : BitVec (8 * 1)) = 0 := hj
+        have := congrArg BitVec.toNat h0
+        simp only [BitVec.zero_width_append, BitVec.toNat_cast] at this
+        exact BitVec.eq_of_toNat_eq (by simpa using this)
+      -- an overlap has a common cell at the larger start, below 2^64
+      have hdisj : ∀ w ∈ prev, ShadowDisjointUpd w (p, len) := by
+        intro w hw
+        by_cases ho : w.1.obj = p.obj
+        · right
+          intro i hi j hj heq
+          simp only at hj heq
+          have hw64 := w.1.off.isLt
+          have hp64 := p.off.isLt
+          by_cases hle : w.1.off.toNat ≤ p.off.toNat
+          · exact hfree p.off.toNat (Nat.le_refl _) (by omega) hp64
+              ⟨w, hw, ho.symm, hle, by omega⟩
+          · exact hfree w.1.off.toNat (by omega) (by omega) hw64
+              ⟨w, hw, ho.symm, Nat.le_refl _, by omega⟩
+        · exact .inl ho
+      -- the kmemset
+      have hk : (Sea.kmemset D (.shadow p) 1 len.toNat).run' o t =
+          (KGuard.memset t (.shadow p) len.toNat).map
+            fun _ => (KTotal.memset D (.shadow p) 1 len.toNat, t) := rfl
+      rw [hk] at h
+      cases hg : KGuard.memset t (.shadow p) len.toNat with
+      | error e => rw [hg] at h; cases h
+      | ok u =>
+        rw [hg] at h
+        simp only [Except.map] at h
+        have hm' : Marks (KTotal.memset D (.shadow p) 1 len.toNat) (prev ++ [(p, len)]) := by
+          intro o' y
+          rw [cell_ghost_memset]
+          have hcov : Covered (prev ++ [(p, len)]) o' y ↔ Covered prev o' y ∨
+              (o' = p.obj ∧ p.off.toNat ≤ y ∧ y < p.off.toNat + len.toNat) := by
+            constructor
+            · rintro ⟨w, hw, h'⟩
+              rcases List.mem_append.mp hw with hw | hw
+              · exact .inl ⟨w, hw, h'⟩
+              · simp only [List.mem_singleton] at hw; subst hw; exact .inr h'
+            · rintro (⟨w, hw, h'⟩ | h')
+              · exact ⟨w, List.mem_append_left _ hw, h'⟩
+              · exact ⟨(p, len), by simp, h'⟩
+          rw [hcov]
+          by_cases hin : o' = p.obj ∧ p.off.toNat ≤ y ∧ y < p.off.toNat + len.toNat
+          · have hl : len.toNat ≠ 0 := by omega
+            rw [ite_eq_right_of_eq_false _ _ (eq_false hl),
+              ite_eq_left_of_eq_true _ _ (eq_true hin)]
+            exact ⟨fun h0 => absurd h0 (by decide), fun hn => absurd (.inr hin) hn⟩
+          · have : (if len.toNat = 0 then D.cell o' y
+                else if o' = p.obj ∧ p.off.toNat ≤ y ∧ y < p.off.toNat + len.toNat then 1
+                else D.cell o' y) = D.cell o' y := by
+              rw [ite_eq_right_of_eq_false _ _ (eq_false hin), ite_self]
+            rw [this, hmarks o' y]
+            constructor
+            · intro hn hc; rcases hc with hc | hc
+              · exact hn hc
+              · exact hin hc
+            · intro hn hc; exact hn (.inl hc)
+        obtain ⟨hpw, hpr⟩ := ih (prev ++ [(p, len)]) _ t t'
+          (fun u hu => hus u (by simp [hu])) hm' h
+        refine ⟨List.Pairwise.cons (fun w hw => ?_) hpw, fun w hw w' hw' => ?_⟩
+        · exact hpr w hw (p, len) (by simp)
+        · rcases List.mem_cons.mp hw with rfl | hw
+          · exact hdisj w' hw'
+          · exact hpr w hw w' (List.mem_append_left _ hw')
+    · have hd := decide_eq_false hall
+      simp only [run'_check, hd, Bool.false_eq_true, ↓reduceIte] at h
+      cases h
+
+/-- **Distinct, for shadow updates.** If the ghost check of one
+iteration's updates runs to its end from an unmarked ghost, the updates,
+read as shadow accesses, write pairwise disjoint cells, when the box of
+each check has fuel for its indices. No no-wrap premise: two ranges that
+share a cell share the larger of their starts, a cell below 2^64 that
+the later check reads at its own offset. -/
+theorem distinct_of_ghost_shadow (site fuel : Nat) (us : List (Ptr × BitVec 64))
+    (o : Oracle) (t t' : ObjTable) (hus : ∀ u ∈ us, u.2.toNat ≤ fuel)
+    (h : (distinctGhost site fuel (KMem.const 0) us).run' o t = .ok ((), t')) :
+    us.Pairwise ShadowDisjointUpd :=
+  (ghost_aux_shadow site fuel o us [] _ t t' hus
     (fun _ _ => ⟨fun _ ⟨_, h, _⟩ => (by cases h), fun _ => rfl⟩) h).1
 
 end Distinct

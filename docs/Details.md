@@ -161,10 +161,23 @@ memory-safety violations are outcomes, not assumptions.
   read at the exits, the same holds when the counts of the two exits a
   run takes are equal (`LoopWrite.two_loop_effect_count`).
   A ghost check inside one iteration shows that its updates write
-  distinct cells (`LoopWrite.distinct_of_ghost`). Views whose cells can
+  distinct cells (`LoopWrite.distinct_of_ghost`; for the cells of shadow
+  updates, without the no-wrap premise,
+  `LoopWrite.distinct_of_ghost_shadow`). Views whose cells can
   be set freely, for completeness of instantiation: `KMem` cells and
   entries, and the `w`-byte loads of non-overlapping entries of a byte
   memory (`LoopWrite.mem_entry_free`).
+- `SeaBed/Shallow/LoopWriteShadow.lean`: loops that write a shadow
+  memory indexed by pointers (a `KMem c` accessed through `.shadow`
+  addresses, byte or keyed cells). The tile is a run of shadow cells
+  (`LoopWrite.ShadowTile`), with no pointer-piece premise and no bounds;
+  the no-wrap premise is on the offset `b.off + lo + len` itself. A loop
+  whose iterations fill adjacent tiles ends with the memory of a shadow
+  `sea.box.set` of stride 1 (`KTotal.boxSet`, without its guard;
+  `LoopWrite.tile_effect_shadow`), and so do two loops with interleaved
+  tiles (`LoopWrite.two_loop_effect_count_shadow`,
+  `LoopWrite.two_loop_effect_shadow`). Two `KMem`s with the same cells
+  are equal (`LoopWrite.kmem_ext`).
 - `SeaBed/Shallow/AMem.lean`: address-indexed memories
   (`!sea.mem<!sea.addr<64>, iC, keyed>` and the exact byte memory
   `!sea.mem<!sea.addr<64>, i8>`) as `AMem c`, a `c`-bit cell at every
@@ -307,6 +320,14 @@ memory-safety violations are outcomes, not assumptions.
   loop based elsewhere or with unequal counts; a pointer
   piece under a load; the ghost check of distinct writes on disjoint
   and on overlapping updates; and the axioms.
+- `SeaBed/Tests/LoopWriteShadow.lean`: a loop of shadow stores and two
+  loops of shadow memsets that write the halves of each tile, with every
+  premise of `LoopWrite.tile_effect_shadow` and
+  `LoopWrite.two_loop_effect_count_shadow` discharged; their runs, also
+  from a base near offset 2^64, where the pointer offsets wrap and the
+  shadow cells do not; the ghost check on shadow updates that pass offset
+  2^64, disjoint by `LoopWrite.distinct_of_ghost_shadow` but not as data
+  updates; and the axioms.
 - `SeaBed/Tests/AMem.lean`: runs of the loads and stores of address
   memories, a store that wraps past the last address, the free lemmas
   as the `hfree` of `LoopWrite.allCells_complete` for cells, bytes and

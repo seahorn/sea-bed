@@ -10,6 +10,7 @@ import SeaBed.Shallow.MemOps
 import SeaBed.Shallow.Loop
 import SeaBed.Shallow.LoopWrite
 import SeaBed.Shallow.LoopWriteMulti
+import SeaBed.Shallow.LoopWriteShadow
 import SeaBed.Shallow.AMem
 import SeaBed.Examples.StoreLoad
 import SeaBed.Examples.Join
@@ -656,3 +657,53 @@ sea-run. The cell view is what a keyed load or a one-byte load reads, and
 them apart.
 
 {docstring SeaBed.LoopWrite.amem_entry_free}
+
+## Loops that write a shadow memory
+
+Source:
+[`SeaBed/Shallow/LoopWriteShadow.lean`](source/SeaBed/Shallow/LoopWriteShadow.lean.html).
+Its checks are in
+[`SeaBed/Tests/LoopWriteShadow.lean`](source/SeaBed/Tests/LoopWriteShadow.lean.html).
+
+A shadow memory indexed by pointers is a `KMem c` accessed through `.shadow`
+addresses, with byte cells (`c = 8`) or keyed cells. Its accesses check
+nothing, and cell `j` of an access at `p` is offset `p.off.toNat + j`, a
+number that does not wrap. It holds no pointer pieces and no modification
+marks. The effect theorems carry over with fewer premises. The tile of an
+iteration is `ShadowTile b lo len`, the `len` cells from offset
+`(b.off + lo).toNat` of `b`'s object. `KFrame` keeps the cells outside it.
+The value premise reads the tile in the shadow's own numbering. There is no
+`hclean` and no in-bounds condition.
+
+{docstring SeaBed.LoopWrite.tile_effect_shadow}
+
+One premise does not go away, and it becomes absolute. The next tile starts
+at `b.off + lo + len`, a 64-bit sum that wraps, while the cells of a shadow
+access do not. A shadow memory has no object bound to keep `b.off + lo` low,
+so the tiles form one run only if `(b.off + lo).toNat + len.toNat < 2^64` at
+each step. A bound on `lo + len` alone, as for the data memory, is not
+enough. Under the absolute bound, a load at `b.add (lo + k)` reads the cell of
+the value premise (`shadow_off_add`). The tests show a store loop from offset
+`2^64 - 2`: its third store goes to offset `0`, while the set writes cell
+`2^64`.
+
+{docstring SeaBed.LoopWrite.two_loop_effect_count_shadow}
+
+`two_loop_effect_shadow` is its case of one fixed count. The proof tracks the
+written set (`KPainted`) with `kpainted_loop_count`, the shadow form of
+`painted_loop_count`. The adjacency premise asks for the absolute bound at
+every tile of both loops.
+
+The ghost check of `distinct` is the same program for shadow updates; only
+the cells it speaks of change.
+
+{docstring SeaBed.LoopWrite.distinct_of_ghost_shadow}
+
+Here the no-wrap premise of `distinct_of_ghost` is not needed. Two shadow
+ranges that share a cell share the larger of their starts, a cell below
+`2^64` that the later check reads at its own offset. The check is sound but
+not complete for an update that passes offset `2^64`. It reads that update's
+cells with `ptr.add`, at wrapped offsets, which may hold an earlier update's
+marks. The premises of `loop_effect` are stated over any view of the memory.
+For a `KMem` the view is its cells, and `kmem_ext` is the `hext` of
+`summary_unique` for that view.
