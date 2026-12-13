@@ -599,6 +599,23 @@ differs by an offset is the first with that offset added to the tiles
 (`tile_rebase`), which reduces it to the common base. The adjacency premise
 then holds only if the shifted tiles still interleave.
 
+The trip count need not be one number fixed before the loops. A program can
+check at each loop's exit that the iteration number equals a count computed
+from the exit values, and after the second loop that the two counts are
+equal. `two_loop_effect_count` takes the counts as functions of the exits
+(`count₁`, `count₂`) and is stated for any exit `e₁` at which the first loop
+of the run stops, so a consumer applies it to its own split run. It concludes
+the effect under the adjacency of the tiles below `count₁ e₁` and the
+equality of the counts of this pair of exits, the check after the second loop.
+Counts are numbers; a 64-bit count `trips` is `(trips e).toNat`, and the
+equality of the 64-bit counts gives that of the numbers.
+`two_loop_effect` is its case of one fixed count, and `painted_loop` that of
+`painted_loop_count`. The adjacency is a premise on the exit actually taken;
+`loop_exit_post` derives such a property of the exit from an inductive
+invariant.
+
+{docstring SeaBed.LoopWrite.two_loop_effect_count}
+
 Inside one iteration, a ghost check can show that its updates write distinct
 cells. `distinctGhost` runs, before each update, a `sea.box.all` asserting
 that a shadow memory is unmarked over the update's cells, and then marks them.
