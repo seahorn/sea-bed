@@ -16,6 +16,7 @@ import SeaBed.Shallow.LoopWrite
 import SeaBed.Shallow.LoopWriteMulti
 import SeaBed.Shallow.LoopWriteShadow
 import SeaBed.Shallow.AMem
+import SeaBed.Shallow.WitnessMerge
 import SeaBed.Deep.Syntax
 import SeaBed.Deep.Parse
 import SeaBed.Deep.Regions
@@ -57,6 +58,7 @@ import SeaBed.Tests.LoopWrite
 import SeaBed.Tests.LoopWriteMulti
 import SeaBed.Tests.LoopWriteShadow
 import SeaBed.Tests.AMem
+import SeaBed.Tests.WitnessMerge
 import SeaBed.Examples.StoreLoad
 import SeaBed.Examples.Join
 import SeaBed.Examples.Diamonds
