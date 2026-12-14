@@ -187,6 +187,24 @@ memory-safety violations are outcomes, not assumptions.
   can be set freely (`LoopWrite.amem_cell_free`,
   `LoopWrite.amem_entry_free`). Not read by the deep embedding, so not
   checked against sea-run; no range ops and no `sea.mem.nondet`.
+- `SeaBed/Shallow/WitnessMerge.lean`: merging witness nondets, nondets
+  used only in assert conditions. A program is a list of steps
+  (`WitnessMerge.Step`): acts, which do not see the witnesses, and
+  asserts `wassert k site φ` whose condition is a pure function of the
+  state and the witness values. The merged program draws one nondet `c`
+  and gives witness `k` the value `f k c`. Merged runs are original runs
+  (`WitnessMerge.prog_run_merged`, on `replayOracle`); an original run is
+  a merged run or the merged run fails an assert
+  (`WitnessMerge.merged_run_prog`, on `mergeOracle`). So the two fail an
+  assert from the same tables (`WitnessMerge.failsAt_merged_iff`, with
+  `Sea.FailsAt`) and are safe together (`WitnessMerge.safe_merged_iff`).
+  Conditions: distinct witness sites, acts that read neither the witness
+  sites nor the site of `c`, each assert reading at most one witness
+  (`Step.OneWitness`), and each `f k` onto. Nondets on exclusive paths
+  may share one nondet, exactly and with any uses
+  (`WitnessMerge.oneNondet_run_twoNondets`,
+  `WitnessMerge.twoNondets_run_oneNondet`). Where a nondet is drawn does
+  not change a run (`Sea.nondet_comm`).
 - `SeaBed/Shallow/KMem.lean`: the memories other than the byte data
   memory, as one value type `KMem c` of `c`-bit cells keyed by object
   and offset, and their accesses, after sea-run at sea-mlir 067e18ac:
@@ -332,6 +350,12 @@ memory-safety violations are outcomes, not assumptions.
   memories, a store that wraps past the last address, the free lemmas
   as the `hfree` of `LoopWrite.allCells_complete` for cells, bytes and
   wrapping entries, and the axioms.
+- `SeaBed/Tests/WitnessMerge.lean`: two box checks on a pure shadow
+  memory, each reading one witness, merged with `t_k = c - off_k`, with
+  every hypothesis of `WitnessMerge.failsAt_merged_iff` discharged and
+  runs on the oracles of both directions; counterexamples for an assert
+  that reads two merged witnesses and for a witness that reaches an
+  assume; one nondet shared by the two sides of a branch; and the axioms.
 - `SeaBed/Tests/KeyedMem.lean`: four programs on keyed, shadow and
   key-indexed memories (a keyed memory with inputs, a shadow memory with
   range ops past the end of an object and through a branch, a

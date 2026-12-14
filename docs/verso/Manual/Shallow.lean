@@ -12,6 +12,7 @@ import SeaBed.Shallow.LoopWrite
 import SeaBed.Shallow.LoopWriteMulti
 import SeaBed.Shallow.LoopWriteShadow
 import SeaBed.Shallow.AMem
+import SeaBed.Shallow.WitnessMerge
 import SeaBed.Examples.StoreLoad
 import SeaBed.Examples.Join
 import SeaBed.Examples.Diamonds
@@ -707,3 +708,73 @@ cells with `ptr.add`, at wrapped offsets, which may hold an earlier update's
 marks. The premises of `loop_effect` are stated over any view of the memory.
 For a `KMem` the view is its cells, and `kmem_ext` is the `hext` of
 `summary_unique` for that view.
+
+# Merging witness nondets
+
+Source:
+[`SeaBed/Shallow/WitnessMerge.lean`](source/SeaBed/Shallow/WitnessMerge.lean.html).
+Its checks are in
+[`SeaBed/Tests/WitnessMerge.lean`](source/SeaBed/Tests/WitnessMerge.lean.html).
+
+A _witness_ is a nondet whose value is used only in assert conditions. It
+reaches no store, branch, assume, call, other nondet or checked memory
+access. Instantiating several `sea.box.all`s at chosen cells makes one witness
+per box. Witnesses of one width may be merged: one nondet `c` replaces them,
+and witness `k` becomes `f k c` for an onto `f k`, such as `c - off_k`. The
+merged program fails an assert exactly when the original does.
+
+The theorem is about a model of the programs with witnesses, a list of steps
+over a state of the caller's choice.
+
+{docstring SeaBed.WitnessMerge.Step}
+
+An act is any computation of the monad, but it sees only the state, never the
+witnesses. A witness's value enters only through the condition of a
+`wassert`, a pure function that returns a `Bool`. A load in a witness's cone
+is therefore a load of an unchecked memory, such as a shadow memory, inside
+that condition. A checked load in the cone is outside the model, so a witness
+never causes a memory-safety error. A memory check that a client writes as an
+explicit assert before an access is an assert like any other. An assert under
+a branch whose condition reads no witness is a `wassert` whose condition
+includes the branch condition. The original program `prog` reads witness `k`
+from its own site. The merged program `merged` draws `c` before every step.
+Where a nondet is drawn does not change a run (`Sea.nondet_comm`).
+
+Merged runs are original runs. The oracle that shows it sets each witness site
+to `f k c`.
+
+{docstring SeaBed.WitnessMerge.prog_run_merged}
+
+The other direction keeps the failure, not the exact run. The oracle for the
+merged program sets `c` to `g k v`, where `k` is the witness of the original
+run's first failing assert, `v` its value and `g k` a right inverse of `f k`.
+The witnesses do not change the state, so the merged run reaches that assert
+unless an earlier assert fails first.
+
+{docstring SeaBed.WitnessMerge.merged_run_prog}
+
+{docstring SeaBed.WitnessMerge.failsAt_merged_iff}
+
+`safe_merged_iff` gives the same for `Sea.Safe`. `refines_merged_prog` and
+`refines_prog_merged` state the two directions as `Sea.Refines`. Every
+violation counts there. An original run that ends in `memError`, `limit` or
+`stuck` in an act is matched by a merged run with the same outcome or a failed
+assert.
+
+The one-witness condition `OneWitness` is a hypothesis, and the tests show
+why it cannot be dropped. Take `assert (x_0 == x_1)` with `f k = id`: the
+original fails at `x_0 = 0, x_1 = 1`, and the merged program, where both are
+`c`, never fails. A witness that reaches an assume is not a witness. Take
+`assume (x_0 != 0); assert (x_1 != 0)`: the original fails at `x_0 = 1, x_1 =
+0`, and the merged program never fails. In the model, that assume is an act
+that reads a witness site, which `ActIgnores` rules out.
+
+Nondets on mutually exclusive paths may share one nondet, whatever their uses.
+The rule is exact in both directions.
+
+{docstring SeaBed.WitnessMerge.oneNondet_run_twoNondets}
+
+`twoNondets_run_oneNondet` is the converse, and `failsAt_oneNondet_iff` and
+`safe_oneNondet_iff` are the corollaries. Witnesses in loops, witnesses of
+different widths, and an assert that reads two merged witnesses are not
+covered.
