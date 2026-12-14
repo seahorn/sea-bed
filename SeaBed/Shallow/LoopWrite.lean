@@ -96,6 +96,14 @@ needs neither `Pair` (adjacent tiles without wrap are disjoint) nor
 `KeepsTable`; in exchange the value is a function of the offset alone
 and the tiles are one ascending contiguous run.
 
+`tile_effect_noPtr` replaces the tile premise on pieces by one on the
+whole memory: the memory a continuing iteration ends with holds no
+pointer piece (`Mem.NoPtr`). That is what a body of integer stores and
+memsets of any length gives from a memory with no piece
+(`noPtr_run'_store`, `noPtr_run'_memset`), with no premise that the
+writes cover the tile: a tile cell the iteration does not write keeps
+its bits, which the value check reads, and its piece, which is none.
+
 ## A store loop is a `sea.box.set`
 
 `storeLoop_eq_boxSet`: the loop `for (i = 0; i <u n; ++i) p[i] := g(i)`
@@ -827,6 +835,72 @@ theorem tile_effect (body : X → S → Sea (LoopStep S E)) (x : X) (inv : S →
   intro fuel o t e t' h
   exact key fuel 0 s0 o t e t' hinit (Nat.le_refl _)
     (by rw [BitVec.sub_self, BitVec.toNat_zero, Mem.setRun_zero]) h
+
+/-- A memset writes plain bits: it adds no pointer piece, whatever its
+length, tracked or not. -/
+theorem noPtr_memset (m : Mem) (p : Ptr) (v : BitVec 8) (len : BitVec 64) (tracked : Bool)
+    (h : m.NoPtr) : (Total.memset m p v len tracked).NoPtr := by
+  intro o x
+  unfold Total.memset
+  split
+  · exact h o x
+  · split <;> simp only [Mem.track, Mem.fill] <;> split <;> simp_all [Mem.NoPtr]
+
+/-- An integer `sea.store` that does not fail leaves a memory with no
+pointer piece when it starts from one (`Mem.noPtr_writeBytes`). -/
+theorem noPtr_run'_store (n : Nat) (m : Mem) (p : Ptr) (v : BitVec (8 * n)) (o : Oracle)
+    (t : ObjTable) (m' : Mem) (t' : ObjTable)
+    (hr : (Sea.store n m p v).run' o t = .ok (m', t')) (h : m.NoPtr) : m'.NoPtr := by
+  have he : (Sea.store n m p v).run' o t = Sea.store n m p v o t := rfl
+  rw [he, Sea.store_eq_guard] at hr
+  cases hg : Guard.store t p n with
+  | error e => rw [hg] at hr; cases hr
+  | ok u =>
+    rw [hg] at hr
+    cases hr
+    exact Mem.noPtr_writeBytes m p n v h
+
+/-- A `sea.memset` of any length that does not fail leaves a memory with
+no pointer piece when it starts from one. -/
+theorem noPtr_run'_memset (m : Mem) (p : Ptr) (v : BitVec 8) (len : BitVec 64) (tracked : Bool)
+    (o : Oracle) (t : ObjTable) (m' : Mem) (t' : ObjTable)
+    (hr : (Sea.memset m p v len tracked).run' o t = .ok (m', t')) (h : m.NoPtr) : m'.NoPtr := by
+  have he : (Sea.memset m p v len tracked).run' o t = Sea.memset m p v len tracked o t := rfl
+  rw [he, Sea.memset_eq_guard] at hr
+  cases hg : Guard.memset t p len with
+  | error e => rw [hg] at hr; cases hr
+  | ok u =>
+    rw [hg] at hr
+    cases hr
+    exact noPtr_memset m p v len tracked h
+
+/-- **`tile_effect` with no pointer piece anywhere.** As `tile_effect`,
+with `hclean` replaced by `hnoptr`: the memory each continuing iteration
+ends with holds no pointer piece. A body whose memory is built from
+`mem s` by integer stores and memsets of any length gives it when the
+invariant says `(mem s).NoPtr` (`noPtr_run'_store`,
+`noPtr_run'_memset`); the writes need not cover the tile. -/
+theorem tile_effect_noPtr (body : X → S → Sea (LoopStep S E)) (x : X) (inv : S → Prop)
+    (mem : S → Mem) (emem : E → Mem) (b : Ptr) (lo len : S → BitVec 64)
+    (count : E → BitVec 64) (value : BitVec 64 → BitVec 8) (s0 : S)
+    (hinit : inv s0)
+    (hind : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') → inv s')
+    (hnoptr : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
+      (mem s').NoPtr)
+    (hwithin : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
+      Frame (Tile b (lo s) (len s)) (mem s) (mem s'))
+    (hvalue : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
+      ∀ k < (len s).toNat,
+        (mem s').byte b.obj (b.off + lo s + BitVec.ofNat 64 k) = value (lo s + BitVec.ofNat 64 k))
+    (htile : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
+      lo s' = lo s + len s ∧ (lo s).toNat + (len s).toNat < 2 ^ 64)
+    (hexit : ∀ v t s e t', inv s → (body x s).run' v t = .ok (.exit e, t') →
+      emem e = mem s ∧ count e = lo s) :
+    ∀ fuel o t e t', (Sea.loop fuel body x s0).run' o t = .ok (e, t') →
+      emem e = Total.boxSet (mem s0) (b.add (lo s0)) (count e - lo s0) false
+        (fun k => value (lo s0 + k)) :=
+  tile_effect body x inv mem emem b lo len count value s0 hinit hind
+    (fun v t s s' t' hs hb o k _ => hnoptr v t s s' t' hs hb o k) hwithin hvalue htile hexit
 
 end Tiling
 

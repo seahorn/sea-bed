@@ -507,6 +507,19 @@ the offset alone, and the tiles form one ascending run. The tile each step
 writes must hold no pointer piece, because the value check reads bytes only
 and a set writes plain bits. Pointer pieces elsewhere are allowed.
 
+{docstring SeaBed.LoopWrite.tile_effect_noPtr}
+
+A client often knows more: no cell of the memory holds a pointer piece at
+all, because the program stores no pointer. Then the premise is about the
+whole memory at the end of the iteration, and the writes need not cover the
+tile: a tile cell the iteration leaves alone keeps its bits, which the value
+check reads, and holds no piece. Integer stores of any width and memsets of
+any length keep a memory without pieces.
+
+{docstring SeaBed.LoopWrite.noPtr_run'_store}
+
+{docstring SeaBed.LoopWrite.noPtr_run'_memset}
+
 ## A store loop is a `sea.box.set`
 
 {docstring SeaBed.LoopWrite.storeLoop_eq_boxSet}

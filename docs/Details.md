@@ -148,7 +148,10 @@ memory-safety violations are outcomes, not assumptions.
   (`LoopWrite.storeLoop_eq_boxSet`); a loop whose iterations fill
   adjacent tiles with a declared value, and leave no pointer piece in
   their tile, ends with the memory a `sea.box.set` of that value writes
-  (`Total.boxSet`, without its guard; `LoopWrite.tile_effect`); a `sea.box.all` assumption
+  (`Total.boxSet`, without its guard; `LoopWrite.tile_effect`, and
+  `LoopWrite.tile_effect_noPtr` when no cell holds a pointer piece, which
+  integer stores and memsets of any length keep: `LoopWrite.noPtr_run'_store`,
+  `LoopWrite.noPtr_run'_memset`); a `sea.box.all` assumption
   instantiated at some cells is sound, and complete when the instances
   cover the cells read and the body is satisfiable elsewhere
   (`LoopWrite.allCells_sound`, `LoopWrite.allCells_complete`).
