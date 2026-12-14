@@ -204,7 +204,8 @@ memory-safety violations are outcomes, not assumptions.
   may share one nondet, exactly and with any uses
   (`WitnessMerge.oneNondet_run_twoNondets`,
   `WitnessMerge.twoNondets_run_oneNondet`). Where a nondet is drawn does
-  not change a run (`Sea.nondet_comm`).
+  not change a run (`Sea.nondet_comm`), and reading a site twice is one
+  draw (`Sea.nondet_dup`).
 - `SeaBed/Shallow/KMem.lean`: the memories other than the byte data
   memory, as one value type `KMem c` of `c`-bit cells keyed by object
   and offset, and their accesses, after sea-run at sea-mlir 067e18ac:

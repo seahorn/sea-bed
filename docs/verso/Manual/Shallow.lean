@@ -738,7 +738,8 @@ explicit assert before an access is an assert like any other. An assert under
 a branch whose condition reads no witness is a `wassert` whose condition
 includes the branch condition. The original program `prog` reads witness `k`
 from its own site. The merged program `merged` draws `c` before every step.
-Where a nondet is drawn does not change a run (`Sea.nondet_comm`).
+Where a nondet is drawn does not change a run (`Sea.nondet_comm`), and
+reading a site twice is one draw (`Sea.nondet_dup`).
 
 Merged runs are original runs. The oracle that shows it sets each witness site
 to `f k c`.
@@ -767,7 +768,9 @@ original fails at `x_0 = 0, x_1 = 1`, and the merged program, where both are
 `c`, never fails. A witness that reaches an assume is not a witness. Take
 `assume (x_0 != 0); assert (x_1 != 0)`: the original fails at `x_0 = 1, x_1 =
 0`, and the merged program never fails. In the model, that assume is an act
-that reads a witness site, which `ActIgnores` rules out.
+that reads a witness site, which `ActIgnores` rules out; the tests also
+prove this counterexample in the model, with the assume as a step that
+reads the witness site (`assumeAct_counterexample`).
 
 Nondets on mutually exclusive paths may share one nondet, whatever their uses.
 The rule is exact in both directions.

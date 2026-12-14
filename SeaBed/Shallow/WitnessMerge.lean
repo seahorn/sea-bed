@@ -46,8 +46,9 @@ whose condition does not read a witness is `φ s x = !b s || ψ s x`.
 The original program `prog xsite steps s0` reads witness `k` from the
 scalar site `xsite k` (at context `[]`), at every `wassert`. A nondet of
 the shallow embedding only reads the oracle, so where it is drawn does
-not matter (`Sea.nondet_comm`); reading the site at each use is the same
-as drawing it once at its own position. The merged program `merged csite
+not matter (`Sea.nondet_comm` moves a draw); reading the site at each use
+is the same as drawing it once at its own position (`Sea.nondet_dup`:
+re-reading a site is one draw). The merged program `merged csite
 f steps s0` draws `c` from site `csite` once, before every step, and
 gives each `wassert` the vector `fun k => f k c`.
 
@@ -101,6 +102,15 @@ theorem nondet_comm (x : Sea α) (w site : Nat) (k : α → BitVec w → Sea β)
   funext o t
   show (x >>= fun a => nondet w site >>= k a).run' o t =
     (nondet w site >>= fun v => x >>= fun a => k a v).run' o t
+  simp only [run'_bind, run'_nondet]
+
+/-- Reading the same site twice is one draw. -/
+theorem nondet_dup (w site : Nat) (k : BitVec w → BitVec w → Sea β) :
+    (do let v ← nondet w site; let v' ← nondet w site; k v v') =
+      (do let v ← nondet w site; k v v) := by
+  funext o t
+  show (nondet w site >>= fun v => nondet w site >>= k v).run' o t =
+    (nondet w site >>= fun v => k v v).run' o t
   simp only [run'_bind, run'_nondet]
 
 /-- `p` fails an assert from table `t`: some oracle drives it to
@@ -393,7 +403,8 @@ theorem prog_run_merged (xsite : Fin n → Nat) (csite : Nat) (f : Fin n → Bit
 /-- **Original to merged.** The run of the original program on `o` from
 `s0` and `t` is the run of the merged program on `mergeOracle`, which
 differs from `o` only at `csite`, or the merged run fails an assert (one
-that comes before the original's first failing assert).
+reached no later than the original's first failing assert, or the end
+of its run).
 
 Conditions: `g k` is a right inverse of `f k` (`hfg`; `f k` is onto),
 each assert reads at most one witness (`hone`), and no act reads `csite`

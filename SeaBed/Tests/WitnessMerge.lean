@@ -16,7 +16,10 @@ Checks of `SeaBed.Shallow.WitnessMerge`.
   `mergeOracle`) at work, including a failure of the second assert.
 * Two counterexamples, for the two side conditions: an assert that reads
   two merged witnesses, and a witness that reaches an assume. In both the
-  original program fails an assert and the merged one never does.
+  original program fails an assert and the merged one never does. The
+  assume case is proved twice: by hand (`assume_counterexample`, the
+  programs written out) and in the model (`assumeAct_counterexample`, where
+  the original never fails and the merged program does).
 * Sharing one nondet across the two sides of a branch, with every
   hypothesis of `failsAt_oneNondet_iff` discharged.
 -/
@@ -216,6 +219,28 @@ theorem assumeAct_reads_witness : ¬ assumeAct.ActIgnores (Keys.sites xsite) := 
       .error .blocked := this
   cases h'
 
+/-- The in-model counterexample for dropping `ActIgnores` (`hactsX`): an act
+reads witness site 20 and assumes it is nonzero, then an assert reads the
+witness. The original never fails, since the assume blocks `x_0 = 0`; the
+merged program draws `c` at site 30, which the act does not read, and fails
+at `c = 0`. -/
+def asr : Step Unit 8 1 := .wassert 0 0 fun _ x => x 0 != 0
+
+def idf1 : Fin 1 → BitVec 8 → BitVec 8 := fun _ c => c
+
+def assumeAct1 : Step Unit 8 1 := .act fun _ => do
+  let v ← Sea.nondet 8 20
+  Sea.assume (v != 0)
+
+theorem assumeAct_counterexample :
+    ¬ FailsAt (prog (fun _ : Fin 1 => 20) [assumeAct1, asr] ()) .empty ∧
+      FailsAt (merged 30 idf1 [assumeAct1, asr] ()) .empty := by
+  refine ⟨?_, ⟨Oracle.zero.setScalar 20 8 1, 0, rfl⟩⟩
+  rintro ⟨o, site, h⟩
+  simp only [run'_prog, runSteps, assumeAct1, asr, Step.run, run'_bind, run'_nondet,
+    run'_assume, run'_pure, run'_check] at h
+  by_cases hc : o.scalar 20 8 = 0#8 <;> simp [hc] at h
+
 /-! ## One nondet on exclusive paths -/
 
 /-- `b ← nondet [5] : i1; if b then assert (x != 3) else assert (y != 4)`,
@@ -255,6 +280,14 @@ def o2 : Oracle := (Oracle.zero.setScalar 5 1 0).setScalar 7 8 4
 info: 'SeaBed.Sea.nondet_comm' depends on axioms: [propext, Quot.sound]
 -/
 #guard_msgs in #print axioms SeaBed.Sea.nondet_comm
+/--
+info: 'SeaBed.Sea.nondet_dup' depends on axioms: [propext, Quot.sound]
+-/
+#guard_msgs in #print axioms SeaBed.Sea.nondet_dup
+/--
+info: 'SeaBed.Tests.WitnessMerge.assumeAct_counterexample' depends on axioms: [propext, Quot.sound]
+-/
+#guard_msgs in #print axioms assumeAct_counterexample
 /--
 info: 'SeaBed.Oracle.scalar_setScalars' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
