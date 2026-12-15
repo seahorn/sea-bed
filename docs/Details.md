@@ -181,6 +181,16 @@ memory-safety violations are outcomes, not assumptions.
   tiles (`LoopWrite.two_loop_effect_count_shadow`,
   `LoopWrite.two_loop_effect_shadow`). Two `KMem`s with the same cells
   are equal (`LoopWrite.kmem_ext`).
+- `SeaBed/Shallow/LoopWriteMask.lean`: loops whose iterations write a
+  masked part of their tile, rows of a pitched block with gaps between
+  them. The iteration changes only the cells of its tile whose offset a
+  `mask` selects (`LoopWrite.MaskTile`, `LoopWrite.MaskShadowTile`); the
+  gaps keep the initial memory. When the unmasked cells of the hull hold
+  a declared `gap` in the initial memory (a condition on the exit taken),
+  the exit memory is the `sea.box.set` of `value` on masked offsets and
+  `gap` elsewhere (`LoopWrite.maskedValue`): `LoopWrite.masked_tile_effect`,
+  `LoopWrite.masked_tile_effect_noPtr` and, for a shadow memory,
+  `LoopWrite.masked_tile_effect_shadow`.
 - `SeaBed/Shallow/AMem.lean`: address-indexed memories
   (`!sea.mem<!sea.addr<64>, iC, keyed>` and the exact byte memory
   `!sea.mem<!sea.addr<64>, i8>`) as `AMem c`, a `c`-bit cell at every
@@ -350,6 +360,12 @@ memory-safety violations are outcomes, not assumptions.
   shadow cells do not; the ghost check on shadow updates that pass offset
   2^64, disjoint by `LoopWrite.distinct_of_ghost_shadow` but not as data
   updates; and the axioms.
+- `SeaBed/Tests/LoopWriteMask.lean`: a pitched loop of shadow stores
+  (every second cell) with every premise of
+  `LoopWrite.masked_tile_effect_shadow` discharged; its runs, also from a
+  memory whose gaps do not hold the gap value, where the loop and the set
+  differ; `tile_effect` as the masked form with every offset selected;
+  and the axioms.
 - `SeaBed/Tests/AMem.lean`: runs of the loads and stores of address
   memories, a store that wraps past the last address, the free lemmas
   as the `hfree` of `LoopWrite.allCells_complete` for cells, bytes and

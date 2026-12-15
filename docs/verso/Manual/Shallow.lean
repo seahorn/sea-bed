@@ -11,6 +11,7 @@ import SeaBed.Shallow.Loop
 import SeaBed.Shallow.LoopWrite
 import SeaBed.Shallow.LoopWriteMulti
 import SeaBed.Shallow.LoopWriteShadow
+import SeaBed.Shallow.LoopWriteMask
 import SeaBed.Shallow.AMem
 import SeaBed.Shallow.WitnessMerge
 import SeaBed.Examples.StoreLoad
@@ -794,3 +795,32 @@ The rule is exact in both directions.
 `safe_oneNondet_iff` are the corollaries. Witnesses in loops, witnesses of
 different widths, and an assert that reads two merged witnesses are not
 covered.
+
+## Tiles with gaps
+
+A loop over a pitched two-dimensional block writes rows of width `w` at a
+pitch `P > w`. The hull of the rows an iteration writes, `[lo, lo + len)`,
+has gaps that no iteration writes, so `hvalue` of `tile_effect` cannot hold
+there. The masked form takes a `mask` of the offset from `b`: the iteration
+changes only the masked cells of its tile (`MaskTile`) and leaves them
+holding `value`. The gaps keep the initial memory.
+
+{docstring SeaBed.LoopWrite.masked_tile_effect}
+
+A `sea.box.set` body is pure integer code and cannot read the initial memory
+at the gaps. The client states what they hold, a function `gap` of the
+offset, and the conclusion holds under the gap condition of the exit taken:
+the unmasked cells of the hull `[lo s0, count e)` hold `gap` in the initial
+memory. The condition is about the initial memory only, so a client checks it
+once after the loop, not in each iteration. The set then writes
+`maskedValue mask value gap`: `value` on masked offsets, `gap` elsewhere.
+With the mask that selects every offset this is `tile_effect`.
+
+{docstring SeaBed.LoopWrite.masked_tile_effect_noPtr}
+
+{docstring SeaBed.LoopWrite.masked_tile_effect_shadow}
+
+The tests apply the shadow form to a loop that stores every second cell
+(rows of width 1 at pitch 2), with every premise discharged, and run it from
+a memory whose gaps do not hold the gap value: the loop keeps them, the set
+overwrites them, so the gap condition cannot be dropped.
