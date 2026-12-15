@@ -37,6 +37,7 @@ RENDERED = [
     'SeaBed.Deep.Cert.block_run', 'SeaBed.Deep.Cert.cert_of_entry',
     'SeaBed.Deep.Cert.Check.checkBuilt',
     'SeaBed.Sea.summaryPost', 'SeaBed.Sea.summaryExit', 'SeaBed.Sea.summaryPost_refines',
+    'SeaBed.Sea.Holds', 'SeaBed.Sea.Holds.loopFrom', 'SeaBed.Sea.Reach',
     'SeaBed.Sea.assume', 'SeaBed.Sea.ptrCmp', 'SeaBed.Sea.ptrDeref', 'SeaBed.Deep.BoolK',
     'SeaBed.Sym.SafeOutcome', 'SeaBed.Sym.safe_of_cert', 'SeaBed.Sym.Deep.SafePost',
     'SeaBed.Sym.Deep.SafeAt', 'SeaBed.Sym.Exact.block_coverage',

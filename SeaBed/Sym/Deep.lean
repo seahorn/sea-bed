@@ -17,12 +17,17 @@ namespace SeaBed.Sym.Deep
 open SeaBed SeaBed.Deep
 
 /-- Postcondition safety of a shallow computation `x : Sea α` starting at `(o, t)`:
-any normal return satisfies `Q a t'`, and any error is `.blocked`. -/
+any normal return satisfies `Q a t'`, and any error is `.blocked`. The
+instance of `Sea.Holds` whose outcome condition is `e = .blocked`
+(`safePost_iff_holds`). A definition, not an abbreviation: the tactics of
+`SeaBed.Sym.DeepTactic` stop at it when they unfold a goal. -/
 def SafePost {α : Type} (x : Sea α) (Q : α → ObjTable → Prop) (o : Oracle) (t : ObjTable) :
     Prop :=
-  match x.run' o t with
-  | .ok (a, t') => Q a t'
-  | .error e => e = .blocked
+  Sea.Holds x Q (fun e => e = .blocked) o t
+
+/-- `SafePost` is `Sea.Holds` with the outcome condition "is blocked". -/
+theorem safePost_iff_holds {α : Type} {x : Sea α} {Q : α → ObjTable → Prop} {o : Oracle}
+    {t : ObjTable} : SafePost x Q o t ↔ Sea.Holds x Q (fun e => e = .blocked) o t := Iff.rfl
 
 /-- `SafePost` specialized to `p.denoteBlocks lf fuel fr b env`. -/
 abbrev SafeAt (p : Prog) (lf fuel : Nat) (fr : Frame) (b : Nat) (env : Env)
@@ -51,11 +56,8 @@ theorem safe_of_safeAt_entry (p : Prog) (lf : Nat)
     Sea.Safe (p.denoteAt lf) := by
   rw [Sea.safe_iff_run]
   intro o t e he
-  have hs := h o t
-  simp only [SafeAt, SafePost] at hs
   have he' : (p.denoteBlocks lf p.blocks.size .top 0 p.env0).run' o t = .error e := he
-  rw [he'] at hs
-  exact hs
+  exact (h o t).error he'
 
 theorem safe_denote_of_entry (p : Prog)
     (h : ∀ o t, SafeAt p 0 p.blocks.size .top 0 p.env0 (fun _ _ => True) o t) :
@@ -101,7 +103,8 @@ theorem SafePost.bind_eq {α β : Type} (x : Sea α) (k : α → Sea β) (Q : β
       match x.run' o t with
       | .ok (a, t') => SafePost (k a) Q o t'
       | .error e => e = .blocked := by
-  simp only [SafePost, Sea.run'_bind]
+  rw [SafePost, Sea.holds_bind]
+  unfold Sea.Holds
   cases x.run' o t with
   | error e => rfl
   | ok p => rfl
@@ -993,6 +996,8 @@ theorem term_loop (p : Prog) (lf fuel : Nat) (fr : Frame)
   simp only [loopCont, hvx, hx, hvs, hs]
   exact h
 
+/-- The loop rule `Sea.Holds.loopFrom` for `SafePost`, followed by a
+continuation: the fuel cut is `blocked`, which `SafePost` allows. -/
 theorem SafePost.loopFrom_bind {X S E β : Type}
     (body : X → S → Sea (LoopStep S E)) (x : X)
     (cont : E → Sea β) (Q : β → ObjTable → Prop)
@@ -1008,27 +1013,11 @@ theorem SafePost.loopFrom_bind {X S E β : Type}
         (o.shift [.iter n]) t')
     (hexit : ∀ (e : E) (t' : ObjTable), post e t' → SafePost (cont e) Q o t') :
     ∀ (lf n : Nat) (s : S) (t : ObjTable), inv n s t →
-      SafePost (Sea.loopFrom body x lf n s >>= cont) Q o t
-  | 0, _, _, _, _ => by
-    rw [SafePost.bind_eq]
-    rfl
-  | lf + 1, n, s, t, hinv => by
-    rw [SafePost.bind_eq, Sea.run'_loopFrom_succ]
-    have hb := hstep n s t hinv
-    simp only [SafePost] at hb
-    cases hrun : (body x s).run' (o.shift [.iter n]) t with
-    | error e =>
-      rw [hrun] at hb
-      exact hb
-    | ok pair =>
-      obtain ⟨st, t'⟩ := pair
-      rw [hrun] at hb
-      cases st with
-      | next s' =>
-        have ih := SafePost.loopFrom_bind body x cont Q o inv post hstep hexit lf (n + 1) s' t' hb
-        rwa [SafePost.bind_eq] at ih
-      | exit e =>
-        exact hexit e t' hb
+      SafePost (Sea.loopFrom body x lf n s >>= cont) Q o t :=
+  fun lf n s t h => Sea.Holds.bind
+    ((Sea.Holds.loopFrom (Q := post) (Qe := fun e => e = .blocked) rfl
+      (fun n s t h => (hstep n s t h).mono (fun st _ hp => by cases st <;> exact hp)
+        fun _ he => he) lf n s t h).mono hexit fun _ he => he)
 
 /-- Inductive invariant + postcondition rule for `Sea.loop lf body x s0 >>= cont`,
 passing the exact shifted oracle `o.shift [.iter n]` to each iteration. -/

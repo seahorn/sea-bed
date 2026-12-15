@@ -623,9 +623,9 @@ private theorem genBodyVC_spec {slots : Nat} {kmap : Nat → Option Kind}
       · simp only [SafeBody, denoteBody, Instr.denote, Env.gets, List.map, hevc, Kind.toVal,
           VC.eval, SafePost]
         cases hcond : (σ.get c .bool hc : Bool)
-        · simp [run'_eff_assume]
-        · refine ⟨fun h => fun _ => hiff.mp (by simpa [SafePost, run'_eff_assume, Env.setDst] using h),
-                  fun h => by simpa [SafePost, run'_eff_assume, Env.setDst] using hiff.mpr (h rfl)⟩
+        · simp [Sea.Holds, run'_eff_assume]
+        · refine ⟨fun h => fun _ => hiff.mp (by simpa [SafePost, Sea.Holds, run'_eff_assume, Env.setDst] using h),
+                  fun h => by simpa [SafePost, Sea.Holds, run'_eff_assume, Env.setDst] using hiff.mpr (h rfl)⟩
     | check site c hcD hc =>
       have hevc := rd_of_realizes hreal hcD hc
       obtain ⟨vc, hvc, hiff⟩ := ih hreal hcont
@@ -634,9 +634,9 @@ private theorem genBodyVC_spec {slots : Nat} {kmap : Nat → Option Kind}
       · simp only [SafeBody, denoteBody, Instr.denote, Env.gets, List.map, hevc, Kind.toVal,
           VC.eval, SafePost]
         cases hcond : (σ.get c .bool hc : Bool)
-        · simp [run'_eff_check]
-        · refine ⟨fun h => ⟨rfl, hiff.mp (by simpa [SafePost, run'_eff_check, Env.setDst] using h)⟩,
-                  fun h => by simpa [SafePost, run'_eff_check, Env.setDst] using hiff.mpr h.2⟩
+        · simp [Sea.Holds, run'_eff_check]
+        · refine ⟨fun h => ⟨rfl, hiff.mp (by simpa [SafePost, Sea.Holds, run'_eff_check, Env.setDst] using h)⟩,
+                  fun h => by simpa [SafePost, Sea.Holds, run'_eff_check, Env.setDst] using hiff.mpr h.2⟩
 
 private theorem bindParams_vals_realizes {slots : Nat} {kmap : Nat → Option Kind}
     {ps as : List Nat} {defdSrc defdAcc : Nat → Prop}
@@ -773,7 +773,7 @@ private theorem genBlockVC_spec {p : Prog} {kmap : Nat → Option Kind} {rank : 
         | unreachable loc =>
           refine ⟨.tt, ?_, ?_⟩
           · simp [genTermVC?]
-          · simp [tailK, htm, SafePost, Frame.unreachable, Sea.unreachable, VC.eval]
+          · simp [tailK, htm, SafePost, Sea.Holds, Frame.unreachable, Sea.unreachable, VC.eval]
         | br d args hd hrank hedge =>
           have hdSome : p.blocks[d]? = some p.blocks[d] := by simp [hd]
           obtain ⟨σ'', hbind, hreal''⟩ := enter_realizes hdSome hreal' (hedge _ hdSome)
@@ -854,18 +854,11 @@ theorem safe_iff_vc {p : Prog} {kmap : Nat → Option Kind} {rank : Nat → Nat}
   · intro hsafe o t
     obtain ⟨vc, hvc, hiff⟩ := genBlockVC_spec (lf := lf) hwf hsz hwf.nonempty hreal0
     refine ⟨vc, hvc, ?_⟩
-    apply hiff.mp
-    simp only [SafeAt, SafePost]
-    cases hrun : (p.denoteBlocks lf p.blocks.size .top 0 p.env0).run' o t with
-    | ok _ => trivial
-    | error e => exact hsafe o t e hrun
+    exact hiff.mp (Sea.Holds.intro (fun _ _ _ => trivial) (hsafe o t))
   · intro hvc o t e he
     obtain ⟨vc, hgen, heval⟩ := hvc o t
     have hex := block_exact (lf := lf) hwf hsz hwf.nonempty hreal0 hgen
     have hsat := hex.mpr heval
-    dsimp only [Prog.denoteAt] at he
-    dsimp only [SafeAt, SafePost, Frame.R] at hsat
-    rw [he] at hsat
-    exact hsat
+    exact hsat.error he
 
 end SeaBed.Sym.Exact

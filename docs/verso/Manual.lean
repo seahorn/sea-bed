@@ -4,6 +4,7 @@
 import VersoManual
 import Manual.Overview
 import Manual.Shallow
+import Manual.Logic
 import Manual.Deep
 import Manual.Dialect
 import Manual.Passive
@@ -22,6 +23,8 @@ shortTitle := "sea-bed"
 {include 1 Manual.Overview}
 
 {include 1 Manual.Shallow}
+
+{include 1 Manual.Logic}
 
 {include 1 Manual.Deep}
 

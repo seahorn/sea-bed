@@ -113,11 +113,13 @@ directly over `Prog`.
 
 # How to read this manual
 
-The chapters follow the picture. The first two describe the semantics: the
-monad, the outcomes and the memory model of the shallow embedding, then the
-data types and the denotation of the deep one. The third reads the semantics
-from the side of sea-mlir: which part of the dialect sea-bed covers, the
-definition of each op, and how the definitions are tested against `sea-run`.
+The chapters follow the picture. The first three describe the semantics and
+how facts about it are stated: the monad, the outcomes and the memory model
+of the shallow embedding, the program logic in which facts about its runs are
+stated (with its loop rule), then the data types and the denotation of the
+deep one. The fourth reads the semantics from the side of sea-mlir: which part
+of the dialect sea-bed covers, the definition of each op, and how the
+definitions are tested against `sea-run`.
 The next three describe how sea-bed handles large programs and proves them safe:
 the passive form, certificates, and symbolic execution (`SeaBed.Sym`). A
 chapter on trust lists, for each path through the picture, what a reader must

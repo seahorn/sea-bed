@@ -2,6 +2,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 import SeaBed.Shallow.Monad
+import SeaBed.Shallow.Holds
 import SeaBed.Shallow.Memory
 import SeaBed.Shallow.Blocks
 import SeaBed.Shallow.Ops
@@ -54,6 +55,7 @@ import SeaBed.Tests.PassiveElab
 import SeaBed.Tests.Cert
 import SeaBed.Tests.CertMulti
 import SeaBed.Tests.CertOps
+import SeaBed.Tests.Holds
 import SeaBed.Tests.Loop
 import SeaBed.Tests.LoopWrite
 import SeaBed.Tests.LoopWriteMulti
@@ -78,8 +80,9 @@ import SeaBed.Tests.SymExact
 /-! # SeaBed
 
 Lean semantics for the `sea` MLIR dialect. The shallow embedding is under
-`SeaBed/Shallow`, with structured loops and their summaries in
-`SeaBed/Shallow/Loop.lean` and boxes (`sea.box.all`) in
+`SeaBed/Shallow`, with the program logic of runs (`Sea.Holds`) in
+`SeaBed/Shallow/Holds.lean`, structured loops, their loop rule and
+summaries in `SeaBed/Shallow/Loop.lean`, and boxes (`sea.box.all`) in
 `SeaBed/Shallow/Box.lean`, worked examples under `SeaBed/Examples`,
 benchmark programs under `SeaBed/Bench` (see `bench/arith/README.md`). `SeaBed/Deep` holds the
 AST and parser of imported sea programs, the generator of shallow
