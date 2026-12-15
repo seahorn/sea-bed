@@ -65,3 +65,12 @@ a {
 .hl.lean .literal.string {
   color: #1c7d4d;
 }
+
+/*
+ * Figures (docs/assets/*.svg, Markdown images) scale down to the width of
+ * the text column.
+ */
+main img {
+  max-width: 100%;
+  height: auto;
+}

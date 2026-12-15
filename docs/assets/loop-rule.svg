@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 The sea-bed Authors -->
+<!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 420" width="760" height="420" role="img" aria-labelledby="t d">
+<title id="t">The loop rule: an invariant at every head, one obligation per iteration</title>
+<desc id="d">A row of loop heads, head 0, and so on to head n and head n + 1, each with the invariant inv at its index, state and table. All of them lie in Reach, the set of heads the loop reaches: the start head, and the next head of an iteration from a reached head. Below, iteration n runs body x s on the oracle view o.shift [.iter n], from a head with inv n s t; the obligation is one Holds of the body with postcondition StepPost inv Q n. The iteration ends in one of three ways: next s' with inv (n + 1) at the next head, exit e with Q e t', or an outcome e' with Qe e'. At any head the fuel can run out: the outcome blocked, which must satisfy Qe .blocked.</desc>
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse" markerUnits="strokeWidth"><path d="M0,0 L10,5 L0,10 z" fill="#1f1f1f"/></marker>
+<marker id="ah-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5.25" markerHeight="5.25" orient="auto-start-reverse" markerUnits="strokeWidth"><path d="M0,0 L10,5 L0,10 z" fill="#c62828"/></marker>
+<marker id="ah-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5.6" markerHeight="5.6" orient="auto-start-reverse" markerUnits="strokeWidth"><path d="M0,0 L10,5 L0,10 z" fill="#2e7d32"/></marker>
+</defs>
+<g font-family="'DejaVu Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif" fill="#1f1f1f">
+<!-- Own light background: legible on light and dark site themes. -->
+<rect x="0" y="0" width="760" height="420" rx="10" fill="#ffffff" stroke="#c8c8c8"/>
+
+<!-- Title band. -->
+<rect x="16" y="16" width="728" height="52" rx="6" fill="#f5f8fd"/>
+<text x="28" y="38" font-size="15" fill="#2b5797" font-weight="bold">The loop rule, <tspan font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">Holds.loopFrom</tspan></text>
+<text x="28" y="58" font-size="13" fill="#555555">an invariant at every head; an iteration from a head ends in one of three ways</text>
+
+<!-- Reach: the heads the loop reaches. -->
+<rect x="20" y="82" width="720" height="106" rx="8" fill="#faf5fd" stroke="#6a2c91" stroke-width="1.4" stroke-dasharray="6 4"/>
+<text x="32" y="102" font-size="13" fill="#6a2c91"><tspan font-weight="bold" font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">Reach</tspan>: the heads the loop reaches</text>
+
+<!-- The heads. -->
+<rect x="36" y="116" width="130" height="56" rx="6" fill="#e6effa" stroke="#2b5797" stroke-width="1.6"/>
+<text x="101" y="138" font-size="14" text-anchor="middle" font-weight="bold">head 0</text>
+<text x="101" y="159" font-size="13" text-anchor="middle" font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">inv 0 s₀ t₀</text>
+<path d="M166,144 L192,144" fill="none" stroke="#1f1f1f" stroke-width="1.7" marker-end="url(#ah)"/>
+<text x="206" y="149" font-size="16" fill="#555555" text-anchor="middle">…</text>
+<path d="M220,144 L246,144" fill="none" stroke="#1f1f1f" stroke-width="1.7" marker-end="url(#ah)"/>
+
+<rect x="246" y="116" width="130" height="56" rx="6" fill="#e6effa" stroke="#2b5797" stroke-width="1.6"/>
+<text x="311" y="138" font-size="14" text-anchor="middle" font-weight="bold">head n</text>
+<text x="311" y="159" font-size="13" text-anchor="middle" font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">inv n s t</text>
+
+<rect x="480" y="116" width="150" height="56" rx="6" fill="#e6effa" stroke="#2b5797" stroke-width="1.6"/>
+<text x="555" y="138" font-size="14" text-anchor="middle" font-weight="bold">head n + 1</text>
+<text x="555" y="159" font-size="13" text-anchor="middle" font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">inv (n+1) s' t'</text>
+<path d="M630,144 L656,144" fill="none" stroke="#1f1f1f" stroke-width="1.7" marker-end="url(#ah)"/>
+<text x="672" y="149" font-size="16" fill="#555555" text-anchor="middle">…</text>
+
+<!-- Iteration n. -->
+<rect x="170" y="226" width="420" height="76" rx="6" fill="#e0f2f1" stroke="#00695c" stroke-width="1.6"/>
+<text x="182" y="248" font-size="14" font-weight="bold">iteration n</text>
+<text x="182" y="269" font-size="13"><tspan font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">body x s</tspan> on the oracle view <tspan font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">o.shift [.iter n]</tspan></text>
+<text x="182" y="290" font-size="13">obligation: <tspan font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">Holds</tspan> with postcondition <tspan font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">StepPost inv Q n</tspan></text>
+
+<!-- Into the iteration, and next to head n + 1. -->
+<path d="M311,172 L311,226" fill="none" stroke="#1f1f1f" stroke-width="1.7" marker-end="url(#ah)"/>
+<path d="M545,226 L545,172" fill="none" stroke="#2e7d32" stroke-width="1.7" marker-end="url(#ah-green)"/>
+<text x="553" y="214" font-size="13" fill="#2e7d32" font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">next s'</text>
+
+<!-- Ends of an iteration. -->
+<path d="M260,302 L260,356" fill="none" stroke="#2e7d32" stroke-width="1.7" marker-end="url(#ah-green)"/>
+<text x="268" y="334" font-size="13" fill="#2e7d32" font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">exit e</text>
+<rect x="186" y="356" width="148" height="46" rx="6" fill="#e8f5e9" stroke="#2e7d32" stroke-width="1.6"/>
+<text x="260" y="384" font-size="14" text-anchor="middle" font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">Q e t'</text>
+
+<path d="M460,302 L460,356" fill="none" stroke="#c62828" stroke-width="1.7" marker-end="url(#ah-red)"/>
+<text x="468" y="334" font-size="13" fill="#c62828">outcome <tspan font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">e'</tspan></text>
+<rect x="386" y="356" width="148" height="46" rx="6" fill="#fdecea" stroke="#c62828" stroke-width="1.6"/>
+<text x="460" y="384" font-size="14" text-anchor="middle" font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">Qe e'</text>
+
+<!-- The fuel cut, at any reached head. -->
+<path d="M690,188 L690,356" fill="none" stroke="#c62828" stroke-width="1.7" stroke-dasharray="6 4" marker-end="url(#ah-red)"/>
+<text x="682" y="250" font-size="13" fill="#c62828" text-anchor="end">fuel runs</text>
+<text x="682" y="267" font-size="13" fill="#c62828" text-anchor="end">out at</text>
+<text x="682" y="284" font-size="13" fill="#c62828" text-anchor="end">any head</text>
+<rect x="610" y="356" width="130" height="46" rx="6" fill="#fdecea" stroke="#c62828" stroke-width="1.6"/>
+<text x="675" y="384" font-size="14" text-anchor="middle" font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">Qe .blocked</text>
+</g>
+</svg>
