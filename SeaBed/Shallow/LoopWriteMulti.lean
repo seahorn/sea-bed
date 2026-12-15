@@ -148,6 +148,25 @@ section Loop
 
 variable {X S E : Type}
 
+/-- **A property of the exit taken.** If the invariant is inductive and
+every exit from a state of the invariant satisfies `post`, the exit a
+run of the loop ends with satisfies `post`. This is how a premise on the
+exit actually taken (as the adjacency of `two_loop_effect_count`, for
+`r` below the first loop's count) is discharged. It is the loop rule
+`Sea.Holds.loopFrom` read on run equations, with an invariant that
+ignores the head index and the table. -/
+theorem loop_exit_post (body : X → S → Sea (LoopStep S E)) (x : X) (inv : S → Prop)
+    (post : E → Prop)
+    (hind : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') → inv s')
+    (hexit : ∀ v t s e t', inv s → (body x s).run' v t = .ok (.exit e, t') → post e) :
+    ∀ fuel s0 o t e t', inv s0 → (Sea.loop fuel body x s0).run' o t = .ok (e, t') → post e :=
+  fun fuel s0 _ t _ _ hs h =>
+    (Holds.loopFrom (inv := fun _ s _ => inv s) (Q := fun e _ => post e) (Qe := fun _ => True)
+      trivial (fun _ _ _ hs => Holds.intro (fun st _ hb => match st with
+        | .next _ => hind _ _ _ _ _ hs hb
+        | .exit _ => hexit _ _ _ _ _ hs hb) fun _ _ => trivial)
+      fuel 0 s0 t hs).ok h
+
 /-- **The written set of one loop, with the trip count read at the
 exit.** A loop whose iterations are numbered exactly by `rank` (0 at the
 start, one more at each `next`), whose continuing iteration `r` changes
@@ -171,47 +190,33 @@ theorem painted_loop_count (body : X → S → Sea (LoopStep S E)) (x : X) (inv 
     ∀ fuel s0 o t e t', inv s0 → rank s0 = 0 → Painted paint m0 U (mem s0) →
       (Sea.loop fuel body x s0).run' o t = .ok (e, t') →
       Painted paint m0 (fun o k => U o k ∨ ∃ r < count e, W r o k) (emem e) := by
-  have key : ∀ fuel n s o t e t', inv s →
-      Painted paint m0 (fun o k => U o k ∨ ∃ r < rank s, W r o k) (mem s) →
-      (loopFrom body x fuel n s).run' o t = .ok (e, t') →
-      Painted paint m0 (fun o k => U o k ∨ ∃ r < count e, W r o k) (emem e) := by
-    intro fuel
-    induction fuel with
-    | zero => intro n s o t e t' _ _ h; cases h
-    | succ fuel ih =>
-      intro n s o t e t' hs hp h
-      rw [run'_loopFrom_succ] at h
-      cases hb : (body x s).run' (o.shift [.iter n]) t with
-      | error e' => rw [hb] at h; cases h
-      | ok p =>
-        obtain ⟨a, t₁⟩ := p
-        rw [hb] at h
-        cases a with
-        | next s' =>
-          refine ih (n + 1) s' o t₁ e t' (hind _ _ _ _ _ hs hb) ?_ h
-          refine (hp.step (hwithin _ _ _ _ _ hs hb) (hvalue _ _ _ _ _ hs hb)).congr ?_
-          intro o' k
-          rw [hrank _ _ _ _ _ hs hb]
-          constructor
-          · rintro ((hu | ⟨r, hr, hw⟩) | hw)
-            · exact .inl hu
-            · exact .inr ⟨r, by omega, hw⟩
-            · exact .inr ⟨rank s, by omega, hw⟩
-          · rintro (hu | ⟨r, hr, hw⟩)
-            · exact .inl (.inl hu)
-            · by_cases hrs : r = rank s
-              · subst hrs; exact .inr hw
-              · exact .inl (.inr ⟨r, by omega, hw⟩)
-        | exit e' =>
-          cases h
-          obtain ⟨he, hT⟩ := hexit _ _ _ _ _ hs hb
-          rw [he, ← hT]
-          exact hp
   intro fuel s0 o t e t' hs hr hp h
-  refine key fuel 0 s0 o t e t' hs (hp.congr ?_) h
-  intro o' k
-  rw [hr]
-  exact ⟨.inl, fun h => h.resolve_right (fun ⟨_, hr', _⟩ => absurd hr' (Nat.not_lt_zero _))⟩
+  refine loop_exit_post body x
+    (fun s => inv s ∧ Painted paint m0 (fun o k => U o k ∨ ∃ r < rank s, W r o k) (mem s))
+    (fun e => Painted paint m0 (fun o k => U o k ∨ ∃ r < count e, W r o k) (emem e))
+    ?_ ?_ fuel s0 o t e t' ⟨hs, hp.congr ?_⟩ h
+  · rintro v t s s' t' ⟨hs, hp⟩ hb
+    refine ⟨hind _ _ _ _ _ hs hb, ?_⟩
+    refine (hp.step (hwithin _ _ _ _ _ hs hb) (hvalue _ _ _ _ _ hs hb)).congr ?_
+    intro o' k
+    rw [hrank _ _ _ _ _ hs hb]
+    constructor
+    · rintro ((hu | ⟨r, hr, hw⟩) | hw)
+      · exact .inl hu
+      · exact .inr ⟨r, by omega, hw⟩
+      · exact .inr ⟨rank s, by omega, hw⟩
+    · rintro (hu | ⟨r, hr, hw⟩)
+      · exact .inl (.inl hu)
+      · by_cases hrs : r = rank s
+        · subst hrs; exact .inr hw
+        · exact .inl (.inr ⟨r, by omega, hw⟩)
+  · rintro v t s e t' ⟨hs, hp⟩ hb
+    obtain ⟨he, hT⟩ := hexit _ _ _ _ _ hs hb
+    rw [he, ← hT]
+    exact hp
+  · intro o' k
+    rw [hr]
+    exact ⟨.inl, fun h => h.resolve_right (fun ⟨_, hr', _⟩ => absurd hr' (Nat.not_lt_zero _))⟩
 
 /-- **The written set of one loop.** A loop whose iterations are
 numbered exactly by `rank` (0 at the start, one more at each `next`),
@@ -236,35 +241,6 @@ theorem painted_loop (body : X → S → Sea (LoopStep S E)) (x : X) (inv : S �
       Painted paint m0 (fun o k => U o k ∨ ∃ r < T, W r o k) (emem e) :=
   painted_loop_count body x inv mem emem rank W paint (fun _ => T) m0 U hind hrank hwithin
     hvalue hexit
-
-/-- **A property of the exit taken.** If the invariant is inductive and
-every exit from a state of the invariant satisfies `post`, the exit a
-run of the loop ends with satisfies `post`. This is how a premise on the
-exit actually taken (as the adjacency of `two_loop_effect_count`, for
-`r` below the first loop's count) is discharged. -/
-theorem loop_exit_post (body : X → S → Sea (LoopStep S E)) (x : X) (inv : S → Prop)
-    (post : E → Prop)
-    (hind : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') → inv s')
-    (hexit : ∀ v t s e t', inv s → (body x s).run' v t = .ok (.exit e, t') → post e) :
-    ∀ fuel s0 o t e t', inv s0 → (Sea.loop fuel body x s0).run' o t = .ok (e, t') → post e := by
-  have key : ∀ fuel n s o t e t', inv s →
-      (loopFrom body x fuel n s).run' o t = .ok (e, t') → post e := by
-    intro fuel
-    induction fuel with
-    | zero => intro n s o t e t' _ h; cases h
-    | succ fuel ih =>
-      intro n s o t e t' hs h
-      rw [run'_loopFrom_succ] at h
-      cases hb : (body x s).run' (o.shift [.iter n]) t with
-      | error e' => rw [hb] at h; cases h
-      | ok p =>
-        obtain ⟨a, t₁⟩ := p
-        rw [hb] at h
-        cases a with
-        | next s' => exact ih (n + 1) s' o t₁ e t' (hind _ _ _ _ _ hs hb) h
-        | exit e' => cases h; exact hexit _ _ _ _ _ hs hb
-  intro fuel s0 o t e t' hs h
-  exact key fuel 0 s0 o t e t' hs h
 
 end Loop
 

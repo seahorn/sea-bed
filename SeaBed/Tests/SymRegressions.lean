@@ -218,7 +218,7 @@ theorem loop_exact_oracle (o : Oracle) (t : ObjTable) :
   · rw [hinv]
     simp [SafePost, readOnce, Functor.map]
     rfl
-  · simp [SafePost, hpost]
+  · simp [SafePost, Sea.Holds, hpost]
 
 /-- info: 'SeaBed.Tests.SymRegressions.loop_exact_oracle' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms loop_exact_oracle
@@ -360,7 +360,7 @@ theorem adapter_loop_not_vacuous :
       (AdapterLoop.A.denoteBlocks 1 3 .top 1 AdapterLoop.A.env0).run' Oracle.zero ObjTable.empty =
         .error (.failed 0) := by
     kernel_rfl
-  simp [SafeAt, SafePost, heq] at h1
+  simp [SafeAt, SafePost, Sea.Holds, heq] at h1
 
 /-- info: 'SeaBed.Tests.SymRegressions.adapter_loop_not_vacuous' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms adapter_loop_not_vacuous

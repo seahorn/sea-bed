@@ -1,7 +1,7 @@
 -- SPDX-FileCopyrightText: 2026 The sea-bed Authors
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-import SeaBed.Shallow.Monad
+import SeaBed.Shallow.Holds
 import SeaBed.Shallow.Memory
 
 /-!
@@ -61,13 +61,28 @@ generated from sea, whose body reads only through its ops, meets it.
 This is what lets one iteration at the context `[.summary]` stand for
 every iteration `[.iter n]`.
 
+## The loop rule
+
+`Sea.Holds.loopFrom` is the one fuel induction for unary facts about a
+loop, in the program logic of `SeaBed.Shallow.Holds`: an invariant
+indexed by the head (iteration number, state, table), an obligation on
+one iteration stated as `Sea.Holds`, and the fuel cut as the outcome
+`blocked`. `Sea.Reach` is the strongest invariant, the heads the loop
+reaches: every end of the loop comes from one (`Sea.Reach.loopFrom`) and
+every invariant whose obligation holds contains it (`Sea.Reach.head`).
+The theorems about loops that write memory
+(`SeaBed.Shallow.LoopWrite`, `SeaBed.Shallow.LoopWriteMulti`) and the
+symbolic loop rule `SafePost.loopFrom_bind` (`SeaBed.Sym.Deep`) are
+instances.
+
 ## Safety from an invariant
 
 `Sea.loopSafe_of_inductive` is the relational form: if `inv x s0` holds
 and every iteration from a state with the invariant, on every oracle view,
 has no violation and keeps the invariant (`Sea.Inductive`), the loop is
-safe. It needs no havoc. It says nothing about the exits, so the code
-after the loop gets nothing from it; the summary below does.
+safe. It needs no havoc, and it is the loop rule with no condition on
+the exits. It says nothing about the exits, so the code after the loop
+gets nothing from it; the summary below does.
 
 ## The summary
 
@@ -285,14 +300,6 @@ def Oracle.setScalar (o : Oracle) (site w : Nat) (val : BitVec w) : Oracle where
 namespace Sea
 
 open Std.WP Lean.Order
-
-theorem run'_bind (x : Sea α) (f : α → Sea β) (o : Oracle) (t : ObjTable) :
-    (x >>= f).run' o t =
-      match x.run' o t with
-      | .ok (a, t') => (f a).run' o t'
-      | .error e => .error e := by
-  simp only [Sea.run', bind, ReaderT.bind, ReaderT.run, StateT.bind, StateT.run]
-  cases x o t <;> rfl
 
 @[simp] theorem run'_pure (a : α) (o : Oracle) (t : ObjTable) :
     (pure a : Sea α).run' o t = .ok (a, t) := rfl
@@ -560,6 +567,118 @@ theorem run'_loopFrom_succ (body : X → S → Sea (LoopStep S E)) (x : X) (fuel
   | error e => rfl
   | ok p => obtain ⟨a, t'⟩ := p; cases a <;> rfl
 
+/-! ## The loop rule
+
+One theorem does the fuel induction for every unary fact about a loop:
+`Holds.loopFrom`. Its invariant `inv n s t` is indexed by the head: it
+holds of the state `s` and table `t` at the start of iteration `n`. Its
+one obligation is a `Holds` of the body, at the oracle view of that
+iteration: a `next` state satisfies the invariant at the next head, an
+exit satisfies `Q`, and an outcome satisfies `Qe`. The fuel cut is the
+outcome `blocked`, so `Qe .blocked` is the price of partial correctness.
+There is no ghost accumulator: a fact that grows over the iterations (the
+cells written so far, the count) goes into the invariant, with the head
+index or the state to say how far it has grown.
+
+`Reach` is the strongest such invariant: the heads that the loop
+reaches. Every end of the loop comes from a reached head
+(`Reach.loopFrom`), and every invariant whose obligation holds contains
+it (`Reach.head`). -/
+
+/-- The postcondition of one iteration from the head of iteration `n`: a
+`next` state satisfies the invariant at head `n + 1`, an exit `e`
+satisfies `Q`. -/
+def StepPost (inv : Nat → S → ObjTable → Prop) (Q : E → ObjTable → Prop) (n : Nat) :
+    LoopStep S E → ObjTable → Prop
+  | .next s', t' => inv (n + 1) s' t'
+  | .exit e, t' => Q e t'
+
+/-- A computation under a context is the computation on the shifted
+oracle. -/
+theorem holds_atCtx {α : Type} {d : Ctx} {x : Sea α} {Q : α → ObjTable → Prop}
+    {Qe : Outcome → Prop} {o : Oracle} {t : ObjTable} :
+    Holds (atCtx d x) Q Qe o t ↔ Holds x Q Qe (o.shift d) t := Iff.rfl
+
+/-- **The loop rule.** If the fuel cut is allowed (`Qe .blocked`) and
+every iteration from a head with the invariant, run on that iteration's
+view of the oracle, ends in a `next` state with the invariant at the next
+head, an exit with `Q`, or an outcome with `Qe`, then the loop from any
+head with the invariant ends with `Q` or `Qe`. This is the one fuel
+induction over `Sea.loopFrom` for unary facts. -/
+theorem Holds.loopFrom {body : X → S → Sea (LoopStep S E)} {x : X} {o : Oracle}
+    {inv : Nat → S → ObjTable → Prop} {Q : E → ObjTable → Prop} {Qe : Outcome → Prop}
+    (hcut : Qe .blocked)
+    (hstep : ∀ n s t, inv n s t →
+      Holds (body x s) (StepPost inv Q n) Qe (o.shift [.iter n]) t) :
+    ∀ fuel n s t, inv n s t → Holds (Sea.loopFrom body x fuel n s) Q Qe o t
+  | 0, _, _, _, _ => hcut
+  | fuel + 1, n, s, t, h => by
+    rw [loopFrom_succ]
+    refine Holds.bind (holds_atCtx.mpr ((hstep n s t h).mono (fun st t' hp => ?_) (fun _ he => he)))
+    cases st with
+    | next s' => exact Holds.loopFrom hcut hstep fuel (n + 1) s' t' hp
+    | exit e => exact Holds.pure hp
+
+/-- The loop rule for `Sea.loop`: the loop from head 0. -/
+theorem Holds.loop {body : X → S → Sea (LoopStep S E)} {x : X} {s0 : S} {fuel : Nat}
+    {o : Oracle} {t : ObjTable} {inv : Nat → S → ObjTable → Prop} {Q : E → ObjTable → Prop}
+    {Qe : Outcome → Prop} (hcut : Qe .blocked)
+    (hstep : ∀ n s t, inv n s t →
+      Holds (body x s) (StepPost inv Q n) Qe (o.shift [.iter n]) t)
+    (hinit : inv 0 s0 t) : Holds (Sea.loop fuel body x s0) Q Qe o t :=
+  Holds.loopFrom hcut hstep fuel 0 s0 t hinit
+
+/-- The loop rule with the body's obligation on every oracle view, as a
+proof that does not look at the oracle gives it. -/
+theorem Holds.loopFrom_anyOracle {body : X → S → Sea (LoopStep S E)} {x : X} {o : Oracle}
+    {inv : Nat → S → ObjTable → Prop} {Q : E → ObjTable → Prop} {Qe : Outcome → Prop}
+    (hcut : Qe .blocked)
+    (hstep : ∀ n s v t, inv n s t → Holds (body x s) (StepPost inv Q n) Qe v t) :
+    ∀ fuel n s t, inv n s t → Holds (Sea.loopFrom body x fuel n s) Q Qe o t :=
+  Holds.loopFrom hcut fun n s t h => hstep n s _ t h
+
+/-- The heads a loop reaches from head `n0` in state `s0` with table
+`t0`, on oracle `o`: the start, and the `next` state and table of an
+iteration from a reached head, run on that iteration's view. The
+strongest invariant of the loop; it does not depend on the fuel. -/
+inductive Reach (body : X → S → Sea (LoopStep S E)) (x : X) (o : Oracle) (n0 : Nat) (s0 : S)
+    (t0 : ObjTable) : Nat → S → ObjTable → Prop
+  | start : Reach body x o n0 s0 t0 n0 s0 t0
+  | next {n : Nat} {s s' : S} {t t' : ObjTable} : Reach body x o n0 s0 t0 n s t →
+      (body x s).run' (o.shift [.iter n]) t = .ok (.next s', t') →
+      Reach body x o n0 s0 t0 (n + 1) s' t'
+
+/-- **Every end of a loop comes from a reached head.** A normal end is an
+exit of an iteration from a reached head; an outcome is the fuel cut or
+the outcome of an iteration from a reached head. -/
+theorem Reach.loopFrom {body : X → S → Sea (LoopStep S E)} {x : X} {o : Oracle} (fuel n0 : Nat)
+    (s0 : S) (t0 : ObjTable) :
+    Holds (Sea.loopFrom body x fuel n0 s0)
+      (fun e t' => ∃ n s t, Reach body x o n0 s0 t0 n s t ∧
+        (body x s).run' (o.shift [.iter n]) t = .ok (.exit e, t'))
+      (fun e => e = .blocked ∨ ∃ n s t, Reach body x o n0 s0 t0 n s t ∧
+        (body x s).run' (o.shift [.iter n]) t = .error e) o t0 := by
+  refine Holds.loopFrom (inv := Reach body x o n0 s0 t0) (.inl rfl) ?_ fuel n0 s0 t0 .start
+  intro n s t hr
+  refine Holds.intro (fun st t' hb => ?_) (fun e hb => .inr ⟨n, s, t, hr, hb⟩)
+  cases st with
+  | next s' => exact .next hr hb
+  | exit e => exact ⟨n, s, t, hr, hb⟩
+
+/-- **The invariant holds at every reached head.** An invariant that
+holds at the start and whose loop-rule obligation holds (for any `Q` and
+`Qe`) contains `Reach`: it holds at the head of every iteration the loop
+runs, whatever the loop does after. -/
+theorem Reach.head {body : X → S → Sea (LoopStep S E)} {x : X} {o : Oracle} {n0 : Nat} {s0 : S}
+    {t0 : ObjTable} {inv : Nat → S → ObjTable → Prop} {Q : E → ObjTable → Prop}
+    {Qe : Outcome → Prop} (hinit : inv n0 s0 t0)
+    (hstep : ∀ n s t, inv n s t →
+      Holds (body x s) (StepPost inv Q n) Qe (o.shift [.iter n]) t)
+    {n : Nat} {s : S} {t : ObjTable} (h : Reach body x o n0 s0 t0 n s t) : inv n s t := by
+  induction h with
+  | start => exact hinit
+  | next _ hb ih => exact (hstep _ _ _ ih).ok hb
+
 /-- More fuel does not change an outcome other than `blocked`: the
 outcomes of `loop` over all fuels, `blocked` aside, are those of the least
 fixpoint of the design note, and a fuel that reaches one is enough. -/
@@ -706,27 +825,16 @@ initially. No havoc and no summary program are needed; this is the
 relational form of the summary obligations. -/
 theorem loopSafe_of_inductive {inv : X → S → Prop} {body : X → S → Sea (LoopStep S E)} {x : X}
     {s0 : S} (hinit : inv x s0) (hind : Inductive inv body x) : LoopSafe body x s0 := by
-  have key : ∀ fuel n s o t e, inv x s → (loopFrom body x fuel n s).run' o t = .error e →
-      e = .blocked := by
-    intro fuel
-    induction fuel with
-    | zero => intro n s o t e _ h; cases h; rfl
-    | succ fuel ih =>
-      intro n s o t e hs h
-      rw [run'_loopFrom_succ] at h
-      obtain ⟨hviol, hnext⟩ := hind (o.shift [.iter n]) t s hs
-      cases hb : (body x s).run' (o.shift [.iter n]) t with
-      | error e' => rw [hb] at h; cases h; exact hviol _ hb
-      | ok p =>
-        obtain ⟨a, t'⟩ := p
-        rw [hb] at h
-        cases a with
-        | next s' => exact ih (n + 1) s' o t' e (hnext s' t' hb) h
-        | exit e' => cases h
   intro fuel
-  rw [safe_iff_run]
-  intro o t e h
-  exact key fuel 0 s0 o t e hinit h
+  refine safe_iff_holds.mpr fun o t => ?_
+  refine Holds.loopFrom (inv := fun _ s _ => inv x s) (Q := fun _ _ => True) trivial ?_
+    fuel 0 s0 t hinit
+  intro n s t hs
+  obtain ⟨hviol, hnext⟩ := hind (o.shift [.iter n]) t s hs
+  refine Holds.intro (fun st t' hb => ?_) (fun e hb => by rw [hviol e hb]; trivial)
+  cases st with
+  | next s' => exact hnext s' t' hb
+  | exit _ => trivial
 
 /-! ## The summary -/
 

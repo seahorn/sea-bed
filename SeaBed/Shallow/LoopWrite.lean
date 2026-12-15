@@ -803,40 +803,32 @@ theorem tile_effect (body : X → S → Sea (LoopStep S E)) (x : X) (inv : S →
     ∀ fuel o t e t', (Sea.loop fuel body x s0).run' o t = .ok (e, t') →
       emem e = Total.boxSet (mem s0) (b.add (lo s0)) (count e - lo s0) false
         (fun k => value (lo s0 + k)) := by
-  have key : ∀ fuel n s o t e t', inv s → (lo s0).toNat ≤ (lo s).toNat →
-      mem s = (mem s0).setRun (b.add (lo s0)) (lo s - lo s0).toNat (fun k => value (lo s0 + k)) →
-      (loopFrom body x fuel n s).run' o t = .ok (e, t') →
-      emem e = Total.boxSet (mem s0) (b.add (lo s0)) (count e - lo s0) false
-        (fun k => value (lo s0 + k)) := by
-    intro fuel
-    induction fuel with
-    | zero => intro n s o t e t' _ _ _ h; cases h
-    | succ fuel ih =>
-      intro n s o t e t' hs hle hm h
-      rw [run'_loopFrom_succ] at h
-      cases hb : (body x s).run' (o.shift [.iter n]) t with
-      | error e' => rw [hb] at h; cases h
-      | ok p =>
-        obtain ⟨a, t₁⟩ := p
-        rw [hb] at h
-        cases a with
-        | next s' =>
-          obtain ⟨hlo, hnw⟩ := htile _ _ _ _ _ hs hb
-          refine ih (n + 1) s' o t₁ e t' (hind _ _ _ _ _ hs hb) ?_ ?_ h
-          · rw [hlo, BitVec.toNat_add, Nat.mod_eq_of_lt hnw]; omega
-          · rw [hlo]
-            apply setRun_tile_step (mem s0) (mem s) (mem s') b (lo s0) (lo s) (len s) _ hm hle hnw
-              (hwithin _ _ _ _ _ hs hb) _ (hclean _ _ _ _ _ hs hb)
-            intro k hk
-            rw [hvalue _ _ _ _ _ hs hb k hk, tile_shift _ (lo s0)]
-        | exit e' =>
-          cases h
-          obtain ⟨he, hc⟩ := hexit _ _ _ _ _ hs hb
-          rw [he, hm, hc]
-          simp [Total.boxSet, Sea.boxSetCells_zero]
   intro fuel o t e t' h
-  exact key fuel 0 s0 o t e t' hinit (Nat.le_refl _)
-    (by rw [BitVec.sub_self, BitVec.toNat_zero, Mem.setRun_zero]) h
+  -- The invariant: the memory is the initial one set on the prefix `[lo s0, lo s)`.
+  refine (Holds.loopFrom (o := o) (Qe := fun _ => True) (Q := fun e _ =>
+      emem e = Total.boxSet (mem s0) (b.add (lo s0)) (count e - lo s0) false
+        (fun k => value (lo s0 + k)))
+    (inv := fun _ s _ => inv s ∧ (lo s0).toNat ≤ (lo s).toNat ∧
+      mem s = (mem s0).setRun (b.add (lo s0)) (lo s - lo s0).toNat (fun k => value (lo s0 + k)))
+    trivial ?_ fuel 0 s0 t ⟨hinit, Nat.le_refl _, ?_⟩).ok h
+  · rintro n s t₀ ⟨hs, hle, hm⟩
+    refine Holds.intro (fun st t₁ hb => ?_) (fun _ _ => trivial)
+    cases st with
+    | next s' =>
+      obtain ⟨hlo, hnw⟩ := htile _ _ _ _ _ hs hb
+      refine ⟨hind _ _ _ _ _ hs hb, ?_, ?_⟩
+      · rw [hlo, BitVec.toNat_add, Nat.mod_eq_of_lt hnw]; omega
+      · rw [hlo]
+        apply setRun_tile_step (mem s0) (mem s) (mem s') b (lo s0) (lo s) (len s) _ hm hle hnw
+          (hwithin _ _ _ _ _ hs hb) _ (hclean _ _ _ _ _ hs hb)
+        intro k hk
+        rw [hvalue _ _ _ _ _ hs hb k hk, tile_shift _ (lo s0)]
+    | exit e' =>
+      obtain ⟨he, hc⟩ := hexit _ _ _ _ _ hs hb
+      show emem e' = _
+      rw [he, hm, hc]
+      simp [Total.boxSet, Sea.boxSetCells_zero]
+  · rw [BitVec.sub_self, BitVec.toNat_zero, Mem.setRun_zero]
 
 /-- A memset writes plain bits: it adds no pointer piece, whatever its
 length, tracked or not. -/
