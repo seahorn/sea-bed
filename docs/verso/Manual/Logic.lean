@@ -155,14 +155,10 @@ iteration `n + 1` from the state it continues with, and so on, at most
 `[.iter i]`. The loop rule names each point between two iterations a
 _head_, numbered by the iteration that starts there:
 
-```
- head n            head n + 1          head n + 2
-(s, t)  --iter n-->  (s₁, t₁)  --iter n + 1-->  (s₂, t₂)  --> ...  --> exit e, t'
-inv n s t           inv (n+1) s₁ t₁     inv (n+2) s₂ t₂                Q e t'
-         body x s on o.shift [.iter n]
-         ends in an outcome e'  ------------------------------------>  Qe e'
-fuel runs out at a head  ------------------------------------------->  Qe .blocked
-```
+![The loop rule: the heads with the invariant, one iteration and its three ends, the fuel cut](loop-rule.svg)
+
+_The heads of a loop and one iteration from head `n`. Every head the loop
+reaches is in `Reach`; the fuel can run out at any of them._
 
 The invariant `inv : Nat → S → ObjTable → Prop` is a predicate on heads:
 the head index, the state and the table. The obligation is one `Holds` of
