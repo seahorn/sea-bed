@@ -29,6 +29,14 @@ memory-safety violations are outcomes, not assumptions.
   triples for `vcgen`. `Sea.Safe p` is the safety triple, and
   `Sea.benign_of_safe` shows that a safe program never ends in anything but
   a halt or `blocked`.
+- `SeaBed/Shallow/Holds.lean`: the program logic of runs. `Sea.Holds x Q
+  Qe o t`: the run of `x` on oracle `o` from table `t` ends normally with
+  `Q`, or in an outcome with `Qe`. Rules for `pure`, bind, consequence,
+  conjunction, `nondet`, `assume` and `check`; a `Std.WP` triple is
+  `Holds` at every start that satisfies its precondition
+  (`Sea.triple_iff_holds`, `Sea.safe_iff_holds`), and `Sea.holds_iff_run`
+  reads `Holds` on run equations. `SafePost` of `SeaBed/Sym/Deep.lean` is
+  the instance whose outcome condition is `e = .blocked`.
 - `SeaBed/Shallow/Memory.lean`: abstract pointers (object, offset); `alloca`,
   `malloc`, `ptr.add`, `ptr.null`; exact byte memories
   `!sea.mem<!sea.ptr<64>, i8>` as values, read at the version given; `load`
@@ -52,8 +60,16 @@ memory-safety violations are outcomes, not assumptions.
   body reads only keys under its own context, by construction; nested
   loops extend the context. `Sea.loop fuel` runs at most `fuel` iterations
   and is cut as `blocked`; the loop is safe when it is safe at every fuel
-  (partial correctness). `Sea.loopSafe_of_inductive` proves a loop safe
-  from an inductive invariant, without a havoc. `Sea.summaryPost` replaces
+  (partial correctness). The loop rule `Sea.Holds.loopFrom` is the one
+  fuel induction for unary facts about a loop: an invariant indexed by the
+  head (iteration number, state, table), an obligation on one iteration
+  stated as `Sea.Holds`, and the fuel cut as `Qe .blocked`; `Sea.Reach`,
+  the heads the loop reaches, is its strongest invariant
+  (`Sea.Reach.loopFrom`, `Sea.Reach.head`). `Sea.loopSafe_of_inductive`
+  proves a loop safe from an inductive invariant, without a havoc, as an
+  instance of the rule; so are `LoopWrite.loop_exit_post`,
+  `LoopWrite.painted_loop_count`, `LoopWrite.tile_effect` and
+  `Sym.Deep.SafePost.loopFrom_bind`. `Sea.summaryPost` replaces
   the loop by an invariant and optional exit postconditions (sea-mlir's
   `Post_j`): assert the invariant, havoc the state under `[.summary]`,
   assume it, run one iteration there, assert it after `next` and block;
@@ -95,6 +111,11 @@ memory-safety violations are outcomes, not assumptions.
   zeroing 16 bytes of a fresh object, proved safe through its summary; the
   invariant keeps the memory of plain bytes, which `sea.mem.nondet` can
   havoc.
+- `SeaBed/Tests/Holds.lean`: the loop rule on a counting loop with an
+  invariant indexed by the head, the invariant at every reached head, the
+  exit from the strongest invariant, safety and a triple read as `Holds`,
+  a loop with a wrong assert that the rule's conclusion rules out, and the
+  axioms of the rule (none).
 - `SeaBed/Tests/Loop.lean`: the contexts each iteration reads, the fuel
   cut, a buggy loop that fails in the original and in its summary, a
   wrong exit postcondition and a non-inductive invariant, each failing
