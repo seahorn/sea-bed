@@ -39,11 +39,13 @@ bound a load at `b.add (lo + k)` reads the cell of the value premise
 
 ## The theorems
 
-* `tile_effect_shadow`: a loop whose iterations fill adjacent tiles of a
-  shadow memory with `value` of the offset from `b` ends with the memory
-  a shadow `sea.box.set` of stride 1 writes (`KTotal.boxSet` of
-  `.shadow (b.add (lo s0))`, without its guard). The guard of a shadow
-  set is only sea-run's limits (`KGuard.boxSet_shadow`).
+* `tile_effect_shadow` (stated in `SeaBed.Shallow.LoopWriteMask`, the
+  masked form with every offset selected): a loop whose iterations fill
+  adjacent tiles of a shadow memory with `value` of the offset from `b`
+  ends with the memory a shadow `sea.box.set` of stride 1 writes
+  (`KTotal.boxSet` of `.shadow (b.add (lo s0))`, without its guard). The
+  guard of a shadow set is only sea-run's limits
+  (`KGuard.boxSet_shadow`).
 * `two_loop_effect_count_shadow` and `two_loop_effect_shadow`: two loops
   with interleaved tiles, as `two_loop_effect_count` and
   `two_loop_effect`. The proof tracks the written set (`KPainted`) with
@@ -238,71 +240,6 @@ theorem kpainted_loop_count (body : X → S → Sea (LoopStep S E)) (x : X) (inv
       KPainted paint m0 (fun o y => U o y ∨ ∃ r < count e, W r o y) (emem e) :=
   (KPainted.painting paint m0).loop_count body x inv mem emem rank W count U hind hrank
     (fun v t s s' t' hs hb => ⟨hwithin v t s s' t' hs hb, hvalue v t s s' t' hs hb⟩) hexit
-
-/-! ## The effect by tiling -/
-
-/-- **The memory at the exit, by tiling, on a shadow memory.** The shadow
-form of `tile_effect`: a `sea.loop` whose continuing iteration, from a
-state with the invariant `inv`, changes only its tile
-`ShadowTile b (lo s) (len s)`, leaves the tile holding `value` of each
-offset, and starts the next tile where this one ends, with
-`b.off + lo s + len s` below 2^64, and whose exit passes the memory
-unchanged with `count e = lo s`, ends with the shadow `sea.box.set` of
-stride 1 of the initial memory: cell `(b.off + lo s0).toNat + k` holds
-`value (lo s0 + k)` for `k < count e - lo s0`. A shadow memory has no
-pointer pieces, so there is no `hclean`; it has no bounds, so the no-wrap
-bound is on the offset `b.off + lo s` itself, not on `lo s`. -/
-theorem tile_effect_shadow (body : X → S → Sea (LoopStep S E)) (x : X) (inv : S → Prop)
-    (mem : S → KMem c) (emem : E → KMem c) (b : Ptr) (lo len : S → BitVec 64)
-    (count : E → BitVec 64) (value : BitVec 64 → BitVec c) (s0 : S)
-    (hinit : inv s0)
-    (hind : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') → inv s')
-    (hwithin : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
-      KFrame (ShadowTile b (lo s) (len s)) (mem s) (mem s'))
-    (hvalue : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
-      ∀ k < (len s).toNat,
-        (mem s').cell b.obj ((b.off + lo s).toNat + k) = value (lo s + BitVec.ofNat 64 k))
-    (htile : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
-      lo s' = lo s + len s ∧ (b.off + lo s).toNat + (len s).toNat < 2 ^ 64)
-    (hexit : ∀ v t s e t', inv s → (body x s).run' v t = .ok (.exit e, t') →
-      emem e = mem s ∧ count e = lo s) :
-    ∀ fuel o t e t', (Sea.loop fuel body x s0).run' o t = .ok (e, t') →
-      emem e = KTotal.boxSet (mem s0) (.shadow (b.add (lo s0))) (count e - lo s0) 0
-        (fun k => value (lo s0 + k)) := by
-  intro fuel o t e t' h
-  refine loop_exit_post body x
-    (fun s => inv s ∧ (b.off + lo s0).toNat ≤ (b.off + lo s).toNat ∧
-      KPainted (shadowPaint b value) (mem s0)
-        (fun o y => o = b.obj ∧ (b.off + lo s0).toNat ≤ y ∧ y < (b.off + lo s).toNat) (mem s))
-    (fun e => emem e = KTotal.boxSet (mem s0) (.shadow (b.add (lo s0))) (count e - lo s0) 0
-      (fun k => value (lo s0 + k))) ?_ ?_ fuel s0 o t e t' ⟨hinit, Nat.le_refl _, ?_⟩ h
-  · rintro v t s s' t' ⟨hs, hle, hp⟩ hb
-    obtain ⟨hlo, hnw⟩ := htile _ _ _ _ _ hs hb
-    have hA : (b.off + lo s').toNat = (b.off + lo s).toNat + (len s).toNat := by
-      rw [hlo, ← BitVec.add_assoc, BitVec.toNat_add, Nat.mod_eq_of_lt hnw]
-    refine ⟨hind _ _ _ _ _ hs hb, by omega, ?_⟩
-    refine (hp.step (hwithin _ _ _ _ _ hs hb)
-      (shadowTile_painted b _ _ value _ (hvalue _ _ _ _ _ hs hb))).congr ?_
-    intro o' y
-    simp only [ShadowTile, hA]
-    constructor
-    · rintro (⟨ho, h1, h2⟩ | ⟨ho, h1, h2⟩) <;> exact ⟨ho, by omega, by omega⟩
-    · rintro ⟨ho, h1, h2⟩
-      by_cases hy : y < (b.off + lo s).toNat
-      · exact .inl ⟨ho, h1, hy⟩
-      · exact .inr ⟨ho, by omega, by omega⟩
-  · rintro v t s e t' ⟨hs, hle, hp⟩ hb
-    obtain ⟨he, hc⟩ := hexit _ _ _ _ _ hs hb
-    rw [he, hc, kboxSet_shadow_eq, shadow_sub_toNat b _ _ hle]
-    apply kpainted_range_eq value _ _ b (lo s0)
-    refine hp.congr fun o' y => ?_
-    constructor
-    · rintro ⟨ho, h1, h2⟩; exact ⟨ho, h1, by omega⟩
-    · rintro ⟨ho, h1, h2⟩; exact ⟨ho, h1, by omega⟩
-  · refine (KPainted.empty _ _).congr fun o' y => ?_
-    constructor
-    · exact False.elim
-    · rintro ⟨_, h1, h2⟩; omega
 
 end Loop
 

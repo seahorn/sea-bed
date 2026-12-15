@@ -274,12 +274,11 @@ invariant that ignores the head index and the table, `Q e _ := post e`, and
 
 {docstring SeaBed.LoopWrite.loop_exit_post}
 
-`tile_effect` is proved with `Holds.loopFrom` directly; its invariant says
-that the memory at a head is the initial memory set on the prefix of the
-tiles written so far. `loopSafe_of_inductive` is the rule with `Q` true and
+The masked tiling theorems go through `loop_exit_post`, and `tile_effect`
+and `tile_effect_shadow` are their instances with every offset selected.
+`loopSafe_of_inductive` is the rule with `Q` true and
 `Qe = Outcome.Benign`, and `SafePost.loopFrom_bind` is the rule with
-`Qe e := e = .blocked` followed by the sequence rule. The shadow and masked
-forms of the tiling theorems already went through `loop_exit_post`.
+`Qe e := e = .blocked` followed by the sequence rule.
 
 A smaller example, with the head index in the invariant: a loop that
 counts to `k` and asserts `i ≤ k` in each iteration ends with `k`, or is

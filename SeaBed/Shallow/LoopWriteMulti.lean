@@ -8,7 +8,8 @@ import SeaBed.Shallow.Guards
 # Several loops that write one memory, and distinct writes in one iteration
 
 `SeaBed.Shallow.LoopWrite` proves that one loop whose iterations fill
-adjacent tiles is a `sea.box.set` (`tile_effect`). This module takes
+adjacent tiles is a `sea.box.set` (`tile_effect`, stated in
+`SeaBed.Shallow.LoopWriteMask`). This module takes
 the written set, not a written prefix, as the invariant, so that loops
 whose tiles interleave are covered together, and proves that a ghost
 check inside one iteration shows its updates write distinct cells.

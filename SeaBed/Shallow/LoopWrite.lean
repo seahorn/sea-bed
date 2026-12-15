@@ -79,22 +79,23 @@ the body alone.
 
 ## The effect by tiling
 
-`tile_effect` is the other form of the effect rule: no premise on what the
-body reads, but a declared `value` of each offset, checked on the
-memory each continuing iteration ends with, and tiles that follow one
-another: the iteration from `s` changes only `Tile b (lo s) (len s)`
-(`Frame`), leaves it holding `value`, and the next tile starts at
-`lo s + len s` without wrap. The exit passes the memory unchanged, with
-`count e = lo s`. Then the exit memory is `Total.boxSet` of the initial
-memory from `b + lo s0`, `count e - lo s0` cells of `value`. The tile
-must hold no pointer piece when the iteration continues: the value
-check reads bytes only, and a set writes plain bits. Pieces outside the
-tile, of the initial memory included, are carried over by `Frame`, as
-the set keeps them; so are the marks. The tiling form
-needs neither `Pair` (adjacent tiles without wrap are disjoint) nor
-`NoReadEarlier` (the value is a postcondition of each iteration), nor
-`KeepsTable`; in exchange the value is a function of the offset alone
-and the tiles are one ascending contiguous run.
+`tile_effect` (stated in `SeaBed.Shallow.LoopWriteMask`, the masked
+form with every offset selected) is the other form of the effect rule:
+no premise on what the body reads, but a declared `value` of each
+offset, checked on the memory each continuing iteration ends with, and
+tiles that follow one another: the iteration from `s` changes only
+`Tile b (lo s) (len s)` (`Frame`), leaves it holding `value`, and the
+next tile starts at `lo s + len s` without wrap. The exit passes the
+memory unchanged, with `count e = lo s`. Then the exit memory is
+`Total.boxSet` of the initial memory from `b + lo s0`, `count e - lo s0`
+cells of `value`. The tile must hold no pointer piece when the
+iteration continues: the value check reads bytes only, and a set writes
+plain bits. Pieces outside the tile, of the initial memory included, are
+carried over by `Frame`, as the set keeps them; so are the marks. The
+tiling form needs neither `Pair` (adjacent tiles without wrap are
+disjoint) nor `NoReadEarlier` (the value is a postcondition of each
+iteration), nor `KeepsTable`; in exchange the value is a function of the
+offset alone and the tiles are one ascending contiguous run.
 
 `tile_effect_noPtr` replaces the tile premise on pieces by one on the
 whole memory: the memory a continuing iteration ends with holds no
@@ -684,7 +685,11 @@ theorem storeLoop_eq_boxSet (n : BitVec 64) (m0 : Mem) (o : Oracle) (t : ObjTabl
 
 end Store
 
-/-! ## The effect by tiling -/
+/-! ## The effect by tiling
+
+The tile and the frame of an iteration, and the no-piece facts of stores
+and memsets. `tile_effect` and `tile_effect_noPtr` are instances of
+`masked_tile_effect` (`SeaBed.Shallow.LoopWriteMask`). -/
 
 section Tiling
 
@@ -697,140 +702,6 @@ def Tile (b : Ptr) (lo len : BitVec 64) (o : ObjId) (k : BitVec 64) : Prop :=
 elsewhere, and the marks, are kept. -/
 def Frame (F : ObjId → BitVec 64 → Prop) (m m' : Mem) : Prop :=
   m'.modified = m.modified ∧ ∀ o k, ¬ F o k → m'.byte o k = m.byte o k ∧ m'.piece o k = m.piece o k
-
-private theorem tile_sub (k o l0 ls : BitVec 64) : k - (o + ls) = (k - (o + l0)) - (ls - l0) := by
-  bv_omega
-private theorem tile_add_sub (ls len l0 : BitVec 64) : ls + len - l0 = (ls - l0) + len := by
-  bv_omega
-private theorem tile_back (k o ls : BitVec 64) : o + ls + (k - (o + ls)) = k := by bv_omega
-private theorem tile_val (k o l0 ls : BitVec 64) : k - (o + l0) = ls - l0 + (k - (o + ls)) := by
-  bv_omega
-private theorem tile_shift (a b c : BitVec 64) : a + c = b + (a - b + c) := by bv_omega
-private theorem toNat_sub'
-    (x y : BitVec 64) : (x - y).toNat =
-      (x.toNat + (2 ^ 64 - y.toNat)) % 2 ^ 64 := by
-  rw [BitVec.toNat_sub]; omega
-private theorem tile_in (d0 a n ds : Nat) (h0 : d0 < 2 ^ 64) (ha : a + n < 2 ^ 64)
-    (hds : ds = (d0 + (2 ^ 64 - a)) % 2 ^ 64) (h : ds < n) : d0 < a + n := by omega
-private theorem tile_out (d0 a n ds : Nat) (h0 : d0 < 2 ^ 64) (ha : a + n < 2 ^ 64)
-    (hds : ds = (d0 + (2 ^ 64 - a)) % 2 ^ 64) (h : ¬ ds < n) : d0 < a ↔ d0 < a + n := by omega
-
-/-- One tile on top of a prefix: a memory that is `m0` set on the prefix
-`[l0, ls)` from `b`, changed only on the tile `[ls, ls + len)`, with the
-tile holding `f` and no pointer piece, is `m0` set on `[l0, ls + len)`. -/
-theorem setRun_tile_step (m0 m m' : Mem) (b : Ptr) (l0 ls len : BitVec 64)
-    (f : BitVec 64 → BitVec 8) (hm : m = m0.setRun (b.add l0) (ls - l0).toNat f)
-    (hle : l0.toNat ≤ ls.toNat) (hnw : ls.toNat + len.toNat < 2 ^ 64)
-    (hframe : Frame (Tile b ls len) m m')
-    (hval : ∀ k < len.toNat, m'.byte b.obj (b.off + ls + BitVec.ofNat 64 k) =
-      f (ls - l0 + BitVec.ofNat 64 k))
-    (hp' : ∀ o k, Tile b ls len o k → m'.piece o k = none) :
-    m' = m0.setRun (b.add l0) (ls + len - l0).toNat f := by
-  subst hm
-  have hA : (ls - l0).toNat = ls.toNat - l0.toNat :=
-    BitVec.toNat_sub_of_le (by simpa [BitVec.le_def] using hle)
-  have hAN : (ls - l0).toNat + len.toNat < 2 ^ 64 := by omega
-  have hA' : (ls + len - l0).toNat = (ls - l0).toNat + len.toNat := by
-    rw [tile_add_sub, BitVec.toNat_add]
-    exact Nat.mod_eq_of_lt hAN
-  rw [hA']
-  apply memView_ext
-  intro c
-  cases c with
-  | mark o => simp only [memView, hframe.1]; rfl
-  | byte o k =>
-    have hD0 := (k - (b.off + l0)).isLt
-    have hDS : (k - (b.off + ls)).toNat =
-        ((k - (b.off + l0)).toNat + (2 ^ 64 - (ls - l0).toNat)) % 2 ^ 64 := by
-      rw [tile_sub k b.off l0 ls, toNat_sub']
-    have hin : ∀ n, inRange (b.add l0) n o k = (decide (o = b.obj) &&
-        decide ((k - (b.off + l0)).toNat < n)) := fun _ => rfl
-    simp only [memView, Sum.inl.injEq, Prod.mk.injEq]
-    by_cases ht : Tile b ls len o k
-    · have hp := hp' o k ht
-      obtain ⟨ho, hj⟩ := ht
-      subst ho
-      have hr : inRange (b.add l0) ((ls - l0).toNat + len.toNat) b.obj k = true := by
-        rw [hin]
-        simp only [decide_true, Bool.true_and, decide_eq_true_eq]
-        exact tile_in _ _ _ _ hD0 hAN hDS hj
-      refine ⟨?_, ?_⟩
-      · have hv := hval _ hj
-        rw [BitVec.ofNat_toNat, BitVec.setWidth_eq, tile_back] at hv
-        rw [hv]
-        simp only [Mem.setRun, hr, ↓reduceIte, Ptr.add_off]
-        rw [tile_val k b.off l0 ls]
-      · rw [hp]
-        simp only [Mem.setRun, hr, ↓reduceIte]
-    · obtain ⟨hb, hpc⟩ := hframe.2 o k ht
-      simp only [Tile, not_and] at ht
-      have hr : inRange (b.add l0) (ls - l0).toNat o k =
-          inRange (b.add l0) ((ls - l0).toNat + len.toNat) o k := by
-        rw [hin, hin]
-        by_cases ho : o = b.obj
-        · simp only [ho, decide_true, Bool.true_and, decide_eq_decide]
-          exact tile_out _ _ _ _ hD0 hAN hDS (ht ho)
-        · simp [ho]
-      rw [hb, hpc]
-      simp only [Mem.setRun, hr]
-      exact ⟨trivial, trivial⟩
-
-variable {X S E : Type}
-
-/-- **The memory at the exit, by tiling.** A `sea.loop` whose
-continuing iteration, from a state with the invariant `inv`, changes
-only its tile `Tile b (lo s) (len s)`, leaves the tile holding `value`
-of each offset and no pointer piece, and starts the next tile where this one ends without wrap, and
-whose exit passes the memory unchanged with `count e = lo s`, ends with
-`Total.boxSet` of the initial memory: cell `b + lo s0 + k` holds
-`value (lo s0 + k)` for `k < count e - lo s0`. No premise on what the
-body reads, on the oracle, or on the table is needed: `hvalue` is
-checked on the memory the iteration ends with. -/
-theorem tile_effect (body : X → S → Sea (LoopStep S E)) (x : X) (inv : S → Prop)
-    (mem : S → Mem) (emem : E → Mem) (b : Ptr) (lo len : S → BitVec 64)
-    (count : E → BitVec 64) (value : BitVec 64 → BitVec 8) (s0 : S)
-    (hinit : inv s0)
-    (hind : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') → inv s')
-    (hclean : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
-      ∀ o k, Tile b (lo s) (len s) o k → (mem s').piece o k = none)
-    (hwithin : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
-      Frame (Tile b (lo s) (len s)) (mem s) (mem s'))
-    (hvalue : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
-      ∀ k < (len s).toNat,
-        (mem s').byte b.obj (b.off + lo s + BitVec.ofNat 64 k) = value (lo s + BitVec.ofNat 64 k))
-    (htile : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
-      lo s' = lo s + len s ∧ (lo s).toNat + (len s).toNat < 2 ^ 64)
-    (hexit : ∀ v t s e t', inv s → (body x s).run' v t = .ok (.exit e, t') →
-      emem e = mem s ∧ count e = lo s) :
-    ∀ fuel o t e t', (Sea.loop fuel body x s0).run' o t = .ok (e, t') →
-      emem e = Total.boxSet (mem s0) (b.add (lo s0)) (count e - lo s0) false
-        (fun k => value (lo s0 + k)) := by
-  intro fuel o t e t' h
-  -- The invariant: the memory is the initial one set on the prefix `[lo s0, lo s)`.
-  refine (Holds.loopFrom (o := o) (Qe := fun _ => True) (Q := fun e _ =>
-      emem e = Total.boxSet (mem s0) (b.add (lo s0)) (count e - lo s0) false
-        (fun k => value (lo s0 + k)))
-    (inv := fun _ s _ => inv s ∧ (lo s0).toNat ≤ (lo s).toNat ∧
-      mem s = (mem s0).setRun (b.add (lo s0)) (lo s - lo s0).toNat (fun k => value (lo s0 + k)))
-    ?_ trivial fuel 0 s0 t ⟨hinit, Nat.le_refl _, ?_⟩).ok h
-  · rintro n s t₀ ⟨hs, hle, hm⟩
-    refine Holds.intro (fun st t₁ hb => ?_) (fun _ _ => trivial)
-    cases st with
-    | next s' =>
-      obtain ⟨hlo, hnw⟩ := htile _ _ _ _ _ hs hb
-      refine ⟨hind _ _ _ _ _ hs hb, ?_, ?_⟩
-      · rw [hlo, BitVec.toNat_add, Nat.mod_eq_of_lt hnw]; omega
-      · rw [hlo]
-        apply setRun_tile_step (mem s0) (mem s) (mem s') b (lo s0) (lo s) (len s) _ hm hle hnw
-          (hwithin _ _ _ _ _ hs hb) _ (hclean _ _ _ _ _ hs hb)
-        intro k hk
-        rw [hvalue _ _ _ _ _ hs hb k hk, tile_shift _ (lo s0)]
-    | exit e' =>
-      obtain ⟨he, hc⟩ := hexit _ _ _ _ _ hs hb
-      show emem e' = _
-      rw [he, hm, hc]
-      simp [Total.boxSet, Sea.boxSetCells_zero]
-  · rw [BitVec.sub_self, BitVec.toNat_zero, Mem.setRun_zero]
 
 /-- A memset writes plain bits: it adds no pointer piece, whatever its
 length, tracked or not. -/
@@ -870,33 +741,6 @@ theorem noPtr_run'_memset (m : Mem) (p : Ptr) (v : BitVec 8) (len : BitVec 64) (
     cases hr
     exact noPtr_memset m p v len tracked h
 
-/-- **`tile_effect` with no pointer piece anywhere.** As `tile_effect`,
-with `hclean` replaced by `hnoptr`: the memory each continuing iteration
-ends with holds no pointer piece. A body whose memory is built from
-`mem s` by integer stores and memsets of any length gives it when the
-invariant says `(mem s).NoPtr` (`noPtr_run'_store`,
-`noPtr_run'_memset`); the writes need not cover the tile. -/
-theorem tile_effect_noPtr (body : X → S → Sea (LoopStep S E)) (x : X) (inv : S → Prop)
-    (mem : S → Mem) (emem : E → Mem) (b : Ptr) (lo len : S → BitVec 64)
-    (count : E → BitVec 64) (value : BitVec 64 → BitVec 8) (s0 : S)
-    (hinit : inv s0)
-    (hind : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') → inv s')
-    (hnoptr : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
-      (mem s').NoPtr)
-    (hwithin : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
-      Frame (Tile b (lo s) (len s)) (mem s) (mem s'))
-    (hvalue : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
-      ∀ k < (len s).toNat,
-        (mem s').byte b.obj (b.off + lo s + BitVec.ofNat 64 k) = value (lo s + BitVec.ofNat 64 k))
-    (htile : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
-      lo s' = lo s + len s ∧ (lo s).toNat + (len s).toNat < 2 ^ 64)
-    (hexit : ∀ v t s e t', inv s → (body x s).run' v t = .ok (.exit e, t') →
-      emem e = mem s ∧ count e = lo s) :
-    ∀ fuel o t e t', (Sea.loop fuel body x s0).run' o t = .ok (e, t') →
-      emem e = Total.boxSet (mem s0) (b.add (lo s0)) (count e - lo s0) false
-        (fun k => value (lo s0 + k)) :=
-  tile_effect body x inv mem emem b lo len count value s0 hinit hind
-    (fun v t s s' t' hs hb o k _ => hnoptr v t s s' t' hs hb o k) hwithin hvalue htile hexit
 
 end Tiling
 
