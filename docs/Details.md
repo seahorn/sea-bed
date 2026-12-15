@@ -156,7 +156,10 @@ memory-safety violations are outcomes, not assumptions.
 - `SeaBed/Shallow/Box.lean`: the `sea.box.all` op (sea-mlir's
   BoxAll.md), the conjunction of a body over a box of one or two `i64`
   indices, row-major, cut by a fuel of indices (`Sea.boxAll1`,
-  `Sea.boxAll2`, `Sea.boxFrom`); see "Boxes" below.
+  `Sea.boxAll2`, `Sea.boxFrom`); see "Boxes" below. The box rule
+  `Sea.Holds.boxFrom` (an invariant over the trip, the conjunction so far
+  and the table) and `Sea.BoxReach`, the trips a box reaches, with
+  `Sea.BoxReach.head`.
 - `SeaBed/Shallow/BoxSet.lean`: the `sea.box.set` op (sea-mlir's
   BoxSet.md), a memory update that writes a pure body's value at every
   stride-th cell of a range, for the byte memory (`Sea.boxSet`) and the
@@ -307,6 +310,35 @@ memory-safety violations are outcomes, not assumptions.
   evaluator `sea-bed-run` (`SeaBedRun.lean`), which `bench/conform/run.py
   --engine deep` uses instead of generating and elaborating Lean. See
   "The deep embedding" below.
+- `SeaBed/Deep/Invariant.lean`: an invariant of the values of a run,
+  parametric in a property `P : Val → Prop`. If every op of a set of
+  blocks closed under successors (`Prog.KeepsOn`), on operands with `P`,
+  gives values with `P` (`Instr.Keeps`, as `Sea.Holds` for an op with an
+  effect; failures need nothing), and the values a run makes itself have
+  it (`GlueVals`: `poison`, a box's indices and result, and a 1-bit vector
+  read from an `i1`), then
+  every environment a run of the evaluator reaches has `P` (`Prog.Reaches`,
+  `Prog.reaches_all`: after every op, through every terminator, in every
+  loop body at every reached head, in every box body at every reached
+  trip), and what a run computes has it (`Prog.runBlocks_all`; for the
+  denotation `Prog.denoteBlocks_all`): a loop's state at every head it
+  reaches (`Prog.loop_head_all`) and its exits (`Prog.loop_all`). Loops
+  go through the loop rule and `Sea.Reach`.
+- `SeaBed/Deep/NoPtr.lean`: the first instance, `MemNoPtr`, no pointer
+  piece in a data byte memory. A program without `sea.store` of a pointer
+  (`Prog.noPtrOps`) keeps every memory a run reaches pointer-free
+  (`Prog.reaches_noPtr`); a loop whose body blocks have none
+  (`Prog.noPtrOpsOn`) keeps the memories of its state pointer-free at every
+  head and exit (`Prog.loop_head_noPtr`, `Prog.loop_exit_noPtr`,
+  `Prog.loopBody_reaches_noPtr`), whatever the rest of the program does.
+  The per-op obligations use the existing lemmas (`Mem.noPtr_writeBytes`,
+  `LoopWrite.noPtr_memset`, `Mem.noPtr_fillCells`, `Mem.noPtr_setRun`) and
+  new ones for `sea.memmove` and `sea.memhavoc`.
+- `SeaBed/Tests/DeepInvariant.lean`: the instance on hand-written programs:
+  a straight-line program with memset and stores, a loop that memsets its
+  state followed by a pointer store (pointer-free at every head and exit
+  of the loop), and a pointer store that does reach a memory with a
+  piece; the box rule; the axioms of the theorems.
 - `SeaBed/Examples/Deep.lean`: two imported programs whose denotation is
   proved equal to the generated shallow program, and to the hand-written
   example, and so proved safe.

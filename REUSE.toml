@@ -9,7 +9,7 @@ version = 1
 
 # Markdown, YAML and JSON data and configuration, sea programs (test and
 # benchmark inputs), the Lean toolchain pins, the license and authors files and the
-# images of docs/assets (the logo and the banner).
+# images of docs/assets (the logo, the banner and the manual's figures).
 [[annotations]]
 path = [
   "**.md",

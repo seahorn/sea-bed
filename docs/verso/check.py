@@ -5,7 +5,7 @@
 """Check the rendered manual. Run after build.py.
 
   1. every local link of the site has a target: fragments of the page, and
-     the bundled source pages;
+     the bundled source pages; every image of the page is in the site;
   2. the declarations the manual is built around are rendered from the
      library (their names occur as bindings in the page), and the anchors
      that other sites link to exist;
@@ -71,6 +71,7 @@ class Page(HTMLParser):
         super().__init__()
         self.ids = set()
         self.links = []
+        self.images = []
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -78,6 +79,8 @@ class Page(HTMLParser):
             self.ids.add(attrs['id'])
         if tag == 'a' and attrs.get('href'):
             self.links.append(attrs['href'])
+        if tag == 'img' and attrs.get('src'):
+            self.images.append(attrs['src'])
 
 
 def fail(msg):
@@ -137,6 +140,9 @@ def main():
             sources += 1
     if sources == 0:
         fail('the manual has no source links')
+    for src in page.images:
+        if not src.startswith(('http://', 'https://', 'data:')) and not (site / src).is_file():
+            fail(f'missing image: {src}')
     for name in RENDERED:
         if f'const-{name}"' not in text:
             fail(f'not rendered from the library: {name}')
@@ -152,7 +158,7 @@ def main():
         if result.returncode == 0 or "Didn't match" not in result.stdout:
             fail('a wrong expected output was accepted:\n' + result.stdout + result.stderr)
     print(f'check: {sources} source links, {len(RENDERED)} rendered declarations, '
-          f'{len(ANCHORS)} anchors, wrong expected output rejected, '
+          f'{len(ANCHORS)} anchors, {len(page.images)} images, wrong expected output rejected, '
           f'{themed} theme properties known to Verso')
 
 
