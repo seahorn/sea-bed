@@ -1,7 +1,7 @@
 -- SPDX-FileCopyrightText: 2026 The sea-bed Authors
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-import SeaBed.Shallow.Monad
+import SeaBed.Shallow.Holds
 
 /-!
 # Claims over an index box: `sea.box.all`
@@ -50,6 +50,18 @@ number of indices left, the box is the conjunction above.
 
 Compiled, `boxFrom` runs as the tail-recursive `Sea.boxFromTR` (the
 `csimp` lemma `Sea.boxFrom_eq_boxFromRun`).
+
+## The box rule
+
+`Sea.Holds.boxFrom` is the rule of the program logic
+(`SeaBed.Shallow.Holds`) for a box, as `Sea.Holds.loopFrom` is for a
+loop: an invariant over the trip number, the conjunction so far and the
+table, an obligation on one trip stated as `Sea.Holds`, and the fuel cut
+as the outcome `blocked`. `Sea.BoxReach` is its strongest invariant, the
+trips the box reaches, and `Sea.BoxReach.head` puts the invariant at each
+of them. A box is not a loop: its fuel runs out only before a trip that
+exists, and its trips all run in the context of the box, so it has a
+rule of its own and is not defined through `Sea.loopFrom`.
 -/
 
 namespace SeaBed
@@ -156,6 +168,58 @@ theorem boxAll1_first {lo step ub : BitVec 64} (h : 0 < boxTrips lo step ub) (fu
 theorem boxTrips_eq_zero {lo step ub : BitVec 64} (h : ub.ule lo = true) :
     boxTrips lo step ub = 0 := by
   simp [boxTrips, h]
+
+/-! ## The box rule -/
+
+/-- **The box rule.** If every trip `k < n` from a point with the
+invariant ends with the invariant at trip `k + 1` and the conjunction with
+its value, or with an outcome in `Qe`, past the last trip the invariant
+gives `Q` of the conjunction, and the fuel cut is allowed (`Qe .blocked`),
+then the box from any point with the invariant ends with `Q` or `Qe`.
+This is the one fuel induction over `Sea.boxFrom` for unary facts. -/
+theorem Holds.boxFrom {body : Nat → Sea Bool} {n : Nat} {o : Oracle}
+    {inv : Nat → Bool → ObjTable → Prop} {Q : Bool → ObjTable → Prop} {Qe : Outcome → Prop}
+    (hstep : ∀ k acc t, inv k acc t → k < n →
+      Holds (body k) (fun b t' => inv (k + 1) (acc && b) t') Qe o t)
+    (hdone : ∀ k acc t, inv k acc t → n ≤ k → Q acc t)
+    (hcut : Qe .blocked) :
+    ∀ fuel k acc t, inv k acc t → Holds (Sea.boxFrom body n fuel k acc) Q Qe o t
+  | 0, k, acc, t, h => by
+    by_cases hk : k < n
+    · rw [boxFrom_cut body hk]; exact hcut
+    · rw [boxFrom_done body (by omega)]; exact Holds.pure (hdone k acc t h (by omega))
+  | fuel + 1, k, acc, t, h => by
+    by_cases hk : k < n
+    · rw [boxFrom_step body hk]
+      exact Holds.bind ((hstep k acc t h hk).mono
+        (fun b t' hb => Holds.boxFrom hstep hdone hcut fuel (k + 1) (acc && b) t' hb)
+        (fun _ he => he))
+    · rw [boxFrom_done body (by omega)]; exact Holds.pure (hdone k acc t h (by omega))
+
+/-- The trips a box reaches from trip `k0` with the conjunction `acc0`
+and table `t0`, on oracle `o`: the start, and the next trip, conjunction
+and table after a trip `k < n` from a reached one that ends normally.
+The strongest invariant of the box; it does not depend on the fuel. -/
+inductive BoxReach (body : Nat → Sea Bool) (n : Nat) (o : Oracle) (k0 : Nat) (acc0 : Bool)
+    (t0 : ObjTable) : Nat → Bool → ObjTable → Prop
+  /-- The start is reached. -/
+  | start : BoxReach body n o k0 acc0 t0 k0 acc0 t0
+  /-- A trip from a reached point that ends normally reaches the next. -/
+  | next {k : Nat} {acc b : Bool} {t t' : ObjTable} : BoxReach body n o k0 acc0 t0 k acc t →
+      k < n → (body k).run' o t = .ok (b, t') → BoxReach body n o k0 acc0 t0 (k + 1) (acc && b) t'
+
+/-- **The invariant holds at every trip the box reaches**, when it holds
+at the start and its obligation of the box rule holds. -/
+theorem BoxReach.head {body : Nat → Sea Bool} {n : Nat} {o : Oracle} {k0 : Nat} {acc0 : Bool}
+    {t0 : ObjTable} {inv : Nat → Bool → ObjTable → Prop} {Qe : Outcome → Prop}
+    (hinit : inv k0 acc0 t0)
+    (hstep : ∀ k acc t, inv k acc t → k < n →
+      Holds (body k) (fun b t' => inv (k + 1) (acc && b) t') Qe o t)
+    {k : Nat} {acc : Bool} {t : ObjTable} (h : BoxReach body n o k0 acc0 t0 k acc t) :
+    inv k acc t := by
+  induction h with
+  | start => exact hinit
+  | next _ hk hb ih => exact (hstep _ _ _ ih hk).ok hb
 
 /-! ## The compiled loop -/
 
