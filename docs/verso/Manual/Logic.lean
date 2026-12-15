@@ -215,6 +215,12 @@ The rule and `Reach` use no axioms:
 
 # A worked example: the written set of a loop
 
+![The written set of a loop: each iteration paints its cells, the exit memory is painted on their union](painted-loop.svg)
+
+_What `Painting.loop_count` verifies: a memory painted on `U`, iteration
+`r` painting the cells `W r`; at the exit `e`, the memory is painted on
+`U` and every `W r`, `r < count e`, and is the start memory elsewhere._
+
 `painted_loop_count` says that a loop whose iteration `r` paints the cells
 `W r` adds the cells `W r`, `r < count e`, to the set a memory is painted
 on, for the exit `e` the run takes. Its statement is in the run-equation

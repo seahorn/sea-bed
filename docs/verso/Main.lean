@@ -19,7 +19,8 @@ def main := manualMain (%doc Manual) (config := {
   emitHtmlSingle := .immediately
   emitHtmlMulti := .no
   extraFilesHtml := [("../assets/logo.svg", "logo.svg"),
-    ("../assets/loop-rule.svg", "loop-rule.svg"), ("theme.css", "theme.css")]
+    ("../assets/loop-rule.svg", "loop-rule.svg"),
+    ("../assets/painted-loop.svg", "painted-loop.svg"), ("theme.css", "theme.css")]
   logo := some "logo.svg"
   logoLink := some "./"
   extraHead := #[
