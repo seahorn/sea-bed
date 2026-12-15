@@ -28,6 +28,8 @@ import SeaBed.Deep.Inputs
 import SeaBed.Deep.Trace
 import SeaBed.Deep.Core
 import SeaBed.Deep.Denote
+import SeaBed.Deep.Invariant
+import SeaBed.Deep.NoPtr
 import SeaBed.Deep.Check
 import SeaBed.Deep.Passive
 import SeaBed.Deep.PassiveSound
@@ -56,6 +58,7 @@ import SeaBed.Tests.Cert
 import SeaBed.Tests.CertMulti
 import SeaBed.Tests.CertOps
 import SeaBed.Tests.Holds
+import SeaBed.Tests.DeepInvariant
 import SeaBed.Tests.Loop
 import SeaBed.Tests.LoopWrite
 import SeaBed.Tests.LoopWriteMulti
