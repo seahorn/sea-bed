@@ -100,7 +100,9 @@ and the tiles are one ascending contiguous run.
 whole memory: the memory a continuing iteration ends with holds no
 pointer piece (`Mem.NoPtr`). That is what a body of integer stores and
 memsets of any length gives from a memory with no piece
-(`noPtr_run'_store`, `noPtr_run'_memset`), with no premise that the
+(`noPtr_run'_store`, `noPtr_run'_memset`; the client strengthens its
+invariant with `(mem s).NoPtr` and argues the composition over the body
+and the program-wide no-piece fact itself), with no premise that the
 writes cover the tile: a tile cell the iteration does not write keeps
 its bits, which the value check reads, and its piece, which is none.
 

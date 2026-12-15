@@ -298,6 +298,8 @@ info: 'SeaBed.LoopWrite.tile_effect_noPtr' depends on axioms: [propext, Classica
 #guard_msgs in #print axioms noPtr_run'_store
 /-- info: 'SeaBed.LoopWrite.noPtr_run'_memset' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms noPtr_run'_memset
+/-- info: 'SeaBed.LoopWrite.noPtr_memset' depends on axioms: [propext] -/
+#guard_msgs in #print axioms noPtr_memset
 /-- info: 'SeaBed.LoopWrite.allCells_sound' does not depend on any axioms -/
 #guard_msgs in #print axioms allCells_sound
 /--
