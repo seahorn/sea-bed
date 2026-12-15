@@ -25,6 +25,7 @@ def SafePost {α : Type} (x : Sea α) (Q : α → ObjTable → Prop) (o : Oracle
     Prop :=
   Sea.Holds x Q (fun e => e = .blocked) o t
 
+/-- `SafePost` is `Sea.Holds` with the outcome condition "is blocked". -/
 theorem safePost_iff_holds {α : Type} {x : Sea α} {Q : α → ObjTable → Prop} {o : Oracle}
     {t : ObjTable} : SafePost x Q o t ↔ Sea.Holds x Q (fun e => e = .blocked) o t := Iff.rfl
 

@@ -70,7 +70,7 @@ one iteration stated as `Sea.Holds`, and the fuel cut as the outcome
 `blocked`. `Sea.Reach` is the strongest invariant, the heads the loop
 reaches: every end of the loop comes from one (`Sea.Reach.loopFrom`) and
 every invariant whose obligation holds contains it (`Sea.Reach.head`).
-The theorems about loops that write memory
+The unary theorems about loops that write memory
 (`SeaBed.Shallow.LoopWrite`, `SeaBed.Shallow.LoopWriteMulti`) and the
 symbolic loop rule `SafePost.loopFrom_bind` (`SeaBed.Sym.Deep`) are
 instances.
@@ -643,7 +643,9 @@ iteration from a reached head, run on that iteration's view. The
 strongest invariant of the loop; it does not depend on the fuel. -/
 inductive Reach (body : X → S → Sea (LoopStep S E)) (x : X) (o : Oracle) (n0 : Nat) (s0 : S)
     (t0 : ObjTable) : Nat → S → ObjTable → Prop
+  /-- The start head is reached. -/
   | start : Reach body x o n0 s0 t0 n0 s0 t0
+  /-- An iteration from a reached head that continues reaches the next head. -/
   | next {n : Nat} {s s' : S} {t t' : ObjTable} : Reach body x o n0 s0 t0 n s t →
       (body x s).run' (o.shift [.iter n]) t = .ok (.next s', t') →
       Reach body x o n0 s0 t0 (n + 1) s' t'

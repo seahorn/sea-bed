@@ -74,6 +74,19 @@ theorem nondet_holds (w site : Nat) (o : Oracle) (t : ObjTable) :
   triple_iff_holds.mp (Sea.nondet_spec w site (post := fun v o' _ => v = o'.scalar site w)
     (epost := fun _ => False)) o t rfl
 
+/-- `Holds.and` and `Holds.nondet`: the nondet value satisfies both facts. -/
+example (w site : Nat) (o : Oracle) (t : ObjTable) :
+    Holds (Sea.nondet w site) (fun v _ => v = o.scalar site w ∧ v = o.scalar site w)
+      (fun e => e = .blocked ∧ e = .blocked) o t :=
+  Holds.and (Holds.nondet rfl) (Holds.nondet rfl)
+
+/-- `Holds.loopFrom_anyOracle`: the counting loop from head `n`, on any oracle. -/
+example (k fuel n i : Nat) (o : Oracle) (t : ObjTable) (h : i = n ∧ i ≤ k) :
+    Holds (Sea.loopFrom (countBody k) () fuel n i) (fun e _ => e = k) (fun e => e = .blocked)
+      o t :=
+  Holds.loopFrom_anyOracle (inv := fun n i _ => i = n ∧ i ≤ k) (Qe := fun e => e = .blocked) rfl
+    (fun n i v t h => countBody_step k n i v t h) fuel n i t h
+
 /-- A loop that asserts `i < k`, which its last iteration breaks. -/
 def badBody (k : Nat) (_ : Unit) (i : Nat) : Sea (LoopStep Nat Nat) := do
   Sea.check 1 (decide (i < k))

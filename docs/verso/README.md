@@ -3,8 +3,9 @@
 A [Verso](https://github.com/leanprover/verso) manual for sea-bed: the
 high-level picture, the two embeddings and the program logic of runs, the
 sea dialect read from the side of sea-mlir, the passive form, certificates,
-symbolic verification conditions, what is trusted, and measured costs. It explains the ideas and shows the
-statements; it does not walk through the proofs.
+symbolic verification conditions, what is trusted, and
+measured costs. It explains the ideas and
+shows the statements; it does not walk through the proofs.
 
 The published manual is at <https://seahorn.github.io/sea-bed/>, deployed
 from `main` and from release tags by `.github/workflows/docs.yml`; the

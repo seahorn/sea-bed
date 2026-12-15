@@ -19,7 +19,7 @@ set_option verso.docstring.allowMissing true
 This chapter describes `Sea.Holds`, one small program logic for facts about
 a single run of a shallow program, and its loop rule. It is the common
 ground of three ways the library used to state such facts, and the one
-place where a theorem about a loop does its induction on the fuel.
+place where a unary fact about a loop does its induction on the fuel.
 
 Sources:
 [`SeaBed/Shallow/Holds.lean`](source/SeaBed/Shallow/Holds.lean.html),
@@ -30,15 +30,15 @@ rule"), with checks in
 # The problem
 
 The library proves _unary_ facts about runs: a property of how one run
-ends, as opposed to a relation between two runs. It used to state them in
+ends, as opposed to a relation between two runs. It states them in
 three dialects.
 
 - *Hoare triples* of `Std.WP`, written `⦃P⦄ x ⦃Q; Qe⦄`, with a `@[spec]`
   lemma for each op, so that `vcgen` can prove them. `Sea.Safe` is one.
 - *Run equations*: "if `(body x s).run' v t = .ok (.next s', t')` then
   …", quantified over the oracle view `v`, the tables `t` and `t'`, and the
-  states. The theorems about loops that write memory take five such
-  premises, each with five binders.
+  states. The theorems about loops that write memory take five or six such
+  premises.
 - *`SafePost`* of the symbolic rules (`SeaBed.Sym.Deep`): the run of `x`
   ends with `Q` or is blocked.
 
@@ -46,8 +46,8 @@ They say the same kind of thing, and each loop theorem proved its fact by
 its own induction on the fuel of `Sea.loopFrom`: `loopSafe_of_inductive`,
 `loop_exit_post`, `painted_loop_count`, `tile_effect` and
 `SafePost.loopFrom_bind` each had one, about fifteen lines, each a copy of
-the same case split on how an iteration ends. The next requests (program
-wide facts about memories, write sets) would add more.
+the same case split on how an iteration ends. Further facts (program-wide
+facts about memories, write sets) would add more.
 
 # What `Holds` means
 
@@ -70,7 +70,7 @@ early:
   * `.ok (a, t')`, a normal end
   * `Q a t'`
 *
-  * `.error .blocked`: an assume of false, or the fuel cut of a loop
+  * `.error .blocked`: an assume of false, `sea.unreachable`, or the fuel cut of a loop
   * `Qe .blocked`
 *
   * `.error (.failed site)`: an assert of false
