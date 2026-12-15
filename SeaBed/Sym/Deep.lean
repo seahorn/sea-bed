@@ -1015,9 +1015,9 @@ theorem SafePost.loopFrom_bind {X S E β : Type}
     ∀ (lf n : Nat) (s : S) (t : ObjTable), inv n s t →
       SafePost (Sea.loopFrom body x lf n s >>= cont) Q o t :=
   fun lf n s t h => Sea.Holds.bind
-    ((Sea.Holds.loopFrom (Q := post) (Qe := fun e => e = .blocked) rfl
+    ((Sea.Holds.loopFrom (Q := post)
       (fun n s t h => (hstep n s t h).mono (fun st _ hp => by cases st <;> exact hp)
-        fun _ he => he) lf n s t h).mono hexit fun _ he => he)
+        fun _ he => he) rfl lf n s t h).mono hexit fun _ he => he)
 
 /-- Inductive invariant + postcondition rule for `Sea.loop lf body x s0 >>= cont`,
 passing the exact shifted oracle `o.shift [.iter n]` to each iteration. -/

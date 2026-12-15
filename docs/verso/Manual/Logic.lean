@@ -292,8 +292,8 @@ def countBody (k : Nat) (_ : Unit) (i : Nat) :
 theorem count_holds (k fuel : Nat) (o : Oracle) (t : ObjTable) :
     Holds (loop fuel (countBody k) () 0) (fun e _ => e = k)
       (fun e => e = .blocked) o t := by
-  refine Holds.loop (inv := fun n i _ => i = n ∧ i ≤ k) rfl
-    (fun n i t h => ?_) ⟨rfl, Nat.zero_le k⟩
+  refine Holds.loop (inv := fun n i _ => i = n ∧ i ≤ k)
+    (fun n i t h => ?_) rfl ⟨rfl, Nat.zero_le k⟩
   refine Holds.bind (Holds.check (fun _ => ?_)
     (fun hf => by simp [h.2] at hf))
   by_cases hlt : i < k

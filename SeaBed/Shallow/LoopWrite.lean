@@ -810,7 +810,7 @@ theorem tile_effect (body : X → S → Sea (LoopStep S E)) (x : X) (inv : S →
         (fun k => value (lo s0 + k)))
     (inv := fun _ s _ => inv s ∧ (lo s0).toNat ≤ (lo s).toNat ∧
       mem s = (mem s0).setRun (b.add (lo s0)) (lo s - lo s0).toNat (fun k => value (lo s0 + k)))
-    trivial ?_ fuel 0 s0 t ⟨hinit, Nat.le_refl _, ?_⟩).ok h
+    ?_ trivial fuel 0 s0 t ⟨hinit, Nat.le_refl _, ?_⟩).ok h
   · rintro n s t₀ ⟨hs, hle, hm⟩
     refine Holds.intro (fun st t₁ hb => ?_) (fun _ _ => trivial)
     cases st with

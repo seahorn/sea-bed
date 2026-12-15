@@ -161,11 +161,11 @@ theorem loop_exit_post (body : X → S → Sea (LoopStep S E)) (x : X) (inv : S 
     (hexit : ∀ v t s e t', inv s → (body x s).run' v t = .ok (.exit e, t') → post e) :
     ∀ fuel s0 o t e t', inv s0 → (Sea.loop fuel body x s0).run' o t = .ok (e, t') → post e :=
   fun fuel s0 _ t _ _ hs h =>
-    (Holds.loopFrom (inv := fun _ s _ => inv s) (Q := fun e _ => post e) (Qe := fun _ => True)
-      trivial (fun _ _ _ hs => Holds.intro (fun st _ hb => match st with
+    (Holds.loopFrom (inv := fun _ s _ => inv s) (Q := fun e _ => post e)
+      (fun _ _ _ hs => Holds.intro (fun st _ hb => match st with
         | .next _ => hind _ _ _ _ _ hs hb
         | .exit _ => hexit _ _ _ _ _ hs hb) fun _ _ => trivial)
-      fuel 0 s0 t hs).ok h
+      trivial fuel 0 s0 t hs).ok h
 
 /-- **The written set of one loop, with the trip count read at the
 exit.** A loop whose iterations are numbered exactly by `rank` (0 at the
