@@ -599,43 +599,46 @@ theorem holds_atCtx {α : Type} {d : Ctx} {x : Sea α} {Q : α → ObjTable → 
     {Qe : Outcome → Prop} {o : Oracle} {t : ObjTable} :
     Holds (atCtx d x) Q Qe o t ↔ Holds x Q Qe (o.shift d) t := Iff.rfl
 
-/-- **The loop rule.** If the fuel cut is allowed (`Qe .blocked`) and
-every iteration from a head with the invariant, run on that iteration's
-view of the oracle, ends in a `next` state with the invariant at the next
-head, an exit with `Q`, or an outcome with `Qe`, then the loop from any
-head with the invariant ends with `Q` or `Qe`. This is the one fuel
-induction over `Sea.loopFrom` for unary facts. -/
+/-- **The loop rule.** If every iteration from a head with the
+invariant, run on that iteration's view of the oracle, ends in a `next`
+state with the invariant at the next head, an exit with `Q`, or an
+outcome with `Qe`, and the fuel cut is allowed (`Qe .blocked`), then the
+loop from any head with the invariant ends with `Q` or `Qe`. This is the
+one fuel induction over `Sea.loopFrom` for unary facts. The obligation
+comes before the fuel cut, so a cut proved by `rfl` or `trivial` is
+checked against the `Qe` of the obligation (or of the goal) rather than
+fixing it. -/
 theorem Holds.loopFrom {body : X → S → Sea (LoopStep S E)} {x : X} {o : Oracle}
     {inv : Nat → S → ObjTable → Prop} {Q : E → ObjTable → Prop} {Qe : Outcome → Prop}
-    (hcut : Qe .blocked)
     (hstep : ∀ n s t, inv n s t →
-      Holds (body x s) (StepPost inv Q n) Qe (o.shift [.iter n]) t) :
+      Holds (body x s) (StepPost inv Q n) Qe (o.shift [.iter n]) t)
+    (hcut : Qe .blocked) :
     ∀ fuel n s t, inv n s t → Holds (Sea.loopFrom body x fuel n s) Q Qe o t
   | 0, _, _, _, _ => hcut
   | fuel + 1, n, s, t, h => by
     rw [loopFrom_succ]
     refine Holds.bind (holds_atCtx.mpr ((hstep n s t h).mono (fun st t' hp => ?_) (fun _ he => he)))
     cases st with
-    | next s' => exact Holds.loopFrom hcut hstep fuel (n + 1) s' t' hp
+    | next s' => exact Holds.loopFrom hstep hcut fuel (n + 1) s' t' hp
     | exit e => exact Holds.pure hp
 
 /-- The loop rule for `Sea.loop`: the loop from head 0. -/
 theorem Holds.loop {body : X → S → Sea (LoopStep S E)} {x : X} {s0 : S} {fuel : Nat}
     {o : Oracle} {t : ObjTable} {inv : Nat → S → ObjTable → Prop} {Q : E → ObjTable → Prop}
-    {Qe : Outcome → Prop} (hcut : Qe .blocked)
+    {Qe : Outcome → Prop}
     (hstep : ∀ n s t, inv n s t →
       Holds (body x s) (StepPost inv Q n) Qe (o.shift [.iter n]) t)
-    (hinit : inv 0 s0 t) : Holds (Sea.loop fuel body x s0) Q Qe o t :=
-  Holds.loopFrom hcut hstep fuel 0 s0 t hinit
+    (hcut : Qe .blocked) (hinit : inv 0 s0 t) : Holds (Sea.loop fuel body x s0) Q Qe o t :=
+  Holds.loopFrom hstep hcut fuel 0 s0 t hinit
 
 /-- The loop rule with the body's obligation on every oracle view, as a
 proof that does not look at the oracle gives it. -/
 theorem Holds.loopFrom_anyOracle {body : X → S → Sea (LoopStep S E)} {x : X} {o : Oracle}
     {inv : Nat → S → ObjTable → Prop} {Q : E → ObjTable → Prop} {Qe : Outcome → Prop}
-    (hcut : Qe .blocked)
-    (hstep : ∀ n s v t, inv n s t → Holds (body x s) (StepPost inv Q n) Qe v t) :
+    (hstep : ∀ n s v t, inv n s t → Holds (body x s) (StepPost inv Q n) Qe v t)
+    (hcut : Qe .blocked) :
     ∀ fuel n s t, inv n s t → Holds (Sea.loopFrom body x fuel n s) Q Qe o t :=
-  Holds.loopFrom hcut fun n s t h => hstep n s _ t h
+  Holds.loopFrom (fun n s t h => hstep n s _ t h) hcut
 
 /-- The heads a loop reaches from head `n0` in state `s0` with table
 `t0`, on oracle `o`: the start, and the `next` state and table of an
@@ -660,8 +663,8 @@ theorem Reach.loopFrom {body : X → S → Sea (LoopStep S E)} {x : X} {o : Orac
         (body x s).run' (o.shift [.iter n]) t = .ok (.exit e, t'))
       (fun e => e = .blocked ∨ ∃ n s t, Reach body x o n0 s0 t0 n s t ∧
         (body x s).run' (o.shift [.iter n]) t = .error e) o t0 := by
-  refine Holds.loopFrom (inv := Reach body x o n0 s0 t0) (.inl rfl) ?_ fuel n0 s0 t0 .start
-  intro n s t hr
+  refine Holds.loopFrom (inv := Reach body x o n0 s0 t0) (fun n s t hr => ?_) (.inl rfl)
+    fuel n0 s0 t0 .start
   refine Holds.intro (fun st t' hb => ?_) (fun e hb => .inr ⟨n, s, t, hr, hb⟩)
   cases st with
   | next s' => exact .next hr hb
@@ -681,9 +684,11 @@ theorem Reach.head {body : X → S → Sea (LoopStep S E)} {x : X} {o : Oracle} 
   | start => exact hinit
   | next _ hb ih => exact (hstep _ _ _ ih).ok hb
 
-/-- More fuel does not change an outcome other than `blocked`: the
-outcomes of `loop` over all fuels, `blocked` aside, are those of the least
-fixpoint of the design note, and a fuel that reaches one is enough. -/
+/-- More fuel does not change an outcome other than `blocked`: the outcomes
+of `loop` over all fuels, `blocked` aside, are those of the least
+fixpoint characterization, and a fuel that reaches one is enough. It
+relates the runs at two fuels, so it does its own induction on the fuel;
+the loop rule `Sea.Holds.loopFrom` is for unary facts. -/
 theorem loopFrom_fuel_mono (body : X → S → Sea (LoopStep S E)) (x : X) (o : Oracle) :
     ∀ (fuel k n : Nat) (s : S) (t : ObjTable) (r : Except Outcome (E × ObjTable)),
       (loopFrom body x fuel n s).run' o t = r → NotBlocked r →
@@ -718,6 +723,9 @@ def loopFromTR (body : X → S → Sea (LoopStep S E)) (x : X) :
     | .ok (.exit e, t') => .ok (e, t')
     | .error e => .error e
 
+/-- `loopFromTR` runs as `loopFrom`. It relates two implementations of the
+loop, so it does its own induction on the fuel; the loop rule
+`Sea.Holds.loopFrom` is for unary facts. -/
 theorem loopFromTR_eq (body : X → S → Sea (LoopStep S E)) (x : X) :
     ∀ (fuel n : Nat) (s : S) (o : Oracle) (t : ObjTable),
       loopFromTR body x fuel n s o t = (loopFrom body x fuel n s).run' o t := by
@@ -753,7 +761,9 @@ def loopFromRun (body : X → S → Sea (LoopStep S E)) (x : X) (fuel n : Nat) (
   exact (loopFromTR_eq body x fuel n s o t).symm
 
 /-- A loop ignores a key set whose keys under `[.iter m]`, for every
-iteration `m` it can run, are keys its body ignores. -/
+iteration `m` it can run, are keys its body ignores. It relates the runs
+on two oracles, so it does its own induction on the fuel; the loop rule
+`Sea.Holds.loopFrom` is for unary facts. -/
 theorem loopFrom_ignores {D K : Keys} {body : X → S → Sea (LoopStep S E)} {x : X}
     (hb : ∀ s, Ignores K (body x s)) :
     ∀ (fuel n : Nat) (s : S), (∀ m c st, n ≤ m → D (.iter m :: c) st → K c st) →
@@ -775,7 +785,9 @@ theorem loopFrom_ignores {D K : Keys} {body : X → S → Sea (LoopStep S E)} {x
 
 /-- **Refinement is preserved by the loop**: if every iteration's body is
 refined with witnesses in `D`, the loop is, with witnesses in `D` under
-every iteration's context. -/
+every iteration's context. It relates two loops, so it does its own
+induction on the fuel; the loop rule `Sea.Holds.loopFrom` is for unary
+facts. -/
 theorem Refines.loopFrom {D : Keys} {body body' : X → S → Sea (LoopStep S E)} {x : X}
     (hb : ∀ s, Refines D (body x s) (body' x s)) :
     ∀ (fuel n : Nat) (s : S),
@@ -829,9 +841,8 @@ theorem loopSafe_of_inductive {inv : X → S → Prop} {body : X → S → Sea (
     {s0 : S} (hinit : inv x s0) (hind : Inductive inv body x) : LoopSafe body x s0 := by
   intro fuel
   refine safe_iff_holds.mpr fun o t => ?_
-  refine Holds.loopFrom (inv := fun _ s _ => inv x s) (Q := fun _ _ => True) trivial ?_
+  refine Holds.loopFrom (inv := fun _ s _ => inv x s) (fun n s t hs => ?_) trivial
     fuel 0 s0 t hinit
-  intro n s t hs
   obtain ⟨hviol, hnext⟩ := hind (o.shift [.iter n]) t s hs
   refine Holds.intro (fun st t' hb => ?_) (fun e hb => by rw [hviol e hb]; trivial)
   cases st with
@@ -1092,9 +1103,12 @@ theorem havocsFrom_of_footprints {Kb Kh : Keys} (hb : ∀ x s, DependsOn Kb (bod
         (Oracle.override_of_not_mem h2 _ _).2.2]
     exact Oracle.override_of_mem hk _ _
 
-/-- The core simulation, for the loop from iteration `n` in a state with
-the invariant: one summarized iteration on a view that agrees with
-`o.shift [.summary]` off `K` covers the loop's outcome. -/
+/-- The core simulation, for the loop from iteration `n` in a state with the
+invariant: one summarized iteration on a view that agrees with `o.shift
+[.summary]` off `K` covers the loop's outcome. It relates the loop to
+its summary, so it does its own induction on the fuel. The loop rule
+`Sea.Holds.loopFrom` fits only with an invariant that carries "or the
+summary already fails", which makes the proof longer. -/
 theorem summaryIterPost_covers {K : Keys} (hkeep : ∀ x s, KeepsTable (body x s))
     (hhav : HavocsFromPost inv havoc hasPost post exitHavoc body K) (x : X) (s0 : S)
     (o : Oracle) :

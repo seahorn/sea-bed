@@ -46,7 +46,7 @@ theorem countBody_step (k n i : Nat) (o : Oracle) (t : ObjTable) (h : i = n ∧ 
 rule with an invariant indexed by the head. -/
 theorem count_holds (k fuel : Nat) (o : Oracle) (t : ObjTable) :
     Holds (loop fuel (countBody k) () 0) (fun e _ => e = k) (fun e => e = .blocked) o t :=
-  Holds.loop (inv := fun n i _ => i = n ∧ i ≤ k) rfl (fun n i t h => countBody_step k n i _ t h)
+  Holds.loop (inv := fun n i _ => i = n ∧ i ≤ k) (fun n i t h => countBody_step k n i _ t h) rfl
     ⟨rfl, Nat.zero_le k⟩
 
 /-- The loop is safe at every fuel: `count_holds` read as a triple. -/
@@ -57,7 +57,7 @@ theorem count_safe (k fuel : Nat) : Sea.Safe (loop fuel (countBody k) () 0) :=
 /-- **At every head the loop reaches, the counter is the head index.** -/
 theorem count_head (k : Nat) (o : Oracle) (t : ObjTable) {n i : Nat} {t' : ObjTable}
     (h : Reach (countBody k) () o 0 0 t n i t') : i = n ∧ i ≤ k :=
-  Reach.head (Q := fun e _ => e = k) (Qe := fun e => e = .blocked) ⟨rfl, Nat.zero_le k⟩
+  Reach.head ⟨rfl, Nat.zero_le k⟩
     (fun n i t h => countBody_step k n i _ t h) h
 
 /-- The exit, from the strongest invariant: a normal end is an exit of an
@@ -84,8 +84,15 @@ example (w site : Nat) (o : Oracle) (t : ObjTable) :
 example (k fuel n i : Nat) (o : Oracle) (t : ObjTable) (h : i = n ∧ i ≤ k) :
     Holds (Sea.loopFrom (countBody k) () fuel n i) (fun e _ => e = k) (fun e => e = .blocked)
       o t :=
-  Holds.loopFrom_anyOracle (inv := fun n i _ => i = n ∧ i ≤ k) (Qe := fun e => e = .blocked) rfl
-    (fun n i v t h => countBody_step k n i v t h) fuel n i t h
+  Holds.loopFrom_anyOracle (fun n i v t h => countBody_step k n i v t h) rfl fuel n i t h
+
+/-- The fuel cut after the obligation: with no expected type to fix `Qe`,
+`rfl` is checked against the `Qe` of the obligation (`e = .blocked`)
+instead of making `Qe` the predicate `Eq .blocked`. -/
+example (k fuel : Nat) (o : Oracle) (t : ObjTable) {e : Nat} {t' : ObjTable}
+    (hr : (Sea.loopFrom (countBody k) () fuel 0 0).run' o t = .ok (e, t')) : e = k :=
+  (Holds.loopFrom (fun n i t h => countBody_step k n i _ t h) rfl fuel 0 0 t
+    ⟨rfl, Nat.zero_le k⟩).ok hr
 
 /-- A loop that asserts `i < k`, which its last iteration breaks. -/
 def badBody (k : Nat) (_ : Unit) (i : Nat) : Sea (LoopStep Nat Nat) := do

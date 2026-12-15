@@ -25,7 +25,13 @@ to a loop whose iterations are numbered exactly by `rank` (0 at the
 start, one more at each continuing iteration) and exit at `rank = T`
 with the memory unchanged: the loop adds the tiles `W r`, `r < T`.
 `painted_loop_count` is the same with the count read at the exit taken,
-`rank = count e`; `painted_loop` is its case of a fixed `T`.
+`rank = count e`; `painted_loop` is its case of a fixed `T`. The loop
+part of the argument is proved once, over any memory, by
+`Painting.loop_count`: a `Painting` is a painted-set predicate with
+`step` and `congr`, and `Painted` and the shadow memory's `KPainted`
+(`SeaBed.Shallow.LoopWriteShadow`) are instances. The tiling theorems do
+not go through it: their offsets are 64-bit and wrap on `Mem` and are
+numbers on a `KMem`, so their arithmetic differs.
 `loop_exit_post` gives a property of the exit a run takes from an
 inductive invariant.
 
@@ -144,6 +150,40 @@ theorem Painted.step {paint : ObjId → BitVec 64 → BitVec 8} {m0 m m' : Mem}
     rw [hb, hp]
     exact (h.2 o k).2 (fun h' => hu (.inl h'))
 
+/-! ## The written set, over any memory -/
+
+/-- **A written set that grows by writes**, over a memory type `M` whose
+cells are `(object, offset)` with offsets in `K`. `painted U m` says that
+`m` agrees with a fixed start memory off the cells of `U` and holds a
+fixed paint on them; `write T m m'` that `m'` is `m` changed only on `T`,
+with `T` painted.
+`step` adds the cells of one write to the set, and `congr` lets the set
+be restated. `Painting.loop_count` is the loop over them, once for every
+memory: `Painted` (`Painted.painting`) and `KPainted`
+(`KPainted.painting`) are the instances. -/
+structure Painting (M K : Type) where
+  /-- `m` agrees with the start memory off the cells of the set and holds the
+  paint on them. -/
+  painted : (ObjId → K → Prop) → M → Prop
+  /-- `m'` is `m` changed only on the cells of the set, which hold the
+  paint. -/
+  write : (ObjId → K → Prop) → M → M → Prop
+  /-- The set matters only up to equivalence. -/
+  congr {U U' : ObjId → K → Prop} {m : M} :
+    painted U m → (∀ o k, U o k ↔ U' o k) → painted U' m
+  /-- One more write adds its cells to the set. -/
+  step {U T : ObjId → K → Prop} {m m' : M} :
+    painted U m → write T m m' → painted (fun o k => U o k ∨ T o k) m'
+
+/-- `Painted` as a `Painting`: a write on `T` is a `Frame` of `T` that
+leaves `T` holding `paint` with no pointer piece. -/
+def Painted.painting (paint : ObjId → BitVec 64 → BitVec 8) (m0 : Mem) :
+    Painting Mem (BitVec 64) where
+  painted := Painted paint m0
+  write T m m' := Frame T m m' ∧ ∀ o k, T o k → m'.byte o k = paint o k ∧ m'.piece o k = none
+  congr := Painted.congr
+  step h hw := h.step hw.1 hw.2
+
 section Loop
 
 variable {X S E : Type}
@@ -161,43 +201,38 @@ theorem loop_exit_post (body : X → S → Sea (LoopStep S E)) (x : X) (inv : S 
     (hexit : ∀ v t s e t', inv s → (body x s).run' v t = .ok (.exit e, t') → post e) :
     ∀ fuel s0 o t e t', inv s0 → (Sea.loop fuel body x s0).run' o t = .ok (e, t') → post e :=
   fun fuel s0 _ t _ _ hs h =>
-    (Holds.loopFrom (inv := fun _ s _ => inv s) (Q := fun e _ => post e) (Qe := fun _ => True)
-      trivial (fun _ _ _ hs => Holds.intro (fun st _ hb => match st with
+    (Holds.loopFrom (inv := fun _ s _ => inv s) (Q := fun e _ => post e)
+      (fun _ _ _ hs => Holds.intro (fun st _ hb => match st with
         | .next _ => hind _ _ _ _ _ hs hb
         | .exit _ => hexit _ _ _ _ _ hs hb) fun _ _ => trivial)
-      fuel 0 s0 t hs).ok h
+      trivial fuel 0 s0 t hs).ok h
 
-/-- **The written set of one loop, with the trip count read at the
-exit.** A loop whose iterations are numbered exactly by `rank` (0 at the
-start, one more at each `next`), whose continuing iteration `r` changes
-only `W r` and leaves it holding `paint` with no pointer piece, and
+/-- **The written set of one loop, over any `Painting`.** A loop whose
+iterations are numbered exactly by `rank` (0 at the start, one more at
+each `next`), whose continuing iteration `r` is a write of `W r`, and
 whose exit `e` passes the memory unchanged at `rank s = count e`, adds
-the cells `W r`, `r < count e`, for the exit `e` it takes, to the cells
-a memory is painted on. `count` is used only at the exit taken. -/
-theorem painted_loop_count (body : X → S → Sea (LoopStep S E)) (x : X) (inv : S → Prop)
-    (mem : S → Mem) (emem : E → Mem) (rank : S → Nat) (W : Nat → ObjId → BitVec 64 → Prop)
-    (paint : ObjId → BitVec 64 → BitVec 8) (count : E → Nat) (m0 : Mem)
-    (U : ObjId → BitVec 64 → Prop)
+the cells `W r`, `r < count e`, for the exit `e` it takes, to the
+painted set. `count` is used only at the exit taken. -/
+theorem Painting.loop_count {M K : Type} (P : Painting M K) (body : X → S → Sea (LoopStep S E))
+    (x : X) (inv : S → Prop) (mem : S → M) (emem : E → M) (rank : S → Nat)
+    (W : Nat → ObjId → K → Prop) (count : E → Nat) (U : ObjId → K → Prop)
     (hind : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') → inv s')
     (hrank : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
       rank s' = rank s + 1)
-    (hwithin : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
-      Frame (W (rank s)) (mem s) (mem s'))
-    (hvalue : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
-      ∀ o k, W (rank s) o k → (mem s').byte o k = paint o k ∧ (mem s').piece o k = none)
+    (hwrite : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
+      P.write (W (rank s)) (mem s) (mem s'))
     (hexit : ∀ v t s e t', inv s → (body x s).run' v t = .ok (.exit e, t') →
       emem e = mem s ∧ rank s = count e) :
-    ∀ fuel s0 o t e t', inv s0 → rank s0 = 0 → Painted paint m0 U (mem s0) →
+    ∀ fuel s0 o t e t', inv s0 → rank s0 = 0 → P.painted U (mem s0) →
       (Sea.loop fuel body x s0).run' o t = .ok (e, t') →
-      Painted paint m0 (fun o k => U o k ∨ ∃ r < count e, W r o k) (emem e) := by
+      P.painted (fun o k => U o k ∨ ∃ r < count e, W r o k) (emem e) := by
   intro fuel s0 o t e t' hs hr hp h
   refine loop_exit_post body x
-    (fun s => inv s ∧ Painted paint m0 (fun o k => U o k ∨ ∃ r < rank s, W r o k) (mem s))
-    (fun e => Painted paint m0 (fun o k => U o k ∨ ∃ r < count e, W r o k) (emem e))
-    ?_ ?_ fuel s0 o t e t' ⟨hs, hp.congr ?_⟩ h
+    (fun s => inv s ∧ P.painted (fun o k => U o k ∨ ∃ r < rank s, W r o k) (mem s))
+    (fun e => P.painted (fun o k => U o k ∨ ∃ r < count e, W r o k) (emem e))
+    ?_ ?_ fuel s0 o t e t' ⟨hs, P.congr hp ?_⟩ h
   · rintro v t s s' t' ⟨hs, hp⟩ hb
-    refine ⟨hind _ _ _ _ _ hs hb, ?_⟩
-    refine (hp.step (hwithin _ _ _ _ _ hs hb) (hvalue _ _ _ _ _ hs hb)).congr ?_
+    refine ⟨hind _ _ _ _ _ hs hb, P.congr (P.step hp (hwrite _ _ _ _ _ hs hb)) ?_⟩
     intro o' k
     rw [hrank _ _ _ _ _ hs hb]
     constructor
@@ -217,6 +252,33 @@ theorem painted_loop_count (body : X → S → Sea (LoopStep S E)) (x : X) (inv 
   · intro o' k
     rw [hr]
     exact ⟨.inl, fun h => h.resolve_right (fun ⟨_, hr', _⟩ => absurd hr' (Nat.not_lt_zero _))⟩
+
+/-- **The written set of one loop, with the trip count read at the
+exit.** A loop whose iterations are numbered exactly by `rank` (0 at the
+start, one more at each `next`), whose continuing iteration `r` changes
+only `W r` and leaves it holding `paint` with no pointer piece, and
+whose exit `e` passes the memory unchanged at `rank s = count e`, adds
+the cells `W r`, `r < count e`, for the exit `e` it takes, to the cells
+a memory is painted on. `count` is used only at the exit taken. It is
+`Painting.loop_count` for `Painted`. -/
+theorem painted_loop_count (body : X → S → Sea (LoopStep S E)) (x : X) (inv : S → Prop)
+    (mem : S → Mem) (emem : E → Mem) (rank : S → Nat) (W : Nat → ObjId → BitVec 64 → Prop)
+    (paint : ObjId → BitVec 64 → BitVec 8) (count : E → Nat) (m0 : Mem)
+    (U : ObjId → BitVec 64 → Prop)
+    (hind : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') → inv s')
+    (hrank : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
+      rank s' = rank s + 1)
+    (hwithin : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
+      Frame (W (rank s)) (mem s) (mem s'))
+    (hvalue : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
+      ∀ o k, W (rank s) o k → (mem s').byte o k = paint o k ∧ (mem s').piece o k = none)
+    (hexit : ∀ v t s e t', inv s → (body x s).run' v t = .ok (.exit e, t') →
+      emem e = mem s ∧ rank s = count e) :
+    ∀ fuel s0 o t e t', inv s0 → rank s0 = 0 → Painted paint m0 U (mem s0) →
+      (Sea.loop fuel body x s0).run' o t = .ok (e, t') →
+      Painted paint m0 (fun o k => U o k ∨ ∃ r < count e, W r o k) (emem e) :=
+  (Painted.painting paint m0).loop_count body x inv mem emem rank W count U hind hrank
+    (fun v t s s' t' hs hb => ⟨hwithin v t s s' t' hs hb, hvalue v t s s' t' hs hb⟩) hexit
 
 /-- **The written set of one loop.** A loop whose iterations are
 numbered exactly by `rank` (0 at the start, one more at each `next`),

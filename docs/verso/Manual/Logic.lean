@@ -250,14 +250,16 @@ have key : ∀ fuel n s o t e t', inv s →
       | exit e' => -- the exit memory is the painted memory
 ```
 
-Now it names the invariant and the exit condition, and the case split on
-how an iteration ends is the rule's:
+Now the proof lives in `Painting.loop_count`, over any `Painting`, and
+`painted_loop_count` is its instance for `Painted.painting`. It names the
+invariant and the exit condition, and the case split on how an iteration
+ends is the rule's:
 
 ```
 refine loop_exit_post body x
-  (fun s => inv s ∧ Painted paint m0 (fun o k => U o k ∨ ∃ r < rank s, W r o k) (mem s))
-  (fun e => Painted paint m0 (fun o k => U o k ∨ ∃ r < count e, W r o k) (emem e))
-  ?_ ?_ fuel s0 o t e t' ⟨hs, hp.congr ?_⟩ h
+  (fun s => inv s ∧ P.painted (fun o k => U o k ∨ ∃ r < rank s, W r o k) (mem s))
+  (fun e => P.painted (fun o k => U o k ∨ ∃ r < count e, W r o k) (emem e))
+  ?_ ?_ fuel s0 o t e t' ⟨hs, P.congr hp ?_⟩ h
 · -- a continuing iteration: the painted set grows by W (rank s)
 · -- an exit: the exit memory is the painted memory
 · -- the start: nothing is painted below rank 0
@@ -292,8 +294,8 @@ def countBody (k : Nat) (_ : Unit) (i : Nat) :
 theorem count_holds (k fuel : Nat) (o : Oracle) (t : ObjTable) :
     Holds (loop fuel (countBody k) () 0) (fun e _ => e = k)
       (fun e => e = .blocked) o t := by
-  refine Holds.loop (inv := fun n i _ => i = n ∧ i ≤ k) rfl
-    (fun n i t h => ?_) ⟨rfl, Nat.zero_le k⟩
+  refine Holds.loop (inv := fun n i _ => i = n ∧ i ≤ k)
+    (fun n i t h => ?_) rfl ⟨rfl, Nat.zero_le k⟩
   refine Holds.bind (Holds.check (fun _ => ?_)
     (fun hf => by simp [h.2] at hf))
   by_cases hlt : i < k
@@ -328,3 +330,8 @@ proofs for now:
   instantiated per property, with loops through the loop rule.
 - *Write sets.* The cells a run writes, declared per instruction as a
   footprint, with a frame theorem for the cells outside it.
+
+Until then, a theorem that does its own induction on the fuel, on a body
+or on blocks says in its docstring why the loop rule does not apply: that
+it relates two runs, or that it is about a box or the deep semantics. A
+new one follows the same rule (the contributing guide, `CONTRIBUTING.md`).

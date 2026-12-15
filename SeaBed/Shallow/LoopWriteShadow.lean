@@ -47,7 +47,9 @@ bound a load at `b.add (lo + k)` reads the cell of the value premise
 * `two_loop_effect_count_shadow` and `two_loop_effect_shadow`: two loops
   with interleaved tiles, as `two_loop_effect_count` and
   `two_loop_effect`. The proof tracks the written set (`KPainted`) with
-  `kpainted_loop_count`, the shadow form of `painted_loop_count`.
+  `kpainted_loop_count`, the shadow form of `painted_loop_count`; both
+  are `Painting.loop_count`, for `KPainted.painting` and
+  `Painted.painting`.
 * `distinct_of_ghost_shadow` (in `SeaBed.Shallow.LoopWriteMulti`, beside
   the ghost check it shares with `distinct_of_ghost`).
 * `kmem_ext`: two `KMem`s with the same cells are equal, the `hext` of
@@ -126,6 +128,15 @@ theorem KPainted.step {paint : ObjId → Nat → BitVec c} {m0 m m' : KMem c}
       exact (h o y).1 (hu.resolve_right ht)
   · rw [hframe o y (fun ht => hu (.inr ht))]
     exact (h o y).2 (fun h' => hu (.inl h'))
+
+/-- `KPainted` as a `Painting`: a write on `T` is a `KFrame` of `T` that
+leaves `T` holding `paint`. -/
+def KPainted.painting (paint : ObjId → Nat → BitVec c) (m0 : KMem c) :
+    Painting (KMem c) Nat where
+  painted := KPainted paint m0
+  write T m m' := KFrame T m m' ∧ ∀ o y, T o y → m'.cell o y = paint o y
+  congr := KPainted.congr
+  step h hw := h.step hw.1 hw.2
 
 /-! ## Offsets -/
 
@@ -209,7 +220,7 @@ variable {X S E : Type}
 `rank`, whose continuing iteration `r` changes only `W r` and leaves it
 holding `paint`, and whose exit `e` passes the memory unchanged at
 `rank s = count e`, adds the cells `W r`, `r < count e`, to the cells a
-memory is painted on. -/
+memory is painted on. It is `Painting.loop_count` for `KPainted`. -/
 theorem kpainted_loop_count (body : X → S → Sea (LoopStep S E)) (x : X) (inv : S → Prop)
     (mem : S → KMem c) (emem : E → KMem c) (rank : S → Nat) (W : Nat → ObjId → Nat → Prop)
     (paint : ObjId → Nat → BitVec c) (count : E → Nat) (m0 : KMem c) (U : ObjId → Nat → Prop)
@@ -224,34 +235,9 @@ theorem kpainted_loop_count (body : X → S → Sea (LoopStep S E)) (x : X) (inv
       emem e = mem s ∧ rank s = count e) :
     ∀ fuel s0 o t e t', inv s0 → rank s0 = 0 → KPainted paint m0 U (mem s0) →
       (Sea.loop fuel body x s0).run' o t = .ok (e, t') →
-      KPainted paint m0 (fun o y => U o y ∨ ∃ r < count e, W r o y) (emem e) := by
-  intro fuel s0 o t e t' hs hr hp h
-  refine loop_exit_post body x
-    (fun s => inv s ∧ KPainted paint m0 (fun o y => U o y ∨ ∃ r < rank s, W r o y) (mem s))
-    (fun e => KPainted paint m0 (fun o y => U o y ∨ ∃ r < count e, W r o y) (emem e))
-    ?_ ?_ fuel s0 o t e t' ⟨hs, hp.congr ?_⟩ h
-  · rintro v t s s' t' ⟨hs, hp⟩ hb
-    refine ⟨hind _ _ _ _ _ hs hb, ?_⟩
-    refine (hp.step (hwithin _ _ _ _ _ hs hb) (hvalue _ _ _ _ _ hs hb)).congr ?_
-    intro o' y
-    rw [hrank _ _ _ _ _ hs hb]
-    constructor
-    · rintro ((hu | ⟨r, hr, hw⟩) | hw)
-      · exact .inl hu
-      · exact .inr ⟨r, by omega, hw⟩
-      · exact .inr ⟨rank s, by omega, hw⟩
-    · rintro (hu | ⟨r, hr, hw⟩)
-      · exact .inl (.inl hu)
-      · by_cases hrs : r = rank s
-        · subst hrs; exact .inr hw
-        · exact .inl (.inr ⟨r, by omega, hw⟩)
-  · rintro v t s e t' ⟨hs, hp⟩ hb
-    obtain ⟨he, hT⟩ := hexit _ _ _ _ _ hs hb
-    rw [he, ← hT]
-    exact hp
-  · intro o' y
-    rw [hr]
-    exact ⟨.inl, fun h => h.resolve_right (fun ⟨_, hr', _⟩ => absurd hr' (Nat.not_lt_zero _))⟩
+      KPainted paint m0 (fun o y => U o y ∨ ∃ r < count e, W r o y) (emem e) :=
+  (KPainted.painting paint m0).loop_count body x inv mem emem rank W count U hind hrank
+    (fun v t s s' t' hs hb => ⟨hwithin v t s s' t' hs hb, hvalue v t s s' t' hs hb⟩) hexit
 
 /-! ## The effect by tiling -/
 

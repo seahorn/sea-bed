@@ -119,6 +119,9 @@ theorem chk_ok (g : Except Outcome Unit) : chk (.ok ()) g = g := rfl
 theorem chk_ok_right (k : Except Outcome Unit) : chk k (.ok ()) = k := by
   rcases k with e | ⟨⟩ <;> rfl
 
+/-- Running a body's instructions on an error leaves the error. It is
+about the deep evaluator of a body, so it does its own induction on the
+instructions. -/
 theorem evalFix_error (o : Oracle) (ρ : Env) (is : List Instr) (t : ObjTable) (e : Outcome) :
     (evalFix o ρ is t (.error e)).2 = .error e := by
   induction is generalizing t with
@@ -137,8 +140,9 @@ theorem gets_congr {ρ σ : Env} {b hi : Nat} {args : List Nat} (h : ArgsOk b hi
   simp only [Env.gets]
   exact List.map_congr_left fun a ha => hf a (h a ha)
 
-/-- A well-formed block's run is its equations on the final
-environment. -/
+/-- A well-formed block's run is its equations on the final environment. It
+relates the run to the block's equations, so it does its own induction
+on the instructions. -/
 theorem runBody_eq (o : Oracle) (hi : Nat) (is : List Instr) (b : Nat) (σ : Env) (t : ObjTable)
     (hwf : WF hi is b) (hhi : hi ≤ σ.size) :
     (∀ x, x < b ∨ hi ≤ x → (finalEnv o is σ t)[x]! = σ[x]!) ∧
@@ -214,6 +218,9 @@ theorem runBody_eq (o : Oracle) (hi : Nat) (is : List Instr) (b : Nat) (σ : Env
 /-- `ρ` and `σ` agree outside `[lo, hi)`. -/
 def Frame (lo hi : Nat) (ρ σ : Env) : Prop := ∀ x, x < lo ∨ hi ≤ x → ρ[x]! = σ[x]!
 
+/-- The final environment has the size of the start one. It is about the
+deep evaluator of a body, so it does its own induction on the
+instructions. -/
 theorem finalEnv_size (o : Oracle) (is : List Instr) (σ : Env) (t : ObjTable) :
     (finalEnv o is σ t).size = σ.size := by
   induction is generalizing σ t with

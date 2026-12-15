@@ -106,8 +106,10 @@ theorem boxFrom_cut (body : Nat → Sea Bool) {n k : Nat} (h : k < n) (acc : Boo
     boxFrom body n 0 k acc = fun _ _ => .error .blocked := by
   simp [boxFrom, h]
 
-/-- The fuel does not matter once it covers the trips left: the box is
-then the conjunction over all of them, never cut. -/
+/-- The fuel does not matter once it covers the trips left: the box is then
+the conjunction over all of them, never cut. It relates the runs at two
+fuels, so it does its own induction on the fuel; a box has no rule of
+its own yet. -/
 theorem boxFrom_fuel_enough (body : Nat → Sea Bool) (n : Nat) :
     ∀ (fuel fuel' k : Nat) (acc : Bool), n - k ≤ fuel → n - k ≤ fuel' →
       boxFrom body n fuel k acc = boxFrom body n fuel' k acc := by
@@ -177,6 +179,8 @@ theorem bind_apply {α β : Type} (x : Sea α) (f : α → Sea β) (o : Oracle) 
   rcases h : x o t with e | ⟨a, t'⟩ <;>
     simp [h, bind, ReaderT.bind, StateT.bind, Except.bind]
 
+/-- `boxFromTR` runs as `boxFrom`. It relates two implementations of the
+box, so it does its own induction on the fuel. -/
 theorem boxFromTR_eq (body : Nat → Sea Bool) (n : Nat) :
     ∀ (fuel k : Nat) (acc : Bool) (o : Oracle) (t : ObjTable),
       boxFromTR body n fuel k acc o t = boxFrom body n fuel k acc o t := by

@@ -379,6 +379,9 @@ theorem Instr.denote_eq {β : Type} (i : Instr) (env : Env) (k : Env → Sea β)
     simp only [Instr.denote, Instr.exec, EffOp.denote_eq_bind, sea_bind_apply]
     cases op.eval (env.gets args) o t <;> rfl
 
+/-- The evaluator of a body runs as its denotation. It relates two
+interpretations of a body, so it does its own induction on the
+instructions. -/
 theorem denoteBody_eq {β : Type} (is : List Instr) (env : Env) (k : Env → Sea β) (o : Oracle)
     (t : ObjTable) : denoteBody is env k o t = andThen (runBody is env o t) k o := by
   induction is generalizing env t with
@@ -435,6 +438,9 @@ theorem BoxBody.run_eq (bb : BoxBody) (env : Env) :
     simp only
     cases env'[bb.yield]!.getBool <;> rfl
 
+/-- The evaluator of the blocks runs as their denotation. It relates two
+interpretations of the blocks, so it does its own induction on the
+fuel. -/
 theorem Prog.runBlocks_eq_denoteBlocks (p : Prog) (lf fuel : Nat) :
     ∀ (fr : Frame) (b : Nat) (env : Env) (o : Oracle) (t : ObjTable),
       p.runBlocks lf fuel fr b env o t = p.denoteBlocks lf fuel fr b env o t := by
@@ -516,6 +522,9 @@ def CBlock.loopFree (b : CBlock) : Bool :=
 /-- A program without `sea.loop` and `sea.box.all`. -/
 def Prog.LoopFree (p : Prog) : Prop := ∀ blk ∈ p.blocks, blk.loopFree = true
 
+/-- A program without loops and boxes does not depend on the loop fuel. It
+relates the runs at two loop fuels, so it does its own induction on the
+block fuel. -/
 theorem Prog.denoteBlocks_loopFree {p : Prog} (h : p.LoopFree) (lf lf' fuel : Nat) :
     ∀ (fr : Frame) (b : Nat) (env : Env),
       p.denoteBlocks lf fuel fr b env = p.denoteBlocks lf' fuel fr b env := by
@@ -705,6 +714,8 @@ theorem Instr.execTr_fst (i : Instr) (env : Env) (o : Oracle) (t : ObjTable) (l 
     (i.execTr env o t l).1 = i.exec env o t := by
   cases i <;> simp only [Instr.execTr, Instr.exec] <;> split <;> simp_all
 
+/-- The trace does not change the run of a body. It relates the traced and
+the plain run, so it does its own induction on the instructions. -/
 theorem runBodyTr_fst (is : List Instr) (env : Env) (o : Oracle) (t : ObjTable)
     (l : TraceLog) : (runBodyTr is env o t l).1 = runBody is env o t := by
   induction is generalizing env t l with
@@ -784,6 +795,8 @@ theorem boxAllOfTr_fst (lf : Nat) (dims : List BoxDim) (env : Env)
   | [] => rfl
   | _ :: _ :: _ :: _ => rfl
 
+/-- The trace does not change the run of the blocks. It relates the traced
+and the plain run, so it does its own induction on the fuel. -/
 theorem Prog.runBlocksTr_fst (p : Prog) (lf fuel : Nat) :
     ∀ (fr : Frame) (b : Nat) (env : Env) (o : Oracle) (t : ObjTable) (l : TraceLog),
       (p.runBlocksTr lf fuel fr b env o t l).1 = p.runBlocks lf fuel fr b env o t := by
