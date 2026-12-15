@@ -382,9 +382,9 @@ def mapStep (enc : S' → S) (encE : E' → E) : LoopStep S' E' → LoopStep S E
 `body'` that satisfies `R`, runs as `body'` does (up to the encodings),
 runs as the loop of `body'` from an encoded state with `R`, when `body'`
 keeps `R`. This takes a `sea.loop` with a `BitVec` counter, or with
-other induction variables, to the counted loop.
-It relates two loops, so it does its own induction on the fuel; the loop
-rule `Sea.Holds.loopFrom` is for unary facts. -/
+other induction variables, to the counted loop. It relates two loops, so
+it does its own induction on the fuel; the loop rule
+`Sea.Holds.loopFrom` is for unary facts. -/
 theorem loopFrom_sim {body : X → S → Sea (LoopStep S E)} {x : X}
     {body' : X' → S' → Sea (LoopStep S' E')} {x' : X'} (enc : S' → S) (encE : E' → E)
     (R : S' → Prop)
@@ -1003,11 +1003,10 @@ end Forall
 
 /-! ### A `sea.box.all` of a pure body is the conjunction -/
 
-/-- A box whose body is pure, with fuel for its trips, is the
-conjunction of the body over the trips.
-It does its own induction on the fuel: the loop rule
-`Sea.Holds.loopFrom` is for `sea.loop`, and a box (`Sea.boxFrom`) has no
-rule of its own yet. -/
+/-- A box whose body is pure, with fuel for its trips, is the conjunction of
+the body over the trips. It does its own induction on the fuel: the loop
+rule `Sea.Holds.loopFrom` is for `sea.loop`, and a box (`Sea.boxFrom`)
+has no rule of its own yet. -/
 theorem boxFrom_pure (b : Nat → Bool) (n : Nat) (o : Oracle) (t : ObjTable) :
     ∀ (fuel k : Nat) (acc : Bool), n - k ≤ fuel →
       (Sea.boxFrom (fun j => pure (b j)) n fuel k acc).run' o t =

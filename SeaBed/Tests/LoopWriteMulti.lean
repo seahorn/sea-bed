@@ -417,6 +417,10 @@ info: 'SeaBed.LoopWrite.painted_loop_count' depends on axioms: [propext, Classic
 -/
 #guard_msgs in #print axioms painted_loop_count
 /--
+info: 'SeaBed.LoopWrite.Painting.loop_count' depends on axioms: [propext, Quot.sound]
+-/
+#guard_msgs in #print axioms Painting.loop_count
+/--
 info: 'SeaBed.LoopWrite.loop_exit_post' does not depend on any axioms
 -/
 #guard_msgs in #print axioms loop_exit_post

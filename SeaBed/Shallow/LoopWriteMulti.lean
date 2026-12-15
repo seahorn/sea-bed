@@ -154,14 +154,16 @@ theorem Painted.step {paint : ObjId → BitVec 64 → BitVec 8} {m0 m m' : Mem}
 
 /-- **A written set that grows by writes**, over a memory type `M` whose
 cells are `(object, offset)` with offsets in `K`. `painted U m` says that
-`m` is a fixed start memory with a fixed paint on the cells of `U`;
-`write T m m'` that `m'` is `m` changed only on `T`, with `T` painted.
+`m` agrees with a fixed start memory off the cells of `U` and holds a
+fixed paint on them; `write T m m'` that `m'` is `m` changed only on `T`,
+with `T` painted.
 `step` adds the cells of one write to the set, and `congr` lets the set
 be restated. `Painting.loop_count` is the loop over them, once for every
 memory: `Painted` (`Painted.painting`) and `KPainted`
 (`KPainted.painting`) are the instances. -/
 structure Painting (M K : Type) where
-  /-- `m` is the start memory painted on the cells of the set. -/
+  /-- `m` agrees with the start memory off the cells of the set and holds the
+  paint on them. -/
   painted : (ObjId → K → Prop) → M → Prop
   /-- `m'` is `m` changed only on the cells of the set, which hold the
   paint. -/

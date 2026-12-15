@@ -684,11 +684,11 @@ theorem Reach.head {body : X → S → Sea (LoopStep S E)} {x : X} {o : Oracle} 
   | start => exact hinit
   | next _ hb ih => exact (hstep _ _ _ ih).ok hb
 
-/-- More fuel does not change an outcome other than `blocked`: the
-outcomes of `loop` over all fuels, `blocked` aside, are those of the least
-fixpoint of the design note, and a fuel that reaches one is enough.
-It relates the runs at two fuels, so it does its own induction on the
-fuel; the loop rule `Sea.Holds.loopFrom` is for unary facts. -/
+/-- More fuel does not change an outcome other than `blocked`: the outcomes
+of `loop` over all fuels, `blocked` aside, are those of the least
+fixpoint characterization, and a fuel that reaches one is enough. It
+relates the runs at two fuels, so it does its own induction on the fuel;
+the loop rule `Sea.Holds.loopFrom` is for unary facts. -/
 theorem loopFrom_fuel_mono (body : X → S → Sea (LoopStep S E)) (x : X) (o : Oracle) :
     ∀ (fuel k n : Nat) (s : S) (t : ObjTable) (r : Except Outcome (E × ObjTable)),
       (loopFrom body x fuel n s).run' o t = r → NotBlocked r →
@@ -761,9 +761,9 @@ def loopFromRun (body : X → S → Sea (LoopStep S E)) (x : X) (fuel n : Nat) (
   exact (loopFromTR_eq body x fuel n s o t).symm
 
 /-- A loop ignores a key set whose keys under `[.iter m]`, for every
-iteration `m` it can run, are keys its body ignores.
-It relates the runs on two oracles, so it does its own induction on the
-fuel; the loop rule `Sea.Holds.loopFrom` is for unary facts. -/
+iteration `m` it can run, are keys its body ignores. It relates the runs
+on two oracles, so it does its own induction on the fuel; the loop rule
+`Sea.Holds.loopFrom` is for unary facts. -/
 theorem loopFrom_ignores {D K : Keys} {body : X → S → Sea (LoopStep S E)} {x : X}
     (hb : ∀ s, Ignores K (body x s)) :
     ∀ (fuel n : Nat) (s : S), (∀ m c st, n ≤ m → D (.iter m :: c) st → K c st) →
@@ -785,9 +785,9 @@ theorem loopFrom_ignores {D K : Keys} {body : X → S → Sea (LoopStep S E)} {x
 
 /-- **Refinement is preserved by the loop**: if every iteration's body is
 refined with witnesses in `D`, the loop is, with witnesses in `D` under
-every iteration's context.
-It relates two loops, so it does its own induction on the fuel; the loop
-rule `Sea.Holds.loopFrom` is for unary facts. -/
+every iteration's context. It relates two loops, so it does its own
+induction on the fuel; the loop rule `Sea.Holds.loopFrom` is for unary
+facts. -/
 theorem Refines.loopFrom {D : Keys} {body body' : X → S → Sea (LoopStep S E)} {x : X}
     (hb : ∀ s, Refines D (body x s) (body' x s)) :
     ∀ (fuel n : Nat) (s : S),
@@ -1103,12 +1103,12 @@ theorem havocsFrom_of_footprints {Kb Kh : Keys} (hb : ∀ x s, DependsOn Kb (bod
         (Oracle.override_of_not_mem h2 _ _).2.2]
     exact Oracle.override_of_mem hk _ _
 
-/-- The core simulation, for the loop from iteration `n` in a state with
-the invariant: one summarized iteration on a view that agrees with
-`o.shift [.summary]` off `K` covers the loop's outcome.
-It relates the loop to its summary, so it does its own induction on the
-fuel. The loop rule `Sea.Holds.loopFrom` fits only with an invariant that
-carries "or the summary already fails", which makes the proof longer. -/
+/-- The core simulation, for the loop from iteration `n` in a state with the
+invariant: one summarized iteration on a view that agrees with `o.shift
+[.summary]` off `K` covers the loop's outcome. It relates the loop to
+its summary, so it does its own induction on the fuel. The loop rule
+`Sea.Holds.loopFrom` fits only with an invariant that carries "or the
+summary already fails", which makes the proof longer. -/
 theorem summaryIterPost_covers {K : Keys} (hkeep : ∀ x s, KeepsTable (body x s))
     (hhav : HavocsFromPost inv havoc hasPost post exitHavoc body K) (x : X) (s0 : S)
     (o : Oracle) :

@@ -460,11 +460,10 @@ theorem step_sim (o : Oracle) {slots N T : Nat} (i : Instr) {s : PState} {σ env
           | exact (h.retab (hvt (by simpa using ha))).drop hd _
           | exact h.retab (hvt (by simpa using ha))
 
-/-- The ops of a block from state `s` on: the core's run of them fails
-as the checks they add do, or the checks pass and the states correspond
-at the end.
-It relates the core's run to the passive form's, so it does its own
-induction on the instructions. -/
+/-- The ops of a block from state `s` on: the core's run of them fails as
+the checks they add do, or the checks pass and the states correspond at
+the end. It relates the core's run to the passive form's, so it does its
+own induction on the instructions. -/
 theorem body_sim (o : Oracle) {slots N T : Nat} (is : List Instr) {s : PState} {σ env : Env}
     {t : ObjTable} {ts : Tables} (hs : SInv slots s) (h : BRel slots N T s.cur s.table σ t env ts)
     (hN : (is.foldl (pstep slots) s).next ≤ N) (hT : (is.foldl (pstep slots) s).table < T)

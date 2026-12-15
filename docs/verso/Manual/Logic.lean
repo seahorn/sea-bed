@@ -250,14 +250,16 @@ have key : ∀ fuel n s o t e t', inv s →
       | exit e' => -- the exit memory is the painted memory
 ```
 
-Now it names the invariant and the exit condition, and the case split on
-how an iteration ends is the rule's:
+Now the proof lives in `Painting.loop_count`, over any `Painting`, and
+`painted_loop_count` is its instance for `Painted.painting`. It names the
+invariant and the exit condition, and the case split on how an iteration
+ends is the rule's:
 
 ```
 refine loop_exit_post body x
-  (fun s => inv s ∧ Painted paint m0 (fun o k => U o k ∨ ∃ r < rank s, W r o k) (mem s))
-  (fun e => Painted paint m0 (fun o k => U o k ∨ ∃ r < count e, W r o k) (emem e))
-  ?_ ?_ fuel s0 o t e t' ⟨hs, hp.congr ?_⟩ h
+  (fun s => inv s ∧ P.painted (fun o k => U o k ∨ ∃ r < rank s, W r o k) (mem s))
+  (fun e => P.painted (fun o k => U o k ∨ ∃ r < count e, W r o k) (emem e))
+  ?_ ?_ fuel s0 o t e t' ⟨hs, P.congr hp ?_⟩ h
 · -- a continuing iteration: the painted set grows by W (rank s)
 · -- an exit: the exit memory is the painted memory
 · -- the start: nothing is painted below rank 0

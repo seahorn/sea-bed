@@ -68,7 +68,7 @@ memory-safety violations are outcomes, not assumptions.
   (`Sea.Reach.loopFrom`, `Sea.Reach.head`). `Sea.loopSafe_of_inductive`
   proves a loop safe from an inductive invariant, without a havoc, as an
   instance of the rule; so are `LoopWrite.loop_exit_post`,
-  `LoopWrite.painted_loop_count`, `LoopWrite.tile_effect` and
+  `LoopWrite.painted_loop_count` (through `LoopWrite.Painting.loop_count`), `LoopWrite.tile_effect` and
   `Sym.Deep.SafePost.loopFrom_bind`. `Sea.summaryPost` replaces
   the loop by an invariant and optional exit postconditions (sea-mlir's
   `Post_j`): assert the invariant, havoc the state under `[.summary]`,
