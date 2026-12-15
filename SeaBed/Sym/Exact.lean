@@ -569,6 +569,9 @@ private theorem evalPureTyped_sound {slots : Nat} {kmap : Nat → Option Kind} {
         TState.setBool?_eq σ dst hd, xa, yb, res]
     · simp [PureOp.eval, Env.gets, heva, hevb, Kind.toVal, Val.getBool, xa, yb, res]; rfl
 
+/-- A body's verification condition is exact for its run. It relates the
+run of a body to its verification condition, so it does its own induction
+on the body. -/
 private theorem genBodyVC_spec {slots : Nat} {kmap : Nat → Option Kind}
     {defd defdEnd : Nat → Prop} {is : List Instr}
     {env : Env} {σ : TState kmap} {k : Env → Sea Unit} {Q : Unit → ObjTable → Prop}
@@ -714,6 +717,9 @@ private theorem enter_realizes {p : Prog} {kmap : Nat → Option Kind}
 
 /-! ## Main theorems: coverage & semantic exactness -/
 
+/-- The blocks' verification condition is exact for their run. It relates
+the run of the blocks to their verification condition, so it does its own
+induction on the fuel. -/
 private theorem genBlockVC_spec {p : Prog} {kmap : Nat → Option Kind} {rank : Nat → Nat}
     {defdAt : Nat → Nat → Prop}
     (hwf : ProgWF p kmap rank defdAt)

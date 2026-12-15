@@ -26,6 +26,18 @@ its pull request, what it checked beyond CI: the conformance runs of
 `bench/conform` or the certificate corpus (`docs/Release.md`), as it
 applies.
 
+## Proofs about runs
+
+A unary fact about a loop, a property of the one end of a run, is proved
+with the loop rule `Sea.Holds.loopFrom` (`SeaBed/Shallow/Loop.lean`) or a
+principle built on it, not with an induction of its own on the fuel. A
+new theorem that does its own induction on the fuel, on a body or on
+blocks says in its docstring why the loop rule, or a later packaged
+principle, does not apply: for instance that it relates two runs, or that
+it is about a construct the rule does not cover, such as a box or the
+deep interpreter. The chapter on the program logic of the manual lists
+what the logic does not cover yet.
+
 ## Commits
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/):

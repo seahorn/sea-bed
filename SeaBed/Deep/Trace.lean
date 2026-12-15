@@ -205,7 +205,9 @@ def loop {X S E : Type} (fuel : Nat) (body : X → S → SeaTr (LoopStep S E)) (
   fun o t l => loopFromTR body x fuel 0 s0 o t l
 
 /-- The trace does not change the loop's run, when it does not change
-the body's. -/
+the body's.
+It relates the traced and the plain run, so it does its own induction on
+the fuel. -/
 theorem loopFromTR_fst {X S E : Type} (body : X → S → SeaTr (LoopStep S E))
     (body' : X → S → Sea (LoopStep S E)) (h : ∀ x s o t l, (body x s o t l).1 = body' x s o t)
     (x : X) : ∀ (fuel n : Nat) (s : S) (o : Oracle) (t : ObjTable) (l : TraceLog),
@@ -256,7 +258,9 @@ def boxAll2 (fuel : Nat) (lo1 step1 ub1 lo2 step2 ub2 : BitVec 64)
     (Sea.boxTrips lo1 step1 ub1 * Sea.boxTrips lo2 step2 ub2) fuel 0 true o t l
 
 /-- The trace does not change the box's run, when it does not change the
-body's. -/
+body's.
+It relates the traced and the plain run, so it does its own induction on
+the fuel. -/
 theorem boxFromTR_fst (body : Nat → SeaTr Bool) (body' : Nat → Sea Bool)
     (h : ∀ k o t l, (body k o t l).1 = body' k o t) (n : Nat) :
     ∀ (fuel k : Nat) (acc : Bool) (o : Oracle) (t : ObjTable) (l : TraceLog),

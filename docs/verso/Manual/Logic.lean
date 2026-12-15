@@ -328,3 +328,8 @@ proofs for now:
   instantiated per property, with loops through the loop rule.
 - *Write sets.* The cells a run writes, declared per instruction as a
   footprint, with a frame theorem for the cells outside it.
+
+Until then, a theorem that does its own induction on the fuel, on a body
+or on blocks says in its docstring why the loop rule does not apply: that
+it relates two runs, or that it is about a box or the deep semantics. A
+new one follows the same rule (the contributing guide, `CONTRIBUTING.md`).

@@ -138,7 +138,9 @@ theorem gets_congr {ρ σ : Env} {b hi : Nat} {args : List Nat} (h : ArgsOk b hi
   exact List.map_congr_left fun a ha => hf a (h a ha)
 
 /-- A well-formed block's run is its equations on the final
-environment. -/
+environment.
+It relates the run to the block's equations, so it does its own induction
+on the instructions. -/
 theorem runBody_eq (o : Oracle) (hi : Nat) (is : List Instr) (b : Nat) (σ : Env) (t : ObjTable)
     (hwf : WF hi is b) (hhi : hi ≤ σ.size) :
     (∀ x, x < b ∨ hi ≤ x → (finalEnv o is σ t)[x]! = σ[x]!) ∧
