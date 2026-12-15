@@ -6,7 +6,7 @@ import SeaBed.Shallow.LoopWriteShadow
 /-!
 # Loops that write a masked tile per iteration
 
-`tile_effect` (`SeaBed.Shallow.LoopWrite`) covers a loop whose iteration
+`tile_effect` (below) covers a loop whose iteration
 writes every cell of its tile. A loop over a pitched two-dimensional
 block writes rows of width `w` at a pitch `P > w`: its tile, the hull
 `[lo, lo + len)` of the rows it writes, has gaps the loop does not write.
@@ -50,8 +50,9 @@ exit the gap condition makes the unmasked cells of the hull hold `gap`.
   absolute no-wrap of `tile_effect_shadow` and no pieces.
 
 With the mask `fun _ => true` each is its unmasked form, with a gap
-condition that holds vacuously. One loop only: no two-loop masked form
-is stated.
+condition that holds vacuously: `tile_effect`, `tile_effect_noPtr` and
+`tile_effect_shadow` are stated here and proved so. One loop only: no
+two-loop masked form is stated.
 -/
 
 namespace SeaBed
@@ -343,7 +344,117 @@ theorem masked_tile_effect_shadow (body : X → S → Sea (LoopStep S E)) (x : X
     · exact False.elim
     · rintro ⟨⟨_, h1, h2⟩, _⟩; omega
 
+/-! ## The unmasked forms
+
+With the mask `fun _ => true` the masked tile is the tile, every offset
+of the hull is written, and the gap condition holds vacuously. -/
+
+/-- **The memory at the exit, by tiling.** A `sea.loop` whose
+continuing iteration, from a state with the invariant `inv`, changes
+only its tile `Tile b (lo s) (len s)`, leaves the tile holding `value`
+of each offset and no pointer piece, and starts the next tile where this one ends without wrap, and
+whose exit passes the memory unchanged with `count e = lo s`, ends with
+`Total.boxSet` of the initial memory: cell `b + lo s0 + k` holds
+`value (lo s0 + k)` for `k < count e - lo s0`. No premise on what the
+body reads, on the oracle, or on the table is needed: `hvalue` is
+checked on the memory the iteration ends with. -/
+theorem tile_effect (body : X → S → Sea (LoopStep S E)) (x : X) (inv : S → Prop)
+    (mem : S → Mem) (emem : E → Mem) (b : Ptr) (lo len : S → BitVec 64)
+    (count : E → BitVec 64) (value : BitVec 64 → BitVec 8) (s0 : S)
+    (hinit : inv s0)
+    (hind : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') → inv s')
+    (hclean : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
+      ∀ o k, Tile b (lo s) (len s) o k → (mem s').piece o k = none)
+    (hwithin : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
+      Frame (Tile b (lo s) (len s)) (mem s) (mem s'))
+    (hvalue : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
+      ∀ k < (len s).toNat,
+        (mem s').byte b.obj (b.off + lo s + BitVec.ofNat 64 k) = value (lo s + BitVec.ofNat 64 k))
+    (htile : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
+      lo s' = lo s + len s ∧ (lo s).toNat + (len s).toNat < 2 ^ 64)
+    (hexit : ∀ v t s e t', inv s → (body x s).run' v t = .ok (.exit e, t') →
+      emem e = mem s ∧ count e = lo s) :
+    ∀ fuel o t e t', (Sea.loop fuel body x s0).run' o t = .ok (e, t') →
+      emem e = Total.boxSet (mem s0) (b.add (lo s0)) (count e - lo s0) false
+        (fun k => value (lo s0 + k)) :=
+  fun fuel o t e t' h =>
+    masked_tile_effect body x inv mem emem b lo len count (fun _ => true) value value s0 hinit
+      hind (fun v t s s' t' hs hb o k hk => hclean v t s s' t' hs hb o k hk.1)
+      (fun v t s s' t' hs hb => let hf := hwithin v t s s' t' hs hb
+        ⟨hf.1, fun o k hk => hf.2 o k (fun ht => hk ⟨ht, rfl⟩)⟩)
+      (fun v t s s' t' hs hb k hk _ => hvalue v t s s' t' hs hb k hk) htile hexit fuel o t e t' h
+      (fun _ _ hm => Bool.noConfusion hm)
+
+/-- **`tile_effect` with no pointer piece anywhere.** As `tile_effect`,
+with `hclean` replaced by `hnoptr`: the memory each continuing iteration
+ends with holds no pointer piece. A body whose memory is built from
+`mem s` by integer stores and memsets of any length gives it when the
+invariant says `(mem s).NoPtr` (`noPtr_run'_store`,
+`noPtr_run'_memset`); the writes need not cover the tile. -/
+theorem tile_effect_noPtr (body : X → S → Sea (LoopStep S E)) (x : X) (inv : S → Prop)
+    (mem : S → Mem) (emem : E → Mem) (b : Ptr) (lo len : S → BitVec 64)
+    (count : E → BitVec 64) (value : BitVec 64 → BitVec 8) (s0 : S)
+    (hinit : inv s0)
+    (hind : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') → inv s')
+    (hnoptr : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
+      (mem s').NoPtr)
+    (hwithin : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
+      Frame (Tile b (lo s) (len s)) (mem s) (mem s'))
+    (hvalue : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
+      ∀ k < (len s).toNat,
+        (mem s').byte b.obj (b.off + lo s + BitVec.ofNat 64 k) = value (lo s + BitVec.ofNat 64 k))
+    (htile : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
+      lo s' = lo s + len s ∧ (lo s).toNat + (len s).toNat < 2 ^ 64)
+    (hexit : ∀ v t s e t', inv s → (body x s).run' v t = .ok (.exit e, t') →
+      emem e = mem s ∧ count e = lo s) :
+    ∀ fuel o t e t', (Sea.loop fuel body x s0).run' o t = .ok (e, t') →
+      emem e = Total.boxSet (mem s0) (b.add (lo s0)) (count e - lo s0) false
+        (fun k => value (lo s0 + k)) :=
+  tile_effect body x inv mem emem b lo len count value s0 hinit hind
+    (fun v t s s' t' hs hb o k _ => hnoptr v t s s' t' hs hb o k) hwithin hvalue htile hexit
+
 end Loop
+
+section LoopShadow
+
+variable {c : Nat} {X S E : Type}
+
+/-- **The memory at the exit, by tiling, on a shadow memory.** The shadow
+form of `tile_effect`: a `sea.loop` whose continuing iteration, from a
+state with the invariant `inv`, changes only its tile
+`ShadowTile b (lo s) (len s)`, leaves the tile holding `value` of each
+offset, and starts the next tile where this one ends, with
+`b.off + lo s + len s` below 2^64, and whose exit passes the memory
+unchanged with `count e = lo s`, ends with the shadow `sea.box.set` of
+stride 1 of the initial memory: cell `(b.off + lo s0).toNat + k` holds
+`value (lo s0 + k)` for `k < count e - lo s0`. A shadow memory has no
+pointer pieces, so there is no `hclean`; it has no bounds, so the no-wrap
+bound is on the offset `b.off + lo s` itself, not on `lo s`. -/
+theorem tile_effect_shadow (body : X → S → Sea (LoopStep S E)) (x : X) (inv : S → Prop)
+    (mem : S → KMem c) (emem : E → KMem c) (b : Ptr) (lo len : S → BitVec 64)
+    (count : E → BitVec 64) (value : BitVec 64 → BitVec c) (s0 : S)
+    (hinit : inv s0)
+    (hind : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') → inv s')
+    (hwithin : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
+      KFrame (ShadowTile b (lo s) (len s)) (mem s) (mem s'))
+    (hvalue : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
+      ∀ k < (len s).toNat,
+        (mem s').cell b.obj ((b.off + lo s).toNat + k) = value (lo s + BitVec.ofNat 64 k))
+    (htile : ∀ v t s s' t', inv s → (body x s).run' v t = .ok (.next s', t') →
+      lo s' = lo s + len s ∧ (b.off + lo s).toNat + (len s).toNat < 2 ^ 64)
+    (hexit : ∀ v t s e t', inv s → (body x s).run' v t = .ok (.exit e, t') →
+      emem e = mem s ∧ count e = lo s) :
+    ∀ fuel o t e t', (Sea.loop fuel body x s0).run' o t = .ok (e, t') →
+      emem e = KTotal.boxSet (mem s0) (.shadow (b.add (lo s0))) (count e - lo s0) 0
+        (fun k => value (lo s0 + k)) :=
+  fun fuel o t e t' h =>
+    masked_tile_effect_shadow body x inv mem emem b lo len count (fun _ => true) value value s0
+      hinit hind
+      (fun v t s s' t' hs hb o y hy => hwithin v t s s' t' hs hb o y (fun ht => hy ⟨ht, rfl⟩))
+      (fun v t s s' t' hs hb k hk _ => hvalue v t s s' t' hs hb k hk) htile hexit fuel o t e t' h
+      (fun _ _ hm => Bool.noConfusion hm)
+
+end LoopShadow
 
 end LoopWrite
 

@@ -215,6 +215,12 @@ The rule and `Reach` use no axioms:
 
 # A worked example: the written set of a loop
 
+![The written set of a loop: each iteration paints its cells, the exit memory is painted on their union](painted-loop.svg)
+
+_What `Painting.loop_count` verifies: a memory painted on `U`, iteration
+`r` painting the cells `W r`; at the exit `e`, the memory is painted on
+`U` and every `W r`, `r < count e`, and is the start memory elsewhere._
+
 `painted_loop_count` says that a loop whose iteration `r` paints the cells
 `W r` adds the cells `W r`, `r < count e`, to the set a memory is painted
 on, for the exit `e` the run takes. Its statement is in the run-equation
@@ -268,12 +274,11 @@ invariant that ignores the head index and the table, `Q e _ := post e`, and
 
 {docstring SeaBed.LoopWrite.loop_exit_post}
 
-`tile_effect` is proved with `Holds.loopFrom` directly; its invariant says
-that the memory at a head is the initial memory set on the prefix of the
-tiles written so far. `loopSafe_of_inductive` is the rule with `Q` true and
+The masked tiling theorems go through `loop_exit_post`, and `tile_effect`
+and `tile_effect_shadow` are their instances with every offset selected.
+`loopSafe_of_inductive` is the rule with `Q` true and
 `Qe = Outcome.Benign`, and `SafePost.loopFrom_bind` is the rule with
-`Qe e := e = .blocked` followed by the sequence rule. The shadow and masked
-forms of the tiling theorems already went through `loop_exit_post`.
+`Qe e := e = .blocked` followed by the sequence rule.
 
 A smaller example, with the head index in the invariant: a loop that
 counts to `k` and asserts `i ≤ k` in each iteration ends with `k`, or is

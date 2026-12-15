@@ -2,6 +2,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 import SeaBed.Shallow.LoopWrite
+import SeaBed.Shallow.LoopWriteMask
 
 /-!
 # Loops that write memory

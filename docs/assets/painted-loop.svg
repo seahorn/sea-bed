@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 The sea-bed Authors -->
+<!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 452" width="760" height="452" role="img" aria-labelledby="t d">
+<title id="t">The written set of a loop: each iteration paints its cells, the exit memory is painted on their union</title>
+<desc id="d">A strip of memory cells, shown at the heads of a loop. At head 0, rank 0, the memory mem s0 is painted on the set U: the cells of U hold the paint, the other cells are those of the start memory m0. Iteration 0 writes the cells W 0, so at head 1 the memory is painted on U and W 0; iteration 1 writes W 1, so at head 2 it is painted on U, W 0 and W 1; and so on. The tiles need not be adjacent or disjoint. The run ends at an exit e, with c = count e iterations run; the exit memory emem e is painted on U and every W r with r less than c, and agrees with m0 on every other cell.</desc>
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse" markerUnits="strokeWidth"><path d="M0,0 L10,5 L0,10 z" fill="#1f1f1f"/></marker>
+</defs>
+<g font-family="'DejaVu Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif" fill="#1f1f1f">
+<!-- Own light background: legible on light and dark site themes. -->
+<rect x="0" y="0" width="760" height="452" rx="10" fill="#ffffff" stroke="#c8c8c8"/>
+
+<!-- Title band. -->
+<rect x="16" y="16" width="728" height="52" rx="6" fill="#f5f8fd"/>
+<text x="28" y="38" font-size="15" fill="#2b5797" font-weight="bold">The written set of a loop, <tspan font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">Painting.loop_count</tspan></text>
+<text x="28" y="58" font-size="13" fill="#555555">iteration r paints the cells W r; at the exit, the memory is painted on U and every W r, r &lt; count e</text>
+
+<!-- Legend. -->
+<rect x="28" y="84" width="22" height="16" fill="#e6effa" stroke="#2b5797" stroke-width="1.6"/>
+<text x="58" y="97" font-size="13">painted at the start</text>
+<rect x="228" y="84" width="22" height="16" fill="#a7dcd5" stroke="#00695c" stroke-width="1.6"/>
+<text x="258" y="97" font-size="13">painted by this iteration</text>
+<rect x="463" y="84" width="22" height="16" fill="#e0f2f1" stroke="#00695c" stroke-width="1.6"/>
+<text x="493" y="97" font-size="13">painted before</text>
+<rect x="621" y="84" width="22" height="16" fill="#ffffff" stroke="#c8c8c8" stroke-width="1.6"/>
+<text x="651" y="97" font-size="13">as in <tspan font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">m₀</tspan></text>
+
+<!-- Head 0. -->
+<text x="28" y="131" font-size="14" font-weight="bold">head 0, rank 0</text>
+<text x="28" y="148" font-size="13" font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">mem s₀</text>
+<rect x="270" y="116" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="300" y="116" width="30" height="36" fill="#e6effa" stroke="#c8c8c8"/>
+<rect x="330" y="116" width="30" height="36" fill="#e6effa" stroke="#c8c8c8"/>
+<rect x="360" y="116" width="30" height="36" fill="#e6effa" stroke="#c8c8c8"/>
+<rect x="390" y="116" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="420" y="116" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="450" y="116" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="480" y="116" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="510" y="116" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="540" y="116" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="570" y="116" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="600" y="116" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="630" y="116" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="660" y="116" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="690" y="116" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="300" y="116" width="90" height="36" fill="#e6effa" stroke="#2b5797" stroke-width="1.6"/>
+<path d="M330,116 L330,123 M330,145 L330,152" fill="none" stroke="#2b5797" stroke-width="1"/>
+<path d="M360,116 L360,123 M360,145 L360,152" fill="none" stroke="#2b5797" stroke-width="1"/>
+<text x="345.0" y="139" font-size="13" text-anchor="middle" font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">U</text>
+<path d="M40,156 L40,192" fill="none" stroke="#1f1f1f" stroke-width="1.7" marker-end="url(#ah)"/>
+<text x="52" y="179.0" font-size="13">iteration 0</text>
+<!-- Head 1. -->
+<text x="28" y="211" font-size="14" font-weight="bold">head 1</text>
+<text x="28" y="228" font-size="13" font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">mem s₁</text>
+<rect x="270" y="196" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="300" y="196" width="30" height="36" fill="#e6effa" stroke="#c8c8c8"/>
+<rect x="330" y="196" width="30" height="36" fill="#e6effa" stroke="#c8c8c8"/>
+<rect x="360" y="196" width="30" height="36" fill="#e6effa" stroke="#c8c8c8"/>
+<rect x="390" y="196" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="420" y="196" width="30" height="36" fill="#a7dcd5" stroke="#c8c8c8"/>
+<rect x="450" y="196" width="30" height="36" fill="#a7dcd5" stroke="#c8c8c8"/>
+<rect x="480" y="196" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="510" y="196" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="540" y="196" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="570" y="196" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="600" y="196" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="630" y="196" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="660" y="196" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="690" y="196" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="300" y="196" width="90" height="36" fill="#e6effa" stroke="#2b5797" stroke-width="1.6"/>
+<path d="M330,196 L330,203 M330,225 L330,232" fill="none" stroke="#2b5797" stroke-width="1"/>
+<path d="M360,196 L360,203 M360,225 L360,232" fill="none" stroke="#2b5797" stroke-width="1"/>
+<text x="345.0" y="219" font-size="13" text-anchor="middle" font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">U</text>
+<rect x="420" y="196" width="60" height="36" fill="#a7dcd5" stroke="#00695c" stroke-width="1.6"/>
+<path d="M450,196 L450,203 M450,225 L450,232" fill="none" stroke="#00695c" stroke-width="1"/>
+<text x="450.0" y="219" font-size="13" text-anchor="middle" font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">W 0</text>
+<path d="M40,236 L40,272" fill="none" stroke="#1f1f1f" stroke-width="1.7" marker-end="url(#ah)"/>
+<text x="52" y="259.0" font-size="13">iteration 1</text>
+<!-- Head 2. -->
+<text x="28" y="291" font-size="14" font-weight="bold">head 2</text>
+<text x="28" y="308" font-size="13" font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">mem s₂</text>
+<rect x="270" y="276" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="300" y="276" width="30" height="36" fill="#e6effa" stroke="#c8c8c8"/>
+<rect x="330" y="276" width="30" height="36" fill="#e6effa" stroke="#c8c8c8"/>
+<rect x="360" y="276" width="30" height="36" fill="#e6effa" stroke="#c8c8c8"/>
+<rect x="390" y="276" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="420" y="276" width="30" height="36" fill="#e0f2f1" stroke="#c8c8c8"/>
+<rect x="450" y="276" width="30" height="36" fill="#e0f2f1" stroke="#c8c8c8"/>
+<rect x="480" y="276" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="510" y="276" width="30" height="36" fill="#a7dcd5" stroke="#c8c8c8"/>
+<rect x="540" y="276" width="30" height="36" fill="#a7dcd5" stroke="#c8c8c8"/>
+<rect x="570" y="276" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="600" y="276" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="630" y="276" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="660" y="276" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="690" y="276" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="300" y="276" width="90" height="36" fill="#e6effa" stroke="#2b5797" stroke-width="1.6"/>
+<path d="M330,276 L330,283 M330,305 L330,312" fill="none" stroke="#2b5797" stroke-width="1"/>
+<path d="M360,276 L360,283 M360,305 L360,312" fill="none" stroke="#2b5797" stroke-width="1"/>
+<text x="345.0" y="299" font-size="13" text-anchor="middle" font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">U</text>
+<rect x="420" y="276" width="60" height="36" fill="#e0f2f1" stroke="#00695c" stroke-width="1.6"/>
+<path d="M450,276 L450,283 M450,305 L450,312" fill="none" stroke="#00695c" stroke-width="1"/>
+<text x="450.0" y="299" font-size="13" text-anchor="middle" font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">W 0</text>
+<rect x="510" y="276" width="60" height="36" fill="#a7dcd5" stroke="#00695c" stroke-width="1.6"/>
+<path d="M540,276 L540,283 M540,305 L540,312" fill="none" stroke="#00695c" stroke-width="1"/>
+<text x="540.0" y="299" font-size="13" text-anchor="middle" font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">W 1</text>
+<path d="M40,316 L40,352" fill="none" stroke="#1f1f1f" stroke-width="1.7" stroke-dasharray="6 4" marker-end="url(#ah)"/>
+<text x="52" y="339.0" font-size="13">iterations 2 … c − 1</text>
+<!-- The exit. -->
+<rect x="20" y="358" width="720" height="78" rx="8" fill="#e8f5e9" stroke="#2e7d32" stroke-width="1.6"/>
+<text x="28" y="383" font-size="14" font-weight="bold">exit e</text>
+<text x="28" y="400" font-size="13" font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">emem e</text>
+<text x="28" y="428" font-size="13" fill="#2e7d32">c = <tspan font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">count e</tspan> iterations run: painted on U and every W r, r &lt; c; every other cell as in <tspan font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">m₀</tspan></text>
+<rect x="270" y="368" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="300" y="368" width="30" height="36" fill="#e6effa" stroke="#c8c8c8"/>
+<rect x="330" y="368" width="30" height="36" fill="#e6effa" stroke="#c8c8c8"/>
+<rect x="360" y="368" width="30" height="36" fill="#e6effa" stroke="#c8c8c8"/>
+<rect x="390" y="368" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="420" y="368" width="30" height="36" fill="#e0f2f1" stroke="#c8c8c8"/>
+<rect x="450" y="368" width="30" height="36" fill="#e0f2f1" stroke="#c8c8c8"/>
+<rect x="480" y="368" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="510" y="368" width="30" height="36" fill="#e0f2f1" stroke="#c8c8c8"/>
+<rect x="540" y="368" width="30" height="36" fill="#e0f2f1" stroke="#c8c8c8"/>
+<rect x="570" y="368" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="600" y="368" width="30" height="36" fill="#e0f2f1" stroke="#c8c8c8"/>
+<rect x="630" y="368" width="30" height="36" fill="#e0f2f1" stroke="#c8c8c8"/>
+<rect x="660" y="368" width="30" height="36" fill="#e0f2f1" stroke="#c8c8c8"/>
+<rect x="690" y="368" width="30" height="36" fill="#ffffff" stroke="#c8c8c8"/>
+<rect x="300" y="368" width="90" height="36" fill="#e6effa" stroke="#2b5797" stroke-width="1.6"/>
+<path d="M330,368 L330,375 M330,397 L330,404" fill="none" stroke="#2b5797" stroke-width="1"/>
+<path d="M360,368 L360,375 M360,397 L360,404" fill="none" stroke="#2b5797" stroke-width="1"/>
+<text x="345.0" y="391" font-size="13" text-anchor="middle" font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">U</text>
+<rect x="420" y="368" width="60" height="36" fill="#e0f2f1" stroke="#00695c" stroke-width="1.6"/>
+<path d="M450,368 L450,375 M450,397 L450,404" fill="none" stroke="#00695c" stroke-width="1"/>
+<text x="450.0" y="391" font-size="13" text-anchor="middle" font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">W 0</text>
+<rect x="510" y="368" width="60" height="36" fill="#e0f2f1" stroke="#00695c" stroke-width="1.6"/>
+<path d="M540,368 L540,375 M540,397 L540,404" fill="none" stroke="#00695c" stroke-width="1"/>
+<text x="540.0" y="391" font-size="13" text-anchor="middle" font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">W 1</text>
+<rect x="600" y="368" width="90" height="36" fill="#e0f2f1" stroke="#00695c" stroke-width="1.6"/>
+<path d="M630,368 L630,375 M630,397 L630,404" fill="none" stroke="#00695c" stroke-width="1"/>
+<path d="M660,368 L660,375 M660,397 L660,404" fill="none" stroke="#00695c" stroke-width="1"/>
+<text x="645.0" y="391" font-size="13" text-anchor="middle" font-family="'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace">W (c−1)</text>
+</g>
+</svg>

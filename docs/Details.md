@@ -173,9 +173,10 @@ memory-safety violations are outcomes, not assumptions.
   adjacent tiles with a declared value, and leave no pointer piece in
   their tile, ends with the memory a `sea.box.set` of that value writes
   (`Total.boxSet`, without its guard; `LoopWrite.tile_effect`, and
-  `LoopWrite.tile_effect_noPtr` when no cell holds a pointer piece, which
-  integer stores and memsets of any length keep: `LoopWrite.noPtr_run'_store`,
-  `LoopWrite.noPtr_run'_memset`); a `sea.box.all` assumption
+  `LoopWrite.tile_effect_noPtr` when no cell holds a pointer piece,
+  which integer stores and memsets of any length keep:
+  `LoopWrite.noPtr_run'_store`, `LoopWrite.noPtr_run'_memset`; both
+  stated in `LoopWriteMask.lean`); a `sea.box.all` assumption
   instantiated at some cells is sound, and complete when the instances
   cover the cells read and the body is satisfiable elsewhere
   (`LoopWrite.allCells_sound`, `LoopWrite.allCells_complete`).
@@ -201,8 +202,9 @@ memory-safety violations are outcomes, not assumptions.
   the no-wrap premise is on the offset `b.off + lo + len` itself. A loop
   whose iterations fill adjacent tiles ends with the memory of a shadow
   `sea.box.set` of stride 1 (`KTotal.boxSet`, without its guard;
-  `LoopWrite.tile_effect_shadow`), and so do two loops with interleaved
-  tiles (`LoopWrite.two_loop_effect_count_shadow`,
+  `LoopWrite.tile_effect_shadow`, stated in `LoopWriteMask.lean`), and
+  so do two loops with interleaved tiles
+  (`LoopWrite.two_loop_effect_count_shadow`,
   `LoopWrite.two_loop_effect_shadow`). Two `KMem`s with the same cells
   are equal (`LoopWrite.kmem_ext`).
 - `SeaBed/Shallow/LoopWriteMask.lean`: loops whose iterations write a
@@ -214,7 +216,9 @@ memory-safety violations are outcomes, not assumptions.
   the exit memory is the `sea.box.set` of `value` on masked offsets and
   `gap` elsewhere (`LoopWrite.maskedValue`): `LoopWrite.masked_tile_effect`,
   `LoopWrite.masked_tile_effect_noPtr` and, for a shadow memory,
-  `LoopWrite.masked_tile_effect_shadow`.
+  `LoopWrite.masked_tile_effect_shadow`. With the mask that selects every
+  offset they are `LoopWrite.tile_effect`, `LoopWrite.tile_effect_noPtr`
+  and `LoopWrite.tile_effect_shadow`, which are stated and proved here.
 - `SeaBed/Shallow/AMem.lean`: address-indexed memories
   (`!sea.mem<!sea.addr<64>, iC, keyed>` and the exact byte memory
   `!sea.mem<!sea.addr<64>, i8>`) as `AMem c`, a `c`-bit cell at every
