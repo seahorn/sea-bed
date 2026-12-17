@@ -212,6 +212,13 @@ theorem EffOp.keeps_memNoPtr (op : EffOp) (hs : ∀ tr, op ≠ .storePtr tr) :
     cases v with
     | mem m => ?_
     | _ => trivial
+    -- a `sea.fp` op makes no memory
+    by_cases hfp : ∃ e fop, op = .fp e fop
+    · obtain ⟨e, fop, rfl⟩ := hfp
+      change (EffOp.fp e fop).eval args o t = _ at hr
+      rw [EffOp.eval_fp] at hr
+      cases hv : fop.eval o.fp e args <;> rw [hv] at hr <;> cases hr
+      rcases FpOp.eval_scalar hv with ⟨_, h⟩ | ⟨_, _, h⟩ <;> cases h
     unfold EffOp.eval EffOp.denote at hr
     split at hr
     all_goals
@@ -225,6 +232,7 @@ theorem EffOp.keeps_memNoPtr (op : EffOp) (hs : ∀ tr, op ≠ .storePtr tr) :
     all_goals (repeat' split at hr) <;>
       (try simp only [reduceCtorEq, Except.ok.injEq, Prod.mk.injEq, Val.mem.injEq] at hr)
     all_goals first
+      | exact absurd ⟨_, _, rfl⟩ hfp
       | exact absurd hr.1 id
       | exact absurd rfl (hs _)
       | exact (fillOver_ne_ok (by assumption)).elim

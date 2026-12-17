@@ -80,6 +80,7 @@ import SeaBed.Tests.SymDeep
 import SeaBed.Tests.SymDeepAdapter
 import SeaBed.Tests.SymRegressions
 import SeaBed.Tests.SymExact
+import SeaBed.Tests.Float
 
 /-! # SeaBed
 

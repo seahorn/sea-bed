@@ -149,6 +149,9 @@ structure GenState where
   types : Std.HashMap String Ty := {}
   asserts : Nat := 0
   errors : Array String := #[]
+  /-- The FP environment of the program's module (`sea.fp_env`), if it
+  has a valid one; the checker reads it (`SeaBed.Deep.Check`). -/
+  fpEnv : Option FpEnv := none
 
 abbrev GenM := StateM GenState
 
@@ -609,8 +612,18 @@ def opStmt (op : Op) : GenM Stmt := do
   | "sea.mem.reset_modified" =>
     if let some _ ← memFormOf (o 0) then noKTrackedOp name
     return .pure x lty s!"{a 0}.resetModified {a 1}"
+  | "sea.bitcast" =>
+    -- a float is its bits: the identity (`PureOp.bitcast`)
+    match op.formats with
+    | #[some _, none] | #[none, some _] => return .pure x lty (a 0)
+    | _ =>
+      problem "sea.bitcast other than between a float type and the integer of its width"
+      return .eff ""
   | _ =>
-    problem s!"unsupported op {name}"
+    if name.startsWith "sea.fp." then
+      problem s!"{name}: sea-bed-gen does not write the sea.fp ops (their meaning is the \
+        oracle's interpretation, read by the deep denotation, Program.denote)"
+    else problem s!"unsupported op {name}"
     return .eff ""
 
 /-- Whether an op can be part of a join's default precondition: it is

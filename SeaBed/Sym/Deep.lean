@@ -586,6 +586,21 @@ theorem step_bswap {β : Type} (dst S w a : Nat) (tr : Bool) (loc : String)
   · exact hlt
   · exact hcont
 
+/-- `sea.bitcast` between a float and the integer of its width: floats are
+bits, so the value is the argument's. -/
+theorem step_bitcast {β : Type} (dst S w a : Nat) (tr : Bool) (loc : String)
+    (is : List Instr) (env : Env) (k : Env → Sea β) (Q : β → ObjTable → Prop)
+    (o : Oracle) (t : ObjTable) (x : BitVec w) (ha : Rd env a (.bv w x))
+    (hsz : EnvSize env S) (hlt : Nat.blt dst S = true)
+    (hcont : ∀ v : BitVec w, v = x → ∀ env', EnvSize env' S →
+      Rd env' dst (.bv w v) → FrameExcept dst env' env → SafeBody is env' k Q o t) :
+    SafeBody (.pure dst (.bitcast w) [a] tr loc :: is) env k Q o t := by
+  apply SafeBody.pure_val (Val.bv w) dst S (.bitcast w) [a] tr loc is env k Q o t x
+  · simp [PureOp.eval, Env.gets, ha.eq, Val.getBv]; rfl
+  · exact hsz
+  · exact hlt
+  · exact hcont
+
 theorem step_fshl {β : Type} (dst S w a b c : Nat) (tr : Bool) (loc : String)
     (is : List Instr) (env : Env) (k : Env → Sea β) (Q : β → ObjTable → Prop)
     (o : Oracle) (t : ObjTable) (x y z : BitVec w)

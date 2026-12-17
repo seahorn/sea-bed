@@ -356,6 +356,8 @@ def pureValue (op : PureOp) (args : List Nat) : M (String × Ty) := do
   | .memConst, _ | .kmemConst _, _ =>
     fail "sea.mem.const (the passive printer covers memories from sea.mem.nondet)"
   | .shadowKey, _ => fail "sea.shadow.key (the passive printer covers byte data memories)"
+  -- floats are bits: a cast between a float and its integer is the identity
+  | .bitcast w, [a] => let a ← getBv w a; return (a, .bv w)
   | _, _ => fail s!"{reprStr op} with {args.length} operands"
 
 /-- What the value of an op with an effect is: a value, or a pointer
@@ -427,6 +429,9 @@ def effValue (op : EffOp) (args : List Nat) (t : String) : M EffRes := do
     fail "sea.mem.fill (the passive printer does not cover it yet)"
   | .boxSet .., _ | .kboxSet .., _ =>
     fail "sea.box.set (the passive printer does not cover it yet)"
+  | .fp _ fop, _ =>
+    fail s!"{fop.name}: the sea.fp ops are uninterpreted (the oracle's FP interpretation); \
+      the passive printer has no rule for them"
   | _, _ => fail s!"{reprStr op} with {args.length} operands"
 
 /-- The guard of an op with an effect, as `EffOp.guard` without the
@@ -462,6 +467,9 @@ def effGuard (op : EffOp) (args : List Nat) (t : String) : M (Option String) := 
   | .memhavoc _ _, [m, p, n] =>
     let _ ← getMem m; let p ← getPtr p; let n ← get64 false n
     return some s!"@SeaBed.Guard.memhavoc {t} {p} {n}"
+  | .fp _ fop, _ =>
+    fail s!"{fop.name}: the sea.fp ops are uninterpreted (the oracle's FP interpretation); \
+      the passive printer has no rule for them"
   | _, _ => fail s!"the check of {reprStr op} with {args.length} operands"
 
 /-- Print the lets of a block. -/

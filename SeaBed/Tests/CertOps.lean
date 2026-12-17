@@ -174,6 +174,10 @@ def fillOps : List Lean.Name := [``EffOp.memFill, ``EffOp.kmemFill, ``EffOp.fill
 yet (`SeaBed.Tests.BoxSet`). -/
 def boxSetOps : List Lean.Name := [``EffOp.boxSet, ``EffOp.kboxSet]
 
+/-- The float ops, `sea.bitcast` and the `sea.fp` ops, which certificates
+do not cover yet (`SeaBed.Tests.Float`). -/
+def floatOps : List Lean.Name := [``PureOp.bitcast, ``EffOp.fp]
+
 open Lean Meta in
 run_meta do
   let env ← getEnv
@@ -203,6 +207,8 @@ run_meta do
       if fillOps.contains c then continue
       -- `sea.box.set`, which the certificate commands refuse
       if boxSetOps.contains c then continue
+      -- the float ops, which the certificate commands refuse
+      if floatOps.contains c then continue
       unless ops.contains c do throwError "the test programs do not use {c}"
   -- the step lemmas in the proofs: the chunk theorems `s<c>`
   let mut lems : NameSet := {}

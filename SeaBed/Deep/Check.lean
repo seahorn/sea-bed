@@ -2,6 +2,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 import SeaBed.Deep.Gen
+import SeaBed.Deep.Parse
 import SeaBed.Deep.Denote
 import SeaBed.Deep.Roles
 
@@ -147,6 +148,75 @@ def checkU64 (v : String) : GenM Unit := do
   match ← tyOf v with
   | .int w => if w > 64 then problem s!"a {w}-bit size operand"
   | t => problem s!"an operand of type {t} where an integer is needed"
+
+/-- Decode a `sea.fp` op (`SeaBed.Shallow.Float`): its formats from its
+own types (`Op.formats`), its rounding mode, predicate or class mask, and
+the module's FP environment, which sea-mlir requires on a module with a
+`sea.fp` op (`fp.env-missing`). -/
+def decodeFp (op : Op) : GenM Decoded := do
+  let name := op.name
+  let fm := op.formats
+  let fmt (i : Nat) : Option FpFormat := (fm[i]?).getD none
+  let some e := (← get).fpEnv
+    | problem s!"{name} in a module without a valid sea.fp_env (fp.env-missing)"; return .none
+  let rm? := (op.intAttr? "roundingmode").bind fun v => RoundingMode.ofNat? v.toNat
+  let needRm : GenM (Option RoundingMode) := do
+    if rm?.isNone then problem s!"{name} without a known rounding mode"
+    return rm?
+  let bad := fun (what : String) => do
+    problem s!"{name} on {what}"
+    return Decoded.none
+  let n := op.operands.size
+  match name with
+  | "sea.fp.add" | "sea.fp.sub" | "sea.fp.mul" =>
+    let k := if name == "sea.fp.add" then FpBin.add else if name == "sea.fp.sub" then .sub else .mul
+    let some rm ← needRm | return .none
+    match fmt 0, fmt 1, fmt 2 with
+    | some f, some g, some h => if f == g && g == h && n == 2 then return .eff (.fp e (.bin k rm f))
+                                else bad "operands and result of different formats"
+    | _, _, _ => bad "non-float operands or result"
+  | "sea.fp.fma" =>
+    let some rm ← needRm | return .none
+    match fmt 0, fmt 1, fmt 2, fmt 3 with
+    | some f, some g, some h, some i =>
+      if f == g && g == h && h == i && n == 3 then return .eff (.fp e (.fma rm f))
+      else bad "operands and result of different formats"
+    | _, _, _, _ => bad "non-float operands or result"
+  | "sea.fp.convert" =>
+    let some rm ← needRm | return .none
+    match fmt 0, fmt 1 with
+    | some s, some d => if s != d then return .eff (.fp e (.convert rm s d))
+                        else bad "one format (a conversion between two formats)"
+    | _, _ => bad "a non-float operand or result"
+  | "sea.fp.from_si" | "sea.fp.from_ui" =>
+    let some rm ← needRm | return .none
+    match fmt 0, fmt 1 with
+    | none, some f => return .eff (.fp e (.fromInt (name == "sea.fp.from_si") rm
+        (← opndWidth (op.operands[0]?.getD "?")) f))
+    | _, _ => bad "a float operand or a non-float result"
+  | "sea.fp.to_si" | "sea.fp.to_ui" =>
+    let some rm ← needRm | return .none
+    match fmt 0, fmt 1 with
+    | some f, none => return .eff (.fp e (.toInt (name == "sea.fp.to_si") rm f
+        (← intWidth (op.resultTypes[0]?.getD (.other "()")) name) (op.hasAttr "saturating")))
+    | _, _ => bad "a non-float operand or a float result"
+  | "sea.fp.cmp" =>
+    let some p := (op.intAttr? "predicate").bind fun v => FCmpPred.ofNat? v.toNat
+      | problem s!"{name} without a known predicate"; return .none
+    match fmt 0, fmt 1 with
+    | some f, some g => if f == g then return .eff (.fp e (.cmp p f))
+                        else bad "operands of different formats"
+    | _, _ => bad "non-float operands"
+  | "sea.fp.class" =>
+    let some m := op.intAttr? "mask"
+      | problem s!"{name} without an integer mask"; return .none
+    if m ≤ 0 || m ≥ 1024 then return ← bad s!"the class mask {m} (1 to 1023)"
+    match fmt 0 with
+    | some f => return .eff (.fp e (.classify m.toNat f))
+    | none => bad "a non-float operand"
+  | _ =>
+    problem s!"unsupported op {name}"
+    return .none
 
 /-- Decode one non-terminator op; the cases and problems are those of the
 generator's `opStmt`. -/
@@ -351,7 +421,20 @@ def decodeOp (op : Op) : GenM Decoded := do
       noKTrackedOp name
       return .none
     return .pure .resetModified
+  | "sea.bitcast" =>
+    -- a float is its bits: the identity between a float type and the
+    -- integer type of its width (sea-mlir refuses a bitcast between two
+    -- float types, or between two integer types)
+    match op.formats with
+    | #[some f, none] | #[none, some f] =>
+      if (← opndWidth (o 0)) != f.width || rty != .int f.width then
+        problem s!"sea.bitcast between {f} and an integer of another width"
+      return .pure (.bitcast f.width)
+    | _ =>
+      problem "sea.bitcast other than between a float type and the integer of its width"
+      return .none
   | _ =>
+    if name.startsWith "sea.fp." then return ← decodeFp op
     if printOps.contains name then
       if let some m := printShapeProblem op then problem m
       for v in op.operands do discard (tyOf v)
@@ -406,6 +489,7 @@ def PureOp.sig : PureOp → List TyP × Ty
   | .icmp _ w => ([.is (.int w), .is (.int w)], boolTy)
   | .boolCmp _ => ([.is boolTy, .is boolTy], boolTy)
   | .select k => ([.is boolTy, .is k.ty, .is k.ty], k.ty)
+  | .bitcast w => ([.is (.int w)], .int w)
   | .zext src w => ([.is (.int src)], .int w)
   | .sext src w => ([.is (.int src)], .int w)
   | .truncBool src => ([.is (.int src)], boolTy)
@@ -428,6 +512,17 @@ def PureOp.sig : PureOp → List TyP × Ty
   | .memConst => ([.is (.int 8)], memTy)
   | .kmemConst f => ([.is (.int f.cell)], f.ty)
   | .shadowKey => ([.is ptrTy, .is (.int 65)], keyTy)
+
+/-- The types of a `sea.fp` op's operands and result, floats read as
+the integers of their width: those its `FpOp.eval` tests. -/
+def _root_.SeaBed.FpOp.sig : FpOp → List TyP × List Ty
+  | .bin _ _ f => ([.is (.int f.width), .is (.int f.width)], [.int f.width])
+  | .fma _ f => ([.is (.int f.width), .is (.int f.width), .is (.int f.width)], [.int f.width])
+  | .convert _ src dst => ([.is (.int src.width)], [.int dst.width])
+  | .fromInt _ _ w f => ([.is (.int w)], [.int f.width])
+  | .toInt _ _ f w _ => ([.is (.int f.width)], [.int w])
+  | .cmp _ f => ([.is (.int f.width), .is (.int f.width)], [boolTy])
+  | .classify _ f => ([.is (.int f.width)], [boolTy])
 
 /-- The types of an op's operands and of its results (none or one):
 those its `EffOp.denote` tests. -/
@@ -468,6 +563,7 @@ def EffOp.sig : EffOp → List TyP × List Ty
   -- three operands and the checker gives the body's ops their slots
   | .boxSet _ _ => ([.is memTy, .is ptrTy, .is (.int 64)], [memTy])
   | .kboxSet f _ _ => ([.is f.ty, .is f.addrTy, .is (.int 64)], [f.ty])
+  | .fp _ op => op.sig
 
 /-- Check that the operands and results of `op` have the types `ps` and
 `rs`. -/
@@ -529,6 +625,7 @@ def compileSum (b : Block) : GenM SumRegion := do
       | some r => body := body.push (.pure (← sl r) pop (← op.operands.toList.mapM sl) false
           (locText op.loc))
       | none => problem s!"{op.name} without a result in a sea.loop summary"
+    | .eff (.fp ..) => problem s!"{op.name} in a sea.loop summary (sea-bed reads no sea.fp op there)"
     | .eff _ => problem s!"{op.name} in a sea.loop summary: an op with an effect"
     | .none => pure ()
   let result ← sl ((b.ops.back?.bind (·.operands[0]?)).getD "?")
@@ -547,6 +644,12 @@ def checkProgram (p : Program) : CheckResult := Id.run do
   let flat := flatten p
   let act : GenM (Option Prog × Nat) := do
     for m in roleProblems do problem m
+    for n in p.misplacedFpEnv.eraseDups do
+      problem s!"sea.fp_env on {n}: only a builtin.module carries it (fp.env-key)"
+    if let some a := p.fpEnv then
+      match FpEnv.ofAttr a with
+      | .ok e => modify fun s => { s with fpEnv := some e }
+      | .error m => problem m
     for m in flat.problems do problem m
     let mut infos : Std.HashMap String BlockInfo := {}
     for r in flat.regions do

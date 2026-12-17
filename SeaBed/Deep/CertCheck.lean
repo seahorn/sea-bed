@@ -161,12 +161,15 @@ def pureOpE : PureOp → Except String Expr
   | .resetModified => return mkConst ``PureOp.resetModified
   | .memConst | .kmemConst _ | .shadowKey =>
     throw "sea.mem.const or sea.shadow.key (not covered by certificates)"
+  | .bitcast w => return mkApp (mkConst ``PureOp.bitcast) (nat w)
 
 def effOpE : EffOp → Except String Expr
   | .kmemNondet .. | .kload .. | .kstore .. | .kmemset _ | .kmemmove _ | .kmemhavoc .. =>
     throw "an access to a keyed, shadow or key-indexed memory (not covered by certificates)"
   | .memFill .. | .kmemFill .. | .fillOver .. => throw "sea.mem.fill (not covered by certificates)"
   | .boxSet .. | .kboxSet .. => throw "sea.box.set (not covered by certificates)"
+  | .fp _ op => throw s!"{op.name}: the sea.fp ops are uninterpreted (the oracle's FP \
+    interpretation); certificates and sea_deep have no rule for them"
   | op => .ok (effOpE' op)
 where effOpE' : EffOp → Expr
   | .nondet w site => mkApp2 (mkConst ``EffOp.nondet) (nat w) (nat site)
