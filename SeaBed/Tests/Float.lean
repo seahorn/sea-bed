@@ -7,6 +7,7 @@ import SeaBed.Deep.Inputs
 import SeaBed.Deep.NoPtr
 import SeaBed.Sym
 import SeaBed.Deep.PassivePrint
+import SeaBed.Shallow.WitnessMerge
 
 /-!
 # Floats as bits, and the `sea.fp` ops as a parameter
@@ -41,6 +42,10 @@ Checks of the float support of the deep embedding
   each format (overflow, subnormals, ties), as sea-run reads them.
 * `sea.fp_env` is read from the nearest module only, and refused on any
   other op.
+* A refinement relates runs under one interpretation: a program with
+  `sea.fp.mul` does not refine the same with `sea.fp.add`, although each
+  fails an assert under some interpretation (`FailsAt`); under one
+  interpretation (`FailsAtUnder`) they differ.
 
 Then the axioms of the new theorems (the standard ones).
 -/
@@ -492,6 +497,58 @@ def passiveOf (text : String) : Except String String :=
   | .error m => m.startsWith "block 0: sea.fp.add: the sea.fp ops are uninterpreted"
   | .ok _ => false
 
+/-! ## A refinement keeps the interpretation -/
+
+/-- `y := fp.add x x` (or `fp.mul`); `assert y == 0`. -/
+def progK (k : FpBin) : Sea Unit := do
+  let x ← Sea.nondet 32 0
+  let y ← Sea.fp (fun I => I.bin {} k .toNearestEven .f32 x x)
+  Sea.check 7 (y == 0)
+
+/-- Every result is 1. -/
+def oneI : FPInterp := { FPInterp.zero with bin := fun _ _ _ f _ _ => 1#f.width }
+
+/-- `fp.add` gives 1, `fp.mul` gives 0. -/
+def splitI : FPInterp :=
+  { FPInterp.zero with bin := fun _ k _ f _ _ => if k == .add then 1#f.width else 0#f.width }
+
+/-- With the interpretation free, both programs fail an assert: `FailsAt`
+does not tell `fp.add` from `fp.mul`. -/
+theorem failsAt_progK (k : FpBin) : FailsAt (progK k) .empty :=
+  ⟨{ Oracle.zero with fp := oneI }, 7, by cases k <;> rfl⟩
+
+/-- Under `splitI` alone, the `fp.add` program fails an assert and the
+`fp.mul` program does not. -/
+theorem failsAtUnder_progK :
+    FailsAtUnder (· = splitI) (progK .add) .empty ∧
+      ¬ FailsAtUnder (· = splitI) (progK .mul) .empty := by
+  refine ⟨⟨{ Oracle.zero with fp := splitI }, 7, rfl, rfl⟩, ?_⟩
+  rintro ⟨o, site, hI, h⟩
+  have e : ∀ x : BitVec 32, splitI.bin {} .mul .toNearestEven .f32 x x = 0 := fun _ => rfl
+  have : (progK .mul).run' o .empty = .ok ((), .empty) := by
+    simp only [progK, run'_bind, run'_nondet]
+    show (if (o.fp.bin {} .mul .toNearestEven .f32 _ _ == 0) = true then _ else _) = _
+    rw [hI, e]; rfl
+  rw [this] at h
+  cases h
+
+/-- **A refinement cannot change the interpretation**: even with every
+key a witness, the `fp.mul` program does not refine the `fp.add`
+program. Under `splitI`, `fp.add` fails; a witness oracle keeps `splitI`,
+under which `fp.mul` halts. -/
+theorem not_refines_progK : ¬ Refines (fun _ _ => True) (progK .add) (progK .mul) := by
+  intro h
+  obtain ⟨o', ha, hc⟩ := h { Oracle.zero with fp := splitI } .empty _ rfl (by
+    show (Except.error (Outcome.failed 7) : Except Outcome (Unit × ObjTable)) ≠ _; simp)
+  have hfp : o'.fp = splitI := ha.1
+  have : (progK .mul).run' o' .empty = .ok ((), .empty) := by
+    have e : ∀ x : BitVec 32, splitI.bin {} .mul .toNearestEven .f32 x x = 0 := fun _ => rfl
+    simp only [progK, run'_bind, run'_nondet]
+    show (if (o'.fp.bin {} .mul .toNearestEven .f32 _ _ == 0) = true then _ else _) = _
+    rw [hfp, e]; rfl
+  rw [this] at hc
+  rcases hc with h | ⟨e, h, _⟩ <;> cases h
+
 /-! ## Axioms -/
 
 /--
@@ -511,5 +568,25 @@ info: 'SeaBed.Deep.EffOp.eval_fp' depends on axioms: [propext, Classical.choice,
 info: 'SeaBed.Sea.fp_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs in #print axioms Sea.fp_spec
+
+/--
+info: 'SeaBed.Tests.Float.not_refines_progK' depends on axioms: [propext]
+-/
+#guard_msgs in #print axioms not_refines_progK
+
+/--
+info: 'SeaBed.Sea.Refines.safeUnder' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in #print axioms Refines.safeUnder
+
+/--
+info: 'SeaBed.WitnessMerge.failsAtUnder_merged_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in #print axioms WitnessMerge.failsAtUnder_merged_iff
+
+/--
+info: 'SeaBed.WitnessMerge.safeUnder_oneNondet_iff' depends on axioms: [propext, Quot.sound]
+-/
+#guard_msgs in #print axioms WitnessMerge.safeUnder_oneNondet_iff
 
 end SeaBed.Tests.Float

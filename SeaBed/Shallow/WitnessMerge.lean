@@ -117,6 +117,18 @@ theorem nondet_dup (w site : Nat) (k : BitVec w → BitVec w → Sea β) :
 `failed`. -/
 def FailsAt (p : Sea α) (t : ObjTable) : Prop := ∃ o site, p.run' o t = .error (.failed site)
 
+/-- `p` fails an assert from table `t` under the interpretations `A`: some
+oracle whose interpretation satisfies `A` drives it to `failed`.
+`FailsAt` lets the interpretation vary, so two programs that differ in a
+`sea.fp` op can both fail (under different interpretations); a statement
+for one interpretation `I` is `FailsAtUnder (· = I)`. -/
+def FailsAtUnder (A : FPInterp → Prop) (p : Sea α) (t : ObjTable) : Prop :=
+  ∃ o site, A o.fp ∧ p.run' o t = .error (.failed site)
+
+theorem failsAt_iff_under {p : Sea α} {t : ObjTable} :
+    FailsAt p t ↔ FailsAtUnder (fun _ => True) p t :=
+  ⟨fun ⟨o, site, h⟩ => ⟨o, site, trivial, h⟩, fun ⟨o, site, _, h⟩ => ⟨o, site, h⟩⟩
+
 end Sea
 
 /-! ## Oracles with chosen scalars -/
@@ -453,6 +465,26 @@ theorem failsAt_merged_iff (xsite : Fin n → Nat) (csite : Nat) (f g : Fin n �
     · exact ⟨_, site, h1.trans h⟩
     · exact ⟨_, s', h1⟩
 
+/-- `failsAt_merged_iff` under any set of interpretations `A`: the
+oracles of both directions keep the interpretation. -/
+theorem failsAtUnder_merged_iff (A : FPInterp → Prop) (xsite : Fin n → Nat) (csite : Nat)
+    (f g : Fin n → BitVec w → BitVec w)
+    (steps : List (Step St w n)) (s0 : St) (hinj : Function.Injective xsite)
+    (hactsX : ∀ a ∈ steps, a.ActIgnores (Keys.sites xsite)) (hfg : ∀ k v, f k (g k v) = v)
+    (hone : ∀ a ∈ steps, a.OneWitness) (hactsC : ∀ a ∈ steps, a.ActIgnores (Keys.site csite))
+    (t : ObjTable) :
+    Sea.FailsAtUnder A (merged csite f steps s0) t ↔ Sea.FailsAtUnder A (prog xsite steps s0) t := by
+  constructor
+  · rintro ⟨o, site, hA, h⟩
+    exact ⟨replayOracle xsite csite f o, site, hA,
+      (prog_run_merged xsite csite f steps s0 hinj hactsX o t).trans h⟩
+  · rintro ⟨o, site, hA, h⟩
+    have hA' : A (mergeOracle xsite csite g steps s0 o t).fp :=
+      (agreeOff_mergeOracle xsite csite g steps s0 o t).1 ▸ hA
+    rcases merged_run_prog xsite csite f g steps s0 hfg hone hactsC o t with h1 | ⟨s', h1⟩
+    · exact ⟨mergeOracle xsite csite g steps s0 o t, site, hA', h1.trans h⟩
+    · exact ⟨mergeOracle xsite csite g steps s0 o t, s', hA', h1⟩
+
 /-- Every run of the merged program is a run of the original
 (`prog_run_merged`), as a refinement with witness keys at the witness
 sites. -/
@@ -486,6 +518,16 @@ theorem safe_merged_iff (xsite : Fin n → Nat) (csite : Nat) (f g : Fin n → B
     Sea.Safe (merged csite f steps s0) ↔ Sea.Safe (prog xsite steps s0) :=
   ⟨(refines_prog_merged xsite csite f g steps s0 hfg hone hactsC).safe,
    (refines_merged_prog xsite csite f steps s0 hinj hactsX).safe⟩
+
+/-- `safe_merged_iff` under any set of interpretations `A`. -/
+theorem safeUnder_merged_iff (A : FPInterp → Prop) (xsite : Fin n → Nat) (csite : Nat)
+    (f g : Fin n → BitVec w → BitVec w)
+    (steps : List (Step St w n)) (s0 : St) (hinj : Function.Injective xsite)
+    (hactsX : ∀ a ∈ steps, a.ActIgnores (Keys.sites xsite)) (hfg : ∀ k v, f k (g k v) = v)
+    (hone : ∀ a ∈ steps, a.OneWitness) (hactsC : ∀ a ∈ steps, a.ActIgnores (Keys.site csite)) :
+    Sea.SafeUnder A (merged csite f steps s0) ↔ Sea.SafeUnder A (prog xsite steps s0) :=
+  ⟨(refines_prog_merged xsite csite f g steps s0 hfg hone hactsC).safeUnder,
+   (refines_merged_prog xsite csite f steps s0 hinj hactsX).safeUnder⟩
 
 /-! ## Nondets on exclusive paths -/
 
@@ -603,6 +645,59 @@ theorem failsAt_oneNondet_iff (w : Nat) (pre : Sea β) (b : β → Bool)
     refine ⟨shareOracle w pre b s1 s2 s o t, site, ?_⟩
     rw [oneNondet_run_twoNondets w pre b A B s1 s2 s (hpre.mono l) (fun a v => (hA a v).mono l)
       (fun a v => (hB a v).mono l), h]
+
+theorem shareOracle_fp (w : Nat) (pre : Sea β) (b : β → Bool) (s1 s2 s : Nat) (o : Oracle)
+    (t : ObjTable) : (shareOracle w pre b s1 s2 s o t).fp = o.fp := by
+  unfold shareOracle; split <;> rfl
+
+theorem splitOracle_fp (w : Nat) (s1 s2 s : Nat) (o : Oracle) :
+    (splitOracle w s1 s2 s o).fp = o.fp := rfl
+
+/-- `failsAt_oneNondet_iff` under any set of interpretations `A`: the
+oracles of both directions keep the interpretation. -/
+theorem failsAtUnder_oneNondet_iff (A : FPInterp → Prop) (w : Nat) (pre : Sea β)
+    (b : β → Bool) (A' B : β → BitVec w → Sea α) (s1 s2 s : Nat)
+    (hpre : Ignores (((Keys.site s1).union (Keys.site s2)).union (Keys.site s)) pre)
+    (hA : ∀ a v, Ignores (((Keys.site s1).union (Keys.site s2)).union (Keys.site s)) (A' a v))
+    (hB : ∀ a v, Ignores (((Keys.site s1).union (Keys.site s2)).union (Keys.site s)) (B a v))
+    (t : ObjTable) :
+    Sea.FailsAtUnder A (oneNondet w pre b A' B s) t ↔
+      Sea.FailsAtUnder A (twoNondets w pre b A' B s1 s2) t := by
+  have l : ∀ c x, (Keys.site s) c x → (((Keys.site s1).union (Keys.site s2)).union
+      (Keys.site s)) c x := fun _ _ h => Or.inr h
+  have r : ∀ c x, ((Keys.site s1).union (Keys.site s2)) c x →
+      (((Keys.site s1).union (Keys.site s2)).union (Keys.site s)) c x := fun _ _ h => Or.inl h
+  constructor
+  · rintro ⟨o, site, hI, h⟩
+    refine ⟨splitOracle w s1 s2 s o, site, (splitOracle_fp w s1 s2 s o).symm ▸ hI, ?_⟩
+    rw [twoNondets_run_oneNondet w pre b A' B s1 s2 s (hpre.mono r) (fun a v => (hA a v).mono r)
+      (fun a v => (hB a v).mono r), h]
+  · rintro ⟨o, site, hI, h⟩
+    refine ⟨shareOracle w pre b s1 s2 s o t, site, (shareOracle_fp w pre b s1 s2 s o t).symm ▸ hI,
+      ?_⟩
+    rw [oneNondet_run_twoNondets w pre b A' B s1 s2 s (hpre.mono l) (fun a v => (hA a v).mono l)
+      (fun a v => (hB a v).mono l), h]
+
+/-- `safe_oneNondet_iff` under any set of interpretations `A`. -/
+theorem safeUnder_oneNondet_iff (A : FPInterp → Prop) (w : Nat) (pre : Sea β) (b : β → Bool)
+    (A' B : β → BitVec w → Sea α) (s1 s2 s : Nat)
+    (hpre : Ignores (((Keys.site s1).union (Keys.site s2)).union (Keys.site s)) pre)
+    (hA : ∀ a v, Ignores (((Keys.site s1).union (Keys.site s2)).union (Keys.site s)) (A' a v))
+    (hB : ∀ a v, Ignores (((Keys.site s1).union (Keys.site s2)).union (Keys.site s)) (B a v)) :
+    Sea.SafeUnder A (oneNondet w pre b A' B s) ↔ Sea.SafeUnder A (twoNondets w pre b A' B s1 s2) := by
+  have l : ∀ c x, (Keys.site s) c x → (((Keys.site s1).union (Keys.site s2)).union
+      (Keys.site s)) c x := fun _ _ h => Or.inr h
+  have r : ∀ c x, ((Keys.site s1).union (Keys.site s2)) c x →
+      (((Keys.site s1).union (Keys.site s2)).union (Keys.site s)) c x := fun _ _ h => Or.inl h
+  constructor
+  · intro h o t e hI he
+    refine h (shareOracle w pre b s1 s2 s o t) t e ((shareOracle_fp w pre b s1 s2 s o t).symm ▸ hI) ?_
+    rw [oneNondet_run_twoNondets w pre b A' B s1 s2 s (hpre.mono l) (fun a v => (hA a v).mono l)
+      (fun a v => (hB a v).mono l), he]
+  · intro h o t e hI he
+    refine h (splitOracle w s1 s2 s o) t e hI ?_
+    rw [twoNondets_run_oneNondet w pre b A' B s1 s2 s (hpre.mono r) (fun a v => (hA a v).mono r)
+      (fun a v => (hB a v).mono r), he]
 
 /-- **Sharing a nondet across exclusive paths keeps safety.** Conditions
 as `failsAt_oneNondet_iff`. -/

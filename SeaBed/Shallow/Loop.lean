@@ -340,6 +340,22 @@ theorem safe_iff_run {p : Sea α} :
     | ok a => intro _; trivial
     | error e => intro he; cases he e rfl; trivial
 
+/-- Safety under the interpretations `A`: no oracle whose interpretation
+satisfies `A`, and no object table, leads to an outcome other than a halt
+or `blocked`. A property of floating point a proof needs is such an `A`;
+`SafeUnder (fun _ => True)` is `Sea.Safe` (`safeUnder_true_iff`). -/
+def SafeUnder (A : FPInterp → Prop) (p : Sea α) : Prop :=
+  ∀ o t e, A o.fp → p.run' o t = .error e → e = .blocked
+
+theorem safeUnder_true_iff {p : Sea α} : SafeUnder (fun _ => True) p ↔ Sea.Safe p := by
+  rw [safe_iff_run]
+  exact ⟨fun h o t e => h o t e trivial, fun h o t e _ => h o t e⟩
+
+/-- Safety under `A` implies safety under a stronger `A'`. -/
+theorem SafeUnder.mono {A A' : FPInterp → Prop} {p : Sea α} (h : SafeUnder A p)
+    (hA : ∀ I, A' I → A I) : SafeUnder A' p :=
+  fun o t e ha he => h o t e (hA _ ha) he
+
 /-- An end of a run that is not `blocked`: an exit or a violation. These
 are the outcomes a refinement carries over. -/
 def NotBlocked (r : Except Outcome (α × ObjTable)) : Prop := r ≠ .error .blocked
@@ -393,6 +409,13 @@ theorem Ignores.memNondet {D : Keys} (site : Nat) (h : ¬ D [] site) :
   intro o' o t ha
   show Except.ok (({ byte := o'.cellAt [] site } : Mem), t) = .ok ({ byte := o.cellAt [] site }, t)
   rw [(ha.2 [] site h).2.1]
+
+/-- A read of the interpretation reads no key: oracles that agree off
+any keys have the same interpretation. -/
+theorem Ignores.fp {α : Type} (D : Keys) (g : FPInterp → α) : Ignores D (Sea.fp g) := by
+  intro o' o t ha
+  show Except.ok (g o'.fp, t) = .ok (g o.fp, t)
+  rw [ha.1]
 
 theorem Ignores.bind {D : Keys} {x : Sea α} {f : α → Sea β} (hx : Ignores D x)
     (hf : ∀ a, Ignores D (f a)) : Ignores D (x >>= f) := by
@@ -462,6 +485,21 @@ theorem Refines.safe {D : Keys} {p q : Sea α} (h : Refines D p q) (hq : Sea.Saf
   rcases hc with hc | ⟨e', hc, hne'⟩
   · exact hne (hq _ _ _ hc)
   · exact hne' (hq _ _ _ hc)
+
+/-- **Refinement keeps safety under every set of interpretations.** The
+witness oracle of a refinement has the interpretation of the run it
+covers (`AgreeOff`), so a refinement relates runs under one
+interpretation, and safety of `q` under `A` gives safety of `p` under
+`A`. -/
+theorem Refines.safeUnder {D : Keys} {A : FPInterp → Prop} {p q : Sea α} (h : Refines D p q)
+    (hq : SafeUnder A q) : SafeUnder A p := by
+  intro o t e hA he
+  refine Classical.byContradiction fun hne => ?_
+  obtain ⟨o', ha, hc⟩ := h o t _ he (by intro h; cases h; exact hne rfl)
+  have hA' : A o'.fp := ha.1 ▸ hA
+  rcases hc with hc | ⟨e', hc, hne'⟩
+  · exact hne (hq _ _ _ hA' hc)
+  · exact hne' (hq _ _ _ hA' hc)
 
 /-- **Refinement is preserved by bind**, when each side's witness keys are
 invisible to the other side's refining program. -/
