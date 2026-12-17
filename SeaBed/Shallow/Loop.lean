@@ -122,10 +122,12 @@ postcondition holds, the exit havoc can return the loop's own exit.
 
 The havoc hypothesis, `Sea.HavocsFrom inv havoc body K`, asks the havoc to
 reach every state *with the invariant*, by changing only the keys `K` of
-an oracle view, while the body sees what it would see on any given view.
-`Sea.havocsFrom_of_footprints` gives it when the body reads only keys
-`Kb`, the havoc only keys `Kh`, the two are disjoint, and the havoc can
-produce every state with the invariant. Restricting to the invariant's
+an oracle view, while the body sees what it would see on any given view
+with the same interpretation of the `sea.fp` ops (`Oracle.fp`, which no
+key changes). `Sea.havocsFrom_of_footprints` gives it when the body reads
+only keys `Kb`, the havoc only keys `Kh`, the two are disjoint, and the
+havoc can produce every state with the invariant under every
+interpretation. Restricting to the invariant's
 states is what makes memory states possible: `sea.mem.nondet` makes only
 memories of plain bytes that no tracked update wrote, and the invariant
 can say that the loop's memories are of that kind (`Clean` in
@@ -218,36 +220,40 @@ end Keys
 /-! ## Oracles that agree off a set of keys -/
 
 theorem Oracle.ext' {o o' : Oracle} (h1 : o.scalarAt = o'.scalarAt) (h2 : o.cellAt = o'.cellAt)
-    (h3 : o.wcellAt = o'.wcellAt) : o = o' := by
+    (h3 : o.wcellAt = o'.wcellAt) (h4 : o.fp = o'.fp) : o = o' := by
   cases o; cases o'; simp_all
 
-/-- `o'` agrees with `o` on every key outside `D`. -/
+/-- `o'` agrees with `o` on every key outside `D`, and has the same
+interpretation of the `sea.fp` ops (which is not a key: no key set
+changes it). -/
 def Oracle.AgreeOff (D : Keys) (o' o : Oracle) : Prop :=
+  o'.fp = o.fp ∧
   ∀ c s, ¬ D c s → o'.scalarAt c s = o.scalarAt c s ∧ o'.cellAt c s = o.cellAt c s ∧
     o'.wcellAt c s = o.wcellAt c s
 
 theorem Oracle.AgreeOff.refl (D : Keys) (o : Oracle) : o.AgreeOff D o :=
-  fun _ _ _ => ⟨rfl, rfl, rfl⟩
+  ⟨rfl, fun _ _ _ => ⟨rfl, rfl, rfl⟩⟩
 
 theorem Oracle.AgreeOff.mono {D D' : Keys} {o' o : Oracle} (h : o'.AgreeOff D o)
     (hD : ∀ c s, D c s → D' c s) : o'.AgreeOff D' o :=
-  fun c s hc => h c s fun hd => hc (hD c s hd)
+  ⟨h.1, fun c s hc => h.2 c s fun hd => hc (hD c s hd)⟩
 
 theorem Oracle.AgreeOff.eq_of_none {o' o : Oracle} (h : o'.AgreeOff Keys.none o) : o' = o :=
-  Oracle.ext' (funext fun c => funext fun s => (h c s id).1)
-    (funext fun c => funext fun s => (h c s id).2.1)
-    (funext fun c => funext fun s => (h c s id).2.2)
+  Oracle.ext' (funext fun c => funext fun s => (h.2 c s id).1)
+    (funext fun c => funext fun s => (h.2 c s id).2.1)
+    (funext fun c => funext fun s => (h.2 c s id).2.2) h.1
 
 theorem Oracle.AgreeOff.shift {D E : Keys} {o' o : Oracle} (h : o'.AgreeOff D o) (d : Ctx)
     (hD : ∀ c s, D (d ++ c) s → E c s) : (o'.shift d).AgreeOff E (o.shift d) :=
-  fun c s hc => h (d ++ c) s fun hd => hc (hD c s hd)
+  ⟨h.1, fun c s hc => h.2 (d ++ c) s fun hd => hc (hD c s hd)⟩
 
-/-- `v` on the keys of `D`, `o` elsewhere. -/
+/-- `v` on the keys of `D`, `o` elsewhere, with `o`'s interpretation of the
+`sea.fp` ops. -/
 noncomputable def Oracle.override (D : Keys) (v o : Oracle) : Oracle :=
   open Classical in
   ⟨fun c s => if D c s then v.scalarAt c s else o.scalarAt c s,
    fun c s => if D c s then v.cellAt c s else o.cellAt c s,
-   fun c s => if D c s then v.wcellAt c s else o.wcellAt c s⟩
+   fun c s => if D c s then v.wcellAt c s else o.wcellAt c s, o.fp⟩
 
 theorem Oracle.override_of_mem {D : Keys} {c : Ctx} {s : Nat} (h : D c s) (v o : Oracle) :
     (Oracle.override D v o).scalarAt c s = v.scalarAt c s ∧
@@ -262,24 +268,27 @@ theorem Oracle.override_of_not_mem {D : Keys} {c : Ctx} {s : Nat} (h : ¬ D c s)
   simp [Oracle.override, h]
 
 /-- `v` under the context `d`, `o` elsewhere: key `(d ++ c, site)` is key
-`(c, site)` of `v`. -/
+`(c, site)` of `v`. The interpretation of the `sea.fp` ops is `v`'s, so
+that the view under `d` is `v` (`Oracle.shift_graftAt`). -/
 def Oracle.graftAt (o : Oracle) (d : Ctx) (v : Oracle) : Oracle :=
   ⟨fun c => if d.isPrefixOf c then v.scalarAt (c.drop d.length) else o.scalarAt c,
    fun c => if d.isPrefixOf c then v.cellAt (c.drop d.length) else o.cellAt c,
-   fun c => if d.isPrefixOf c then v.wcellAt (c.drop d.length) else o.wcellAt c⟩
+   fun c => if d.isPrefixOf c then v.wcellAt (c.drop d.length) else o.wcellAt c, v.fp⟩
 
 @[simp] theorem Oracle.shift_graftAt (d : Ctx) (v o : Oracle) : (o.graftAt d v).shift d = v := by
-  apply Oracle.ext' <;> funext c <;>
-    simp [Oracle.graftAt, Oracle.shift, List.isPrefixOf_iff_prefix]
+  apply Oracle.ext'
+  rotate_right
+  · rfl
+  all_goals funext c; simp [Oracle.graftAt, Oracle.shift, List.isPrefixOf_iff_prefix]
 
 /-- Grafting a view that agrees with `o` under `d` off `D` changes only
 the keys of `D` under `d`. -/
 theorem Oracle.agreeOff_graftAt {D : Keys} {d : Ctx} {v o : Oracle} (h : v.AgreeOff D (o.shift d)) :
     (o.graftAt d v).AgreeOff (D.under d) o := by
-  intro c s hc
+  refine ⟨h.1, fun c s hc => ?_⟩
   by_cases hp : d.isPrefixOf c
   · obtain ⟨c', rfl⟩ := (List.isPrefixOf_iff_prefix.mp hp)
-    have := h c' s fun hd => hc ⟨c', rfl, hd⟩
+    have := h.2 c' s fun hd => hc ⟨c', rfl, hd⟩
     simpa [Oracle.graftAt, Oracle.shift, List.isPrefixOf_iff_prefix] using this
   · have hp' : ¬ d <+: c := by rwa [List.isPrefixOf_iff_prefix] at hp
     simp [Oracle.graftAt, hp']
@@ -290,6 +299,7 @@ def Oracle.setScalar (o : Oracle) (site w : Nat) (val : BitVec w) : Oracle where
   scalarAt c s w' := if h : c = [] ∧ s = site ∧ w' = w then h.2.2 ▸ val else o.scalarAt c s w'
   cellAt := o.cellAt
   wcellAt := o.wcellAt
+  fp := o.fp
 
 @[simp] theorem Oracle.scalar_setScalar (o : Oracle) (site w : Nat) (val : BitVec w) :
     (o.setScalar site w val).scalar site w = val := by
@@ -376,13 +386,13 @@ theorem Ignores.assume (c : Bool) (D : Keys) : Ignores D (Sea.assume c) :=
 theorem Ignores.nondet {D : Keys} (w site : Nat) (h : ¬ D [] site) :
     Ignores D (Sea.nondet w site) := by
   intro o' o t ha
-  simp only [run'_nondet, Oracle.scalar, (ha [] site h).1]
+  simp only [run'_nondet, Oracle.scalar, (ha.2 [] site h).1]
 
 theorem Ignores.memNondet {D : Keys} (site : Nat) (h : ¬ D [] site) :
     Ignores D (Sea.memNondet site) := by
   intro o' o t ha
   show Except.ok (({ byte := o'.cellAt [] site } : Mem), t) = .ok ({ byte := o.cellAt [] site }, t)
-  rw [(ha [] site h).2.1]
+  rw [(ha.2 [] site h).2.1]
 
 theorem Ignores.bind {D : Keys} {x : Sea α} {f : α → Sea β} (hx : Ignores D x)
     (hf : ∀ a, Ignores D (f a)) : Ignores D (x >>= f) := by
@@ -428,9 +438,10 @@ theorem Refines.trans {D₁ D₂ : Keys} {p q r : Sea α} (h₁ : Refines D₁ p
   intro o t res hp hr
   obtain ⟨o₁, ha₁, hc₁⟩ := h₁ o t res hp hr
   have agree : ∀ {o₂ : Oracle}, o₂.AgreeOff D₂ o₁ → o₂.AgreeOff (D₁.union D₂) o := by
-    intro o₂ ha₂ c s hc
-    have a := ha₂ c s (fun h => hc (Or.inr h))
-    have b := ha₁ c s (fun h => hc (Or.inl h))
+    intro o₂ ha₂
+    refine ⟨ha₂.1.trans ha₁.1, fun c s hc => ?_⟩
+    have a := ha₂.2 c s (fun h => hc (Or.inr h))
+    have b := ha₁.2 c s (fun h => hc (Or.inl h))
     exact ⟨a.1.trans b.1, a.2.1.trans b.2.1, a.2.2.trans b.2.2⟩
   rcases hc₁ with hc₁ | ⟨e, hc₁, he⟩
   · obtain ⟨o₂, ha₂, hc₂⟩ := h₂ o₁ t res hc₁ hr
@@ -477,26 +488,25 @@ theorem Refines.bind {D₁ D₂ : Keys} {p q : Sea α} {f g : α → Sea β}
     rcases hc₁ with hc₁ | ⟨e', hc₁, hne⟩
     · obtain ⟨o₂, ha₂, hc₂⟩ := hfg a o t₁ r h hr
       refine ⟨Oracle.override D₁ o₁ o₂, ?_, ?_⟩
-      · intro c s hc
+      · refine ⟨ha₂.1, fun c s hc => ?_⟩
         have h1 : ¬ D₁ c s := fun h => hc (Or.inl h)
         have h2 : ¬ D₂ c s := fun h => hc (Or.inr h)
         rw [(Oracle.override_of_not_mem h1 _ _).1, (Oracle.override_of_not_mem h1 _ _).2.1,
             (Oracle.override_of_not_mem h1 _ _).2.2]
-        exact ha₂ c s h2
+        exact ha₂.2 c s h2
       · have e₁ : q.run' (Oracle.override D₁ o₁ o₂) t = q.run' o₁ t := by
           apply hq
-          intro c s hc
+          refine ⟨ha₂.1.trans ha₁.1.symm, fun c s hc => ?_⟩
           by_cases h1 : D₁ c s
           · exact Oracle.override_of_mem h1 _ _
           · rw [(Oracle.override_of_not_mem h1 _ _).1, (Oracle.override_of_not_mem h1 _ _).2.1,
                 (Oracle.override_of_not_mem h1 _ _).2.2,
-              (ha₂ c s hc).1, (ha₂ c s hc).2.1, (ha₂ c s hc).2.2, (ha₁ c s h1).1,
-              (ha₁ c s h1).2.1, (ha₁ c s h1).2.2]
+              (ha₂.2 c s hc).1, (ha₂.2 c s hc).2.1, (ha₂.2 c s hc).2.2, (ha₁.2 c s h1).1,
+              (ha₁.2 c s h1).2.1, (ha₁.2 c s h1).2.2]
             exact ⟨rfl, rfl, rfl⟩
         have e₂ : (g a).run' (Oracle.override D₁ o₁ o₂) t₁ = (g a).run' o₂ t₁ := by
           apply hg a
-          intro c s hc
-          exact Oracle.override_of_not_mem hc _ _
+          exact ⟨rfl, fun c s hc => Oracle.override_of_not_mem hc _ _⟩
         rw [run'_bind, e₁, hc₁]
         simp only
         rw [e₂]
@@ -931,10 +941,11 @@ def summary (x : X) (s0 : S) : Sea E := do
 keys `K` of a view and keeping what the body sees of another view `w`: for
 all views `w` and `base` and every state `s` with the invariant there is a
 view `v` that agrees with `base` off `K`, on which `havoc` returns `s`
-(and keeps the table), and on which the body runs as on `w`.
-`havocsFrom_of_footprints` gives it from footprints. -/
+(and keeps the table), and on which the body runs as on `w`, when `w`
+and `base` interpret the `sea.fp` ops alike (as two views of one
+oracle do). `havocsFrom_of_footprints` gives it from footprints. -/
 def HavocsFrom (K : Keys) : Prop :=
-  ∀ x (w base : Oracle) t s, inv x s → ∃ v, v.AgreeOff K base ∧
+  ∀ x (w base : Oracle) t s, w.fp = base.fp → inv x s → ∃ v, v.AgreeOff K base ∧
     (havoc x).run' v t = .ok (s, t) ∧ ∀ s₁ t₁, (body x s₁).run' v t₁ = (body x s₁).run' w t₁
 
 /-- `Sea.HavocsFrom` with the exit havoc: the view `v` also makes the exit
@@ -942,7 +953,7 @@ havoc reproduce the exit the body takes on `w` from `s`, when that exit
 has a postcondition and it holds of it (with the initial state `s0`).
 `havocsFromPost_of_footprints` gives it from footprints. -/
 def HavocsFromPost (K : Keys) : Prop :=
-  ∀ x s0 (w base : Oracle) t s, inv x s → ∃ v, v.AgreeOff K base ∧
+  ∀ x s0 (w base : Oracle) t s, w.fp = base.fp → inv x s → ∃ v, v.AgreeOff K base ∧
     (havoc x).run' v t = .ok (s, t) ∧
     (∀ s₁ t₁, (body x s₁).run' v t₁ = (body x s₁).run' w t₁) ∧
     ∀ e t', (body x s).run' w t = .ok (.exit e, t') → hasPost e = true → post x s0 e →
@@ -965,8 +976,8 @@ omit [∀ x s, Decidable (inv x s)] [∀ x s0 e, Decidable (post x s0 e)] in
 /-- With no exit postcondition, the exit havoc is never asked for. -/
 theorem HavocsFrom.toPost {K : Keys} (h : HavocsFrom inv havoc body K) :
     HavocsFromPost inv havoc (fun _ => false) post exitHavoc body K := by
-  intro x _ w base t s hs
-  obtain ⟨v, ha, hh, hb⟩ := h x w base t s hs
+  intro x _ w base t s hfp hs
+  obtain ⟨v, ha, hh, hb⟩ := h x w base t s hfp hs
   exact ⟨v, ha, hh, hb, fun _ _ _ hp => nomatch hp⟩
 
 theorem run'_summaryIterPost_of_havoc {x : X} {s0 : S} {v : Oracle} {t : ObjTable} {s : S}
@@ -1009,37 +1020,38 @@ omit [∀ x s, Decidable (inv x s)] [∀ x s0 e, Decidable (post x s0 e)] in
 /-- The havoc hypothesis from footprints, with the exit havoc: the body
 reads only `Kb`, the havoc only `Kh`, the exit havoc only `Ke`, the three
 are pairwise disjoint, the havoc reaches every state with the invariant
-on some view, and the exit havoc reaches every exit whose postcondition
-holds. -/
+on some view with any given interpretation of the `sea.fp` ops, and the
+exit havoc reaches every exit whose postcondition holds, likewise. -/
 theorem havocsFromPost_of_footprints {Kb Kh Ke : Keys} (hb : ∀ x s, DependsOn Kb (body x s))
     (hh : ∀ x, DependsOn Kh (havoc x)) (he : ∀ x e, DependsOn Ke (exitHavoc x e))
     (hbh : ∀ c s, Kb c s → Kh c s → False) (hbe : ∀ c s, Kb c s → Ke c s → False)
     (hhe : ∀ c s, Kh c s → Ke c s → False)
-    (hsurj : ∀ x s t, inv x s → ∃ v, (havoc x).run' v t = .ok (s, t))
-    (hsurjE : ∀ x s0 e t, hasPost e = true → post x s0 e →
-      ∃ v, (exitHavoc x e).run' v t = .ok (e, t)) :
+    (hsurj : ∀ x s t (I : FPInterp), inv x s → ∃ v : Oracle, v.fp = I ∧
+      (havoc x).run' v t = .ok (s, t))
+    (hsurjE : ∀ x s0 e t (I : FPInterp), hasPost e = true → post x s0 e →
+      ∃ v : Oracle, v.fp = I ∧ (exitHavoc x e).run' v t = .ok (e, t)) :
     HavocsFromPost inv havoc hasPost post exitHavoc body ((Kb.union Kh).union Ke) := by
-  intro x s0 w base t s hs
-  obtain ⟨vh, hvh⟩ := hsurj x s t hs
+  intro x s0 w base t s hfp hs
+  obtain ⟨vh, hvhf, hvh⟩ := hsurj x s t base.fp hs
   -- The view of the exit havoc: `w`'s exit, if it has a postcondition that holds.
-  have hve : ∃ ve : Oracle, ∀ e t', (body x s).run' w t = .ok (.exit e, t') →
+  have hve : ∃ ve : Oracle, ve.fp = base.fp ∧ ∀ e t', (body x s).run' w t = .ok (.exit e, t') →
       hasPost e = true → post x s0 e → (exitHavoc x e).run' ve t' = .ok (e, t') := by
     cases hw : (body x s).run' w t with
-    | error _ => exact ⟨w, fun _ _ h => nomatch h⟩
+    | error _ => exact ⟨base, rfl, fun _ _ h => nomatch h⟩
     | ok p =>
       obtain ⟨a, t'⟩ := p
       cases a with
-      | next _ => exact ⟨w, fun _ _ h => nomatch h⟩
+      | next _ => exact ⟨base, rfl, fun _ _ h => nomatch h⟩
       | exit e =>
         by_cases hp : hasPost e = true ∧ post x s0 e
-        · obtain ⟨ve, hve⟩ := hsurjE x s0 e t' hp.1 hp.2
-          refine ⟨ve, fun e₁ t₁ h => ?_⟩
+        · obtain ⟨ve, hvef, hve⟩ := hsurjE x s0 e t' base.fp hp.1 hp.2
+          refine ⟨ve, hvef, fun e₁ t₁ h => ?_⟩
           cases h
           exact fun _ _ => hve
-        · exact ⟨w, fun e₁ t₁ h h1 h2 => by cases h; exact absurd ⟨h1, h2⟩ hp⟩
-  obtain ⟨ve, hve⟩ := hve
+        · exact ⟨base, rfl, fun e₁ t₁ h h1 h2 => by cases h; exact absurd ⟨h1, h2⟩ hp⟩
+  obtain ⟨ve, hvef, hve⟩ := hve
   refine ⟨Oracle.override Ke ve (Oracle.override Kh vh (Oracle.override Kb w base)), ?_, ?_, ?_, ?_⟩
-  · intro c st hc
+  · refine ⟨rfl, fun c st hc => ?_⟩
     have h1 : ¬ Kb c st := fun h => hc (Or.inl (Or.inl h))
     have h2 : ¬ Kh c st := fun h => hc (Or.inl (Or.inr h))
     have h3 : ¬ Ke c st := fun h => hc (Or.inr h)
@@ -1050,7 +1062,7 @@ theorem havocsFromPost_of_footprints {Kb Kh Ke : Keys} (hb : ∀ x s, DependsOn 
     exact Oracle.override_of_not_mem h1 _ _
   · rw [← hvh]
     apply hh x
-    intro c st hc
+    refine ⟨hvhf.symm, fun c st hc => ?_⟩
     have hk := Classical.not_not.mp hc
     have h3 : ¬ Ke c st := fun h => hhe c st hk h
     rw [(Oracle.override_of_not_mem h3 _ _).1, (Oracle.override_of_not_mem h3 _ _).2.1,
@@ -1058,7 +1070,7 @@ theorem havocsFromPost_of_footprints {Kb Kh Ke : Keys} (hb : ∀ x s, DependsOn 
     exact Oracle.override_of_mem hk _ _
   · intro s₁ t₁
     apply hb x s₁
-    intro c st hc
+    refine ⟨hfp.symm, fun c st hc => ?_⟩
     have hk := Classical.not_not.mp hc
     have h2 : ¬ Kh c st := fun h => hbh c st hk h
     have h3 : ¬ Ke c st := fun h => hbe c st hk h
@@ -1070,21 +1082,22 @@ theorem havocsFromPost_of_footprints {Kb Kh Ke : Keys} (hb : ∀ x s, DependsOn 
   · intro e t' hw hp hq
     rw [← hve e t' hw hp hq]
     apply he x e
-    intro c st hc
-    exact Oracle.override_of_mem (Classical.not_not.mp hc) _ _
+    exact ⟨hvef.symm, fun c st hc => Oracle.override_of_mem (Classical.not_not.mp hc) _ _⟩
 
 omit [∀ x s, Decidable (inv x s)] in
 /-- The havoc hypothesis from footprints: the body reads only `Kb`, the
 havoc only `Kh`, the two are disjoint, and the havoc reaches every state
-with the invariant on some view. -/
+with the invariant on some view with any given interpretation of the
+`sea.fp` ops. -/
 theorem havocsFrom_of_footprints {Kb Kh : Keys} (hb : ∀ x s, DependsOn Kb (body x s))
     (hh : ∀ x, DependsOn Kh (havoc x)) (hdisj : ∀ c s, Kb c s → Kh c s → False)
-    (hsurj : ∀ x s t, inv x s → ∃ v, (havoc x).run' v t = .ok (s, t)) :
+    (hsurj : ∀ x s t (I : FPInterp), inv x s → ∃ v : Oracle, v.fp = I ∧
+      (havoc x).run' v t = .ok (s, t)) :
     HavocsFrom inv havoc body (Kb.union Kh) := by
-  intro x w base t s hs
-  obtain ⟨vh, hvh⟩ := hsurj x s t hs
+  intro x w base t s hfp hs
+  obtain ⟨vh, hvhf, hvh⟩ := hsurj x s t base.fp hs
   refine ⟨Oracle.override Kh vh (Oracle.override Kb w base), ?_, ?_, ?_⟩
-  · intro c st hc
+  · refine ⟨rfl, fun c st hc => ?_⟩
     have h1 : ¬ Kb c st := fun h => hc (Or.inl h)
     have h2 : ¬ Kh c st := fun h => hc (Or.inr h)
     rw [(Oracle.override_of_not_mem h2 _ _).1, (Oracle.override_of_not_mem h2 _ _).2.1,
@@ -1092,11 +1105,10 @@ theorem havocsFrom_of_footprints {Kb Kh : Keys} (hb : ∀ x s, DependsOn Kb (bod
     exact Oracle.override_of_not_mem h1 _ _
   · rw [← hvh]
     apply hh x
-    intro c st hc
-    exact Oracle.override_of_mem (Classical.not_not.mp hc) _ _
+    exact ⟨hvhf.symm, fun c st hc => Oracle.override_of_mem (Classical.not_not.mp hc) _ _⟩
   · intro s₁ t₁
     apply hb x s₁
-    intro c st hc
+    refine ⟨hfp.symm, fun c st hc => ?_⟩
     have hk := Classical.not_not.mp hc
     have h2 : ¬ Kh c st := fun h => hdisj c st hk h
     rw [(Oracle.override_of_not_mem h2 _ _).1, (Oracle.override_of_not_mem h2 _ _).2.1,
@@ -1122,7 +1134,7 @@ theorem summaryIterPost_covers {K : Keys} (hkeep : ∀ x s, KeepsTable (body x s
   | zero => intro n s t r _ h hr; exact absurd h.symm hr
   | succ fuel ih =>
     intro n s t r hs h hr
-    obtain ⟨v, hag, hv, hb, he⟩ := hhav x s0 (o.shift [.iter n]) (o.shift [.summary]) t s hs
+    obtain ⟨v, hag, hv, hb, he⟩ := hhav x s0 (o.shift [.iter n]) (o.shift [.summary]) t s rfl hs
     rw [run'_loopFrom_succ] at h
     have hit := run'_summaryIterPost_of_havoc (siteStep := siteStep) (siteExit := siteExit)
       (body := body) (hasPost := hasPost)

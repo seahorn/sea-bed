@@ -107,19 +107,19 @@ theorem body_keepsTable (bs : Nat) (n i : BitVec 64) : KeepsTable (body bs n i) 
 
 theorem body_dependsOn (bs : Nat) (n i : BitVec 64) : DependsOn (Keys.site bs) (body bs n i) := by
   intro o' o t ha
-  have := (ha [] bs fun h => h ⟨rfl, rfl⟩).1
+  have := (ha.2 [] bs fun h => h ⟨rfl, rfl⟩).1
   rw [body_run'_eq, body_run'_eq, Oracle.scalar, Oracle.scalar, this]
 
 theorem havoc_dependsOn (hs : Nat) (n : BitVec 64) : DependsOn (Keys.site hs) (havoc hs n) := by
   intro o' o t ha
-  have := (ha [] hs fun h => h ⟨rfl, rfl⟩).1
+  have := (ha.2 [] hs fun h => h ⟨rfl, rfl⟩).1
   simp only [havoc, run'_nondet, Oracle.scalar, this]
 
 theorem havocs (bs hs : Nat) (h : bs ≠ hs) :
     HavocsFrom inv (havoc hs) (body bs) (keys bs hs) :=
   havocsFrom_of_footprints (fun n i => body_dependsOn bs n i) (fun n => havoc_dependsOn hs n)
     (fun _ _ h1 h2 => h (h1.2.symm.trans h2.2))
-    (fun _ s _ _ => ⟨Oracle.zero.setScalar hs 64 s, by simp [havoc]⟩)
+    (fun _ s _ I _ => ⟨({ Oracle.zero with fp := I }).setScalar hs 64 s, rfl, by simp [havoc]⟩)
 
 theorem summary_dependsOn' (bs hs : Nat) (site : Nat) (n : BitVec 64) :
     DependsOn ((keys bs hs).under [.summary]) (summary inv site (havoc hs) (body bs) n 0) :=
@@ -232,8 +232,9 @@ theorem havocsPost (bs hs es : Nat) (h1 : bs ≠ hs) (h2 : bs ≠ es) (h3 : hs �
     (fun n => havoc_dependsOn hs n) (fun n i => exitHavoc_dependsOn es n i)
     (fun _ _ a b => h1 (a.2.symm.trans b.2)) (fun _ _ a b => h2 (a.2.symm.trans b.2))
     (fun _ _ a b => h3 (a.2.symm.trans b.2))
-    (fun _ s _ _ => ⟨Oracle.zero.setScalar hs 64 s, by simp [havoc]⟩)
-    (fun _ _ e _ _ _ => ⟨Oracle.zero.setScalar es 64 e, by simp [exitHavoc]⟩)
+    (fun _ s _ I _ => ⟨({ Oracle.zero with fp := I }).setScalar hs 64 s, rfl, by simp [havoc]⟩)
+    (fun _ _ e _ I _ _ => ⟨({ Oracle.zero with fp := I }).setScalar es 64 e, rfl,
+      by simp [exitHavoc]⟩)
 
 /-- What the summary with the postcondition can do, on every oracle:
 exit with `n`, or block. Its exit value is the fresh one, and only the

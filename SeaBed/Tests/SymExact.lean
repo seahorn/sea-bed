@@ -196,7 +196,8 @@ theorem concat_ne_unsafe : ¬ Sea.Safe ExactConcatNe.A.denote := by
   let o0 : Oracle :=
     { scalarAt := fun _ _ w => 0#w
       cellAt := fun _ _ _ _ => 0#8
-      wcellAt := fun _ _ w _ _ => 0#w }
+      wcellAt := fun _ _ w _ _ => 0#w
+      fp := .zero }
   obtain ⟨vc, hgen, heval⟩ := hvc o0 ObjTable.empty
   let σ0 := TState.zero concatNeKmap
   let σ1 := σ0.set 0 rfl (1#8)

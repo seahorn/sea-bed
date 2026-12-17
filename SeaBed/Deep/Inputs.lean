@@ -255,7 +255,9 @@ def Inputs.parse (text : String) : Except String Inputs := do
 /-- The oracle of a set of inputs, as sea-run's `--missing=zero`: the
 value of a key at the context read, else of the key without a context,
 else 0. A cell key gives the byte of a byte memory (`cellAt`) and the
-cell of a memory of wider cells (`wcellAt`) alike, at the width read. -/
+cell of a memory of wider cells (`wcellAt`) alike, at the width read.
+The `sea.fp` ops read `FPInterp.zero` (sea-bed-run refuses a program with
+one). -/
 def Oracle.ofInputs (i : Inputs) : Oracle where
   scalarAt c s w :=
     let v := (i.scalars.get? (s, some c)).orElse fun _ => i.scalars.get? (s, none)
@@ -267,6 +269,7 @@ def Oracle.ofInputs (i : Inputs) : Oracle where
   wcellAt c s w o x :=
     let v := (i.cells.get? (s, some c, o, x)).orElse fun _ => i.cells.get? (s, none, o, x)
     BitVec.ofInt w (v.getD 0)
+  fp := .zero
 
 /-- Run `x` on the input files listed in the environment variable
 `SEA_BED_INPUTS` (paths separated by newlines) and print one line per

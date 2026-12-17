@@ -133,7 +133,7 @@ theorem Oracle.scalar_setScalar_of_ne (o : Oracle) {site s : Nat} (w : Nat) (val
 /-- `o.setScalar site w v` differs from `o` only at the key of `site`. -/
 theorem Oracle.agreeOff_setScalar (o : Oracle) (site w : Nat) (val : BitVec w) :
     (o.setScalar site w val).AgreeOff (Keys.site site) o := by
-  intro c s hc
+  refine ⟨rfl, fun c s hc => ?_⟩
   refine ⟨?_, rfl, rfl⟩
   funext w'
   exact Oracle.setScalar_scalarAt o site w val c s w' fun h => hc ⟨h.1, h.2.1⟩
@@ -150,6 +150,7 @@ def Oracle.setScalars (o : Oracle) (w : Nat) (sites : Fin n → Nat) (vals : Fin
     else o.scalarAt c s w'
   cellAt := o.cellAt
   wcellAt := o.wcellAt
+  fp := o.fp
 
 theorem Oracle.scalar_setScalars (o : Oracle) (w : Nat) {sites : Fin n → Nat}
     (hinj : Function.Injective sites) (vals : Fin n → BitVec w) (k : Fin n) :
@@ -170,7 +171,7 @@ def Keys.sites (sites : Fin n → Nat) : Keys := fun c s => c = [] ∧ ∃ k, si
 
 theorem Oracle.agreeOff_setScalars (o : Oracle) (w : Nat) (sites : Fin n → Nat)
     (vals : Fin n → BitVec w) : (o.setScalars w sites vals).AgreeOff (Keys.sites sites) o := by
-  intro c s hc
+  refine ⟨rfl, fun c s hc => ?_⟩
   refine ⟨?_, rfl, rfl⟩
   funext w'
   simp only [Oracle.setScalars]
@@ -186,9 +187,9 @@ theorem Oracle.agreeOff_setScalars (o : Oracle) (w : Nat) (sites : Fin n → Nat
 /-- Oracles that agree off `D₁` and off `D₂` in a chain agree off the union. -/
 theorem Oracle.AgreeOff.trans_union {D₁ D₂ : Keys} {o₂ o₁ o : Oracle} (h₂ : o₂.AgreeOff D₂ o₁)
     (h₁ : o₁.AgreeOff D₁ o) : o₂.AgreeOff (D₁.union D₂) o := by
-  intro c s hc
-  have a := h₂ c s (fun h => hc (Or.inr h))
-  have b := h₁ c s (fun h => hc (Or.inl h))
+  refine ⟨h₂.1.trans h₁.1, fun c s hc => ?_⟩
+  have a := h₂.2 c s (fun h => hc (Or.inr h))
+  have b := h₁.2 c s (fun h => hc (Or.inl h))
   exact ⟨a.1.trans b.1, a.2.1.trans b.2.1, a.2.2.trans b.2.2⟩
 
 /-! ## Programs with witnesses -/

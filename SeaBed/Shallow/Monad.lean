@@ -3,6 +3,7 @@
 
 import Std.WP
 import Std.Tactic.Do
+import SeaBed.Shallow.Float
 
 /-!
 # The `Sea` monad: outcomes, the oracle, and the run state
@@ -240,6 +241,11 @@ a site and a context (`Ctx`); a loop-free program reads at the context
   shadow memory has offsets past 2^64 - 1. A site makes one memory, so
   a program reads one of `cellAt` and `wcellAt` for it, and an input
   file gives both from the same key (`Oracle.ofInputs`).
+* `fp` is the interpretation of the `sea.fp` ops (`SeaBed.Shallow.Float`).
+  It is not an input of sea-run's and has no key: no context shifts it
+  and no havoc changes it. It is in the oracle so that a property of a
+  program, which quantifies over all oracles, holds for every
+  interpretation of floating-point arithmetic.
 
 The ops read through `Oracle.scalar` and `Oracle.cell`, the view at `[]`.
 A loop body runs on the oracle shifted by its iteration's context
@@ -259,6 +265,8 @@ structure Oracle where
   /-- The `w`-bit cell of a `sea.mem.nondet [site]` or `sea.memhavoc
   [site]` memory of `w`-bit cells at a context, object and offset. -/
   wcellAt : Ctx → Nat → (w : Nat) → ObjId → Nat → BitVec w
+  /-- The interpretation of the `sea.fp` ops. -/
+  fp : FPInterp
 
 /-- The value of scalar site `site` at the current context (`[]` of this
 oracle's view). -/
@@ -272,15 +280,16 @@ def Oracle.wcell (o : Oracle) (site w : Nat) : ObjId → Nat → BitVec w := o.w
 
 /-- An oracle from its view at context `[]`: every context reads the same
 values, and every cell of a memory other than the byte data memory
-(`wcellAt`) is 0. Used by examples, where only `[]` is read. -/
+(`wcellAt`) is 0. The `sea.fp` ops read `FPInterp.zero`. Used by
+examples, where only `[]` is read. -/
 def Oracle.ofFlat (scalar : Nat → (w : Nat) → BitVec w)
     (cell : Nat → ObjId → BitVec 64 → BitVec 8) : Oracle :=
-  ⟨fun _ => scalar, fun _ => cell, fun _ _ w _ _ => 0#w⟩
+  ⟨fun _ => scalar, fun _ => cell, fun _ _ w _ _ => 0#w, .zero⟩
 
 /-- The oracle seen under context `d`: key `(c, site)` of the result is key
 `(d ++ c, site)` of `o`. -/
 def Oracle.shift (d : Ctx) (o : Oracle) : Oracle :=
-  ⟨fun c => o.scalarAt (d ++ c), fun c => o.cellAt (d ++ c), fun c => o.wcellAt (d ++ c)⟩
+  ⟨fun c => o.scalarAt (d ++ c), fun c => o.cellAt (d ++ c), fun c => o.wcellAt (d ++ c), o.fp⟩
 
 @[simp] theorem Oracle.shift_nil (o : Oracle) : o.shift [] = o := rfl
 
@@ -288,8 +297,10 @@ theorem Oracle.shift_shift (d e : Ctx) (o : Oracle) : (o.shift d).shift e = o.sh
   simp [Oracle.shift, List.append_assoc]
 
 /-- The all-zero oracle: every nondet value and every memory cell is 0, at
-every context, as sea-run's `missing=zero` option gives them. -/
-def Oracle.zero : Oracle := ⟨fun _ _ w => 0#w, fun _ _ _ _ => 0, fun _ _ w _ _ => 0#w⟩
+every context, as sea-run's `missing=zero` option gives them; the
+`sea.fp` ops read `FPInterp.zero`. -/
+def Oracle.zero : Oracle :=
+  ⟨fun _ _ w => 0#w, fun _ _ _ _ => 0, fun _ _ w _ _ => 0#w, .zero⟩
 
 /-! ## The monad -/
 
@@ -330,6 +341,14 @@ for the site. -/
 def nondet (w : Nat) (site : Nat) : Sea (BitVec w) :=
   fun o t => .ok (o.scalar site w, t)
 
+/-- A `sea.fp` op: the value `g` gives under the oracle's interpretation
+of the FP ops (`Oracle.fp`), for instance `Sea.fp (·.bin e .add rm .f32
+x y)` for `sea.fp.add`. The op is pure and total in sea-mlir; it reads
+the oracle because its meaning is a parameter of the semantics
+(`SeaBed.Shallow.Float`). -/
+def fp (g : FPInterp → α) : Sea α :=
+  fun o t => .ok (g o.fp, t)
+
 /-- `sea.assume` (O:130; I:2227-2233): continue if the condition holds,
 otherwise end the run as `blocked`. -/
 def assume (c : Bool) : Sea Unit :=
@@ -355,6 +374,10 @@ variable {epost : Outcome → Prop}
 
 @[spec] theorem Sea.nondet_spec (w site : Nat) {post : BitVec w → Oracle → ObjTable → Prop} :
     Triple (Sea.nondet w site) (fun o t => post (o.scalar site w) o t) post epost :=
+  ⟨fun _ _ h => h⟩
+
+@[spec] theorem Sea.fp_spec (g : FPInterp → α) {post : α → Oracle → ObjTable → Prop} :
+    Triple (Sea.fp g) (fun o t => post (g o.fp) o t) post epost :=
   ⟨fun _ _ h => h⟩
 
 @[spec] theorem Sea.assume_spec (c : Bool) {post : Unit → Oracle → ObjTable → Prop} :
