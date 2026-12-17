@@ -33,6 +33,12 @@ from the evaluator's (`Prog.run`) adds a line
 is `zero` or the input path. A last line
 `passive: runs <n> mismatches <m>` counts them.
 
+Floats are bits (`SeaBed.Shallow.Float`): a program that moves float
+values (`sea.const`, `sea.select`, `sea.bitcast`, block arguments, loads
+and stores through a bitcast) runs as any other. The `sea.fp` ops are
+uninterpreted, a parameter of the semantics, so a program with one is
+refused after the check, with a line per op (`run: unsupported`).
+
 With `--check` it only resolves and checks the program, and prints
 `run: ok blocks=<n>`. `bench/conform/run.py --engine deep` does not use
 it: one call without it parses, checks and runs, and its exit code
@@ -132,6 +138,13 @@ def main (args : List String) : IO UInt32 := do
   if checkOnly then
     IO.println s!"run: ok blocks={r.blocks}"
     return 0
+  let fps := p.fpOpNames
+  unless fps.isEmpty do
+    IO.println "run: unsupported"
+    for n in fps do
+      IO.println s!"  {n}: the sea.fp ops are uninterpreted in sea-bed (a parameter of the \
+        semantics, Oracle.fp); sea-bed-run runs programs that only move float bits"
+    return 2
   let out ← IO.getStdout
   let inputs := ((← IO.getEnv "SEA_BED_INPUTS").getD "").splitOn "\n"
     |>.filter (!·.trimAscii.isEmpty)

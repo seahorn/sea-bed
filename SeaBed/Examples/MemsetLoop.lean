@@ -169,19 +169,20 @@ def havocKeys : Keys := fun c s => c = [] ∧ (s = 1 ∨ s = 2)
 
 theorem havoc_dependsOn (p : Ptr) : DependsOn havocKeys (havoc p) := by
   intro o' o t ha
-  have h1 := (ha [] 1 fun h => h ⟨rfl, .inl rfl⟩).1
-  have h2 := (ha [] 2 fun h => h ⟨rfl, .inr rfl⟩).2
+  have h1 := (ha.2 [] 1 fun h => h ⟨rfl, .inl rfl⟩).1
+  have h2 := (ha.2 [] 2 fun h => h ⟨rfl, .inr rfl⟩).2
   simp only [havoc, run'_bind, run'_nondet, run'_memNondet, run'_pure, Oracle.scalar, Oracle.cell,
     h1, h2]
 
-/-- An oracle on which the havoc returns `(i, m)`, for a clean `m`. -/
-def havocOracle (i : BitVec 64) (m : Mem) : Oracle :=
-  (Oracle.ofFlat (fun _ w => 0#w) (fun _ => m.byte)).setScalar 1 64 i
+/-- An oracle on which the havoc returns `(i, m)`, for a clean `m`, with
+the interpretation `I` of the `sea.fp` ops. -/
+def havocOracle (i : BitVec 64) (m : Mem) (I : FPInterp) : Oracle :=
+  ({ Oracle.ofFlat (fun _ w => 0#w) (fun _ => m.byte) with fp := I }).setScalar 1 64 i
 
 theorem havocs : HavocsFrom inv havoc body (Keys.none.union havocKeys) :=
   havocsFrom_of_footprints (fun p s => body_dependsOn p s) (fun p => havoc_dependsOn p)
     (fun _ _ h _ => h)
-    (fun _ s t hs => ⟨havocOracle s.1 s.2, by
+    (fun _ s t I hs => ⟨havocOracle s.1 s.2 I, rfl, by
       simp only [havoc, run'_bind, run'_nondet, run'_memNondet, run'_pure, havocOracle,
         Oracle.scalar_setScalar]
       show Except.ok ((s.1, ({ byte := s.2.byte } : Mem)), t) = .ok (s, t)

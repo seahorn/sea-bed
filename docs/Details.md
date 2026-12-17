@@ -28,7 +28,15 @@ memory-safety violations are outcomes, not assumptions.
   `nondet`, `assume` and `check` (`sea.assert`) come with `@[spec]`
   triples for `vcgen`. `Sea.Safe p` is the safety triple, and
   `Sea.benign_of_safe` shows that a safe program never ends in anything but
-  a halt or `blocked`.
+  a halt or `blocked`. The oracle also holds `fp : FPInterp`, the
+  interpretation of the `sea.fp` ops (`Sea.fp` reads it; below).
+- `SeaBed/Shallow/Float.lean`: floats as bits. `FpFormat` (`f32`, `f16`,
+  `bf16`), the rounding modes, compare predicates and the FP environment
+  of `sea.fp_env`; `FpOp`, a `sea.fp` op with its static parameters; and
+  `FPInterp`, one function per op shape over the bits of the format.
+  `FPInterp.zero` (every value 0, every test false) is the placeholder
+  the executables use. `FpFormat.ofDecimal?` gives the bits of a decimal
+  literal, rounded to nearest, ties to even.
 - `SeaBed/Shallow/Holds.lean`: the program logic of runs. `Sea.Holds x Q
   Qe o t`: the run of `x` on oracle `o` from table `t` ends normally with
   `Q`, or in an outcome with `Qe`. Rules for `pure`, bind, consequence,
@@ -563,6 +571,75 @@ says nothing about the op that computes it (the programs of
 `SeaBed/Tests/DeepOps.lean` use every value for that reason). The Certificates section
 below gives that equation for large programs; how to prove the safety of
 the resulting term for the large benchmark programs is open.
+
+### Floats
+
+A value of type `f32`, `f16` or `bf16` is the bits of its encoding: the
+parser reads the type as a float (`Ty.float`) and erases it to the integer
+of its width (`Ty.bits`) for every value, recording the formats of an op
+in `Op.formats`; the `sea.fp` ops get theirs from there. A float
+`sea.const` is the bits of its literal, a decimal rounded to nearest with
+ties to even (MLIR's printer writes enough digits for the value to round
+back exactly) or a hex pattern of at most the format's width.
+`sea.bitcast` (`PureOp.bitcast w`) is the identity on a `BitVec w`, and
+the checker accepts it only between a float and the integer of the same
+width.
+
+The `sea.fp` ops are `EffOp.fp env op`: their value is
+`op.eval o.fp env args`, read from the oracle's interpretation. No
+theorem rests on a fact about floating point it does not state. What a
+theorem says about interpretations depends on its form:
+
+- A statement about every run, for each oracle (a triple, `Holds`, the
+  invariant theorems of the deep embedding), holds for every
+  interpretation, one at a time.
+- A relation between runs keeps the interpretation: `AgreeOff` requires
+  the two oracles to have the same one, so `Refines`, `Ignores` and
+  `HavocsFrom` relate runs under one interpretation, and
+  `Refines.safeUnder` carries safety under any set of interpretations
+  `A` (`Sea.SafeUnder A`).
+- `Sea.FailsAt` and `Sea.Safe` range over all interpretations at once:
+  `FailsAt p ↔ FailsAt q` can hold although `p` and `q` differ under
+  every single interpretation (a program with `sea.fp.add` and the same
+  with `sea.fp.mul`, `SeaBed/Tests/Float.lean`). A statement for one
+  interpretation, or under an assumed property of floating point, uses
+  `Sea.FailsAtUnder A` and `Sea.SafeUnder A`; the witness-merging
+  theorems have such forms (`failsAtUnder_merged_iff`,
+  `safeUnder_merged_iff`, `failsAtUnder_oneNondet_iff`,
+  `safeUnder_oneNondet_iff`).
+
+The ops are effect ops only because of that read; they change nothing.
+Making the interpretation a field of the oracle rather than a parameter
+of the semantics keeps the statements of the deep embedding and the term
+builders of the tactics as they were. What changed with it: `AgreeOff`
+also requires the two oracles to have the same interpretation (an
+iteration of a loop reads the interpretation it is run with); `HavocsFrom`
+and `HavocsFromPost` take the premise `w.fp = base.fp`, that the body's
+view `w` and the base view interpret the ops alike (two views of one
+oracle do), and the view they give has the base's interpretation through
+`AgreeOff`; and the surjectivity hypotheses of `havocsFrom_of_footprints`
+and `havocsFromPost_of_footprints` give a witness with a prescribed
+interpretation.
+
+A `sea.fp` op needs the `sea.fp_env` of the nearest module around it
+(`Program.fpEnv`; an inner module without one hides an outer one's, and
+the attribute on any other op is `fp.env-key`), which the checker
+decodes (`FpEnv.ofAttr`): sea-mlir's one environment (`nan =
+"canonical"`, `denormal = "ieee"`, `fp_to_int = "saturate"`) is accepted, another value is `fp.env-unsupported`, and an op without it is
+`fp.env-missing`. `saturating` of `sea.fp.to_si` and `to_ui` is decoded
+(`FpOp.toInt`); under that environment it changes no value.
+
+The tools that compute refuse the `sea.fp` ops, each with a message that
+names the op: `sea-bed-run` (after the check, `run: unsupported`, since
+its values would be those of `FPInterp.zero` and not sea-run's),
+`sea-bed-gen` (also `--passive`, which prints `sea.bitcast` as the
+identity), `sea_deep_file` and the certificates, loop summaries and
+`sea.box.set` bodies (whose ops must be pure; `sea.box.all` bodies take
+them).
+`sea-bed-run` runs programs that only move float bits, and
+`sea_deep_vcgen` steps `sea.bitcast` (`step_bitcast`).
+`SeaBed/Tests/Float.lean` tests all of it, and applies a loop theorem
+(`Prog.loop_exit_noPtr`) to a loop with `sea.fp` ops.
 
 ### Keyed, shadow and key-indexed memories
 
@@ -1175,7 +1252,8 @@ denotation, compiled, on the all-zero oracle and on the input files named
 by `$SEA_BED_INPUTS`, and prints what `lake env lean Prog.lean` prints for
 the generated file. `run.py --engine deep` uses it instead of generating
 and elaborating; the default engine is `gen`. `sea-bed-run --check`
-only resolves and checks the program.
+only resolves and checks the program. A program with a `sea.fp` op passes
+the check and is then refused (Floats, above).
 
 `sea-bed-gen --tail-closure` makes each def that ends in a branch (or in
 the call of its next part) build that call first, as a closure

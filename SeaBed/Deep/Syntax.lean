@@ -1,6 +1,8 @@
 -- SPDX-FileCopyrightText: 2026 The sea-bed Authors
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+import SeaBed.Shallow.Float
+
 /-!
 # The syntax of imported sea programs
 
@@ -14,6 +16,15 @@ is decided where it is used, by the generator (`SeaBed.Deep.Gen`).
 Values and blocks keep the names MLIR prints: a value `%12` is `"12"`, a
 block `^bb3` is `"bb3"`. The entry block of a region, which the generic
 form prints without a label when it has no arguments, is named `"bb0"`.
+
+Floats are bits. The parser reads the float types `f32`, `f16` and
+`bf16` as the integer types of their width (`i32`, `i16`), everywhere:
+operands, results, block arguments, struct fields. An op keeps the
+formats of its own types in `Op.formats`, so that an op whose meaning
+depends on the format (`sea.fp.*`, `sea.bitcast`) still tells `f16` from
+`bf16`. A float attribute (`1.5 : f32`, `0x7FC00001 : f32`) is read as
+the integer of its bits. The module's `sea.fp_env` attribute is kept with
+each of its programs (`Program.fpEnv`).
 -/
 
 namespace SeaBed.Deep
@@ -38,6 +49,10 @@ inductive Ty where
   | mem (index : Ty) (cell : Ty) (layout : String)
   /-- `!sea.struct<...>`: a register tuple of its fields. -/
   | struct (fields : Array Ty)
+  /-- A float type. The parser reads it, and then replaces it by the
+  integer type of its width (`Ty.bits`); it is not found in a parsed
+  program. -/
+  | float (f : FpFormat)
   /-- Any other type, as written. -/
   | other (text : String)
   deriving Repr, Inhabited, BEq
@@ -103,9 +118,14 @@ structure Op where
   operandTypes : Array Ty
   resultTypes : Array Ty
   loc : Nat × Nat := (0, 0)
+  /-- The float formats of `operandTypes` followed by `resultTypes`, in
+  order, `none` for a type that is not a float; empty when the op has no
+  float type. The types themselves are read as integers of the same
+  width. -/
+  formats : Array (Option FpFormat) := #[]
 end
 
-instance : Inhabited Op := ⟨⟨#[], "", #[], #[], #[], #[], #[], #[], #[], (0, 0)⟩⟩
+instance : Inhabited Op := ⟨⟨#[], "", #[], #[], #[], #[], #[], #[], #[], (0, 0), #[]⟩⟩
 instance : Inhabited Block := ⟨⟨"", #[], #[], #[]⟩⟩
 
 /-- The value of property or attribute `key`, properties first. -/
@@ -123,24 +143,46 @@ def Op.intAttr? (op : Op) (key : String) : Option Int :=
   | some (.int v _) => some v
   | _ => none
 
-/-- A program: the `sym_name` of a `sea.program` op and its body. -/
+/-- A program: the `sym_name` of a `sea.program` op and its body, and the
+`sea.fp_env` attribute of the nearest module around it, if it has one (as
+text; the checker reads it, `SeaBed.Deep.Check`). `misplacedFpEnv` names
+the ops other than a `builtin.module` that carry `sea.fp_env` and enclose
+or are in the program: sea-mlir reads the attribute on modules only, and
+the checker rejects them (`fp.env-key`). -/
 structure Program where
   name : String
   blocks : Array Block
+  fpEnv : Option Attr := none
+  misplacedFpEnv : List String := []
+
+/-- The ops in `op` (itself included) that carry `sea.fp_env` and are not
+a `builtin.module`. -/
+partial def Op.misplacedFpEnv (op : Op) : List String :=
+  (if op.name != "builtin.module" && (op.attr? "sea.fp_env").isSome then [op.name] else []) ++
+    op.regions.toList.flatMap fun r => r.toList.flatMap fun b => b.ops.toList.flatMap
+      Op.misplacedFpEnv
 
 /-- The `sea.program` ops of a module, in order. The module is the
 top-level op list (normally one `builtin.module`); programs nested in
-`builtin.module` are found too. -/
-partial def programsOf (ops : Array Op) : Array Program :=
+`builtin.module` are found too. A program gets the `sea.fp_env` of the
+nearest `builtin.module` around it, as in sea-mlir: an inner module
+without the attribute hides an outer one's. -/
+partial def programsOf (ops : Array Op) (fpEnv : Option Attr := none)
+    (misplaced : List String := []) : Array Program :=
   ops.foldl (init := #[]) fun acc op =>
     if op.name == "sea.program" then
       let name := match op.attr? "sym_name" with
         | some (.str s) => s
         | _ => ""
-      acc.push ⟨name, (op.regions[0]?).getD #[]⟩
+      acc.push { name, blocks := (op.regions[0]?).getD #[], fpEnv,
+                 misplacedFpEnv := misplaced ++ op.misplacedFpEnv }
     else
+      let env := if op.name == "builtin.module" then op.attr? "sea.fp_env" else fpEnv
+      let mis := if op.name != "builtin.module" && (op.attr? "sea.fp_env").isSome then
+          misplaced ++ [op.name]
+        else misplaced
       op.regions.foldl (init := acc) fun acc r =>
-        r.foldl (init := acc) fun acc b => acc ++ programsOf b.ops
+        r.foldl (init := acc) fun acc b => acc ++ programsOf b.ops env mis
 
 /-- The text of a type, as MLIR writes it. -/
 partial def Ty.toString : Ty → String
@@ -150,9 +192,23 @@ partial def Ty.toString : Ty → String
   | .mem i c l => s!"!sea.mem<{i.toString}, {c.toString}" ++
       (if l.isEmpty then "" else s!", {l}") ++ ">"
   | .struct fs => "!sea.struct<" ++ ", ".intercalate (fs.toList.map Ty.toString) ++ ">"
+  | .float f => f.name
   | .other t => t
 
 instance : ToString Ty := ⟨Ty.toString⟩
+
+/-- The type with every float type replaced by the integer type of its
+width: a float is its bits. -/
+partial def Ty.bits : Ty → Ty
+  | .float f => .int f.width
+  | .mem i c l => .mem i.bits c.bits l
+  | .struct fs => .struct (fs.map Ty.bits)
+  | t => t
+
+/-- The float format of a type, if it is a float type. -/
+def Ty.format? : Ty → Option FpFormat
+  | .float f => some f
+  | _ => none
 
 /-- The static form of a memory other than the data byte memory
 (`SeaBed.Shallow.KMem`): its index (`!sea.ptr<64>`, or `!sea.key<64>`

@@ -213,6 +213,7 @@ def EffOp.value (op : EffOp) (o : Oracle) (t : ObjTable) (args : List Val) : Val
     let a ← f.addr p
     let n ← n.getBv 64
     return (.kmem f.cell (KTotal.boxSet m a n lg (← b.fn f.cell caps)), t)
+  | .fp e op, args => do return (← op.eval o.fp e args, t)
   | _, _ => throw .stuck
 
 /-- The check of an op with an effect, on the table at the op: the
@@ -309,6 +310,9 @@ def EffOp.guard (op : EffOp) (t : ObjTable) (args : List Val) : Except Outcome U
     let n ← n.getBv 64
     let _ ← b.fn f.cell caps
     KGuard.boxSet t a n lg
+  -- the operands' kinds, which do not depend on the interpretation
+  -- (`FpOp.eval_ok_iff`)
+  | .fp e op, args => (op.eval .zero e args).map fun _ => ()
   | _, _ => throw .stuck
 
 /-- Close a case of `EffOp.eval_eq_guard` once its operands are decoded. -/
@@ -376,6 +380,22 @@ theorem EffOp.eval_eq_guard_fillOver (f : Option MemForm) (n : Nat) (args : List
       Except.map, Sea.fillOver]
     cases a.getKMem f.cell <;> cases f.addr b <;> rfl
 
+/-- A `sea.fp` op is its check, the kinds of its operands, followed by its
+value. -/
+theorem EffOp.eval_eq_guard_fp (e : FpEnv) (op : FpOp) (args : List Val) (o : Oracle)
+    (t : ObjTable) : (EffOp.fp e op).eval args o t =
+      ((EffOp.fp e op).guard t args).map fun _ => (EffOp.fp e op).value o t args := by
+  have hg : (EffOp.fp e op).guard t args = (op.eval .zero e args).map fun _ => () := by
+    unfold EffOp.guard
+    rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨d, _ | ⟨f, rest⟩⟩⟩⟩⟩ <;> rfl
+  have hv : (EffOp.fp e op).value o t args =
+      orPoison t (do return (← op.eval o.fp e args, t)) := by
+    unfold EffOp.value
+    rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨d, _ | ⟨f, rest⟩⟩⟩⟩⟩ <;> rfl
+  rw [EffOp.eval_fp, hg, hv, FpOp.eval_ok_iff op .zero o.fp e e args]
+  simp only [bind, Except.bind, pure, Except.pure, orPoison, Except.map]
+  cases op.eval o.fp e args <;> rfl
+
 /-- An op with an effect is its check followed by its value: where the
 check passes, the op computes the let's value and table; where it fails,
 the op fails with the check's outcome. -/
@@ -385,6 +405,7 @@ theorem EffOp.eval_eq_guard (op : EffOp) (args : List Val) (o : Oracle) (t : Obj
   case boxSet b tr => exact EffOp.eval_eq_guard_boxSet b tr args o t
   case kboxSet f lg b => exact EffOp.eval_eq_guard_kboxSet f lg b args o t
   case fillOver f n => exact EffOp.eval_eq_guard_fillOver f n args o t
+  case fp e op => exact EffOp.eval_eq_guard_fp e op args o t
   all_goals unfold EffOp.eval EffOp.denote EffOp.guard EffOp.value
   all_goals rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨d, _ | ⟨e, _ | ⟨f, rest⟩⟩⟩⟩⟩⟩
   all_goals

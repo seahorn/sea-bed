@@ -88,6 +88,8 @@ covers. It accepts a program only if every value has one of these types:
 
 * `iN` for any `N ≥ 1`; `i1` is a Lean `Bool`, and `iN` for `N ≠ 1` is
   `BitVec N`;
+* `f32`, `f16` and `bf16`, the bits of the float: `BitVec 32`,
+  `BitVec 16` and `BitVec 16` (below, "Floats");
 * `!sea.ptr<64>`, an abstract pointer;
 * `!sea.mem<!sea.ptr<64>, i8>`, an exact byte memory: one byte per cell,
   without a layout;
@@ -99,7 +101,7 @@ covers. It accepts a program only if every value has one of these types:
 
 A memory whose chain of versions starts at `sea.mem.const %v shadow` is a
 shadow memory, of either index (below, "Memory"). Every op is one of the
-following 72, besides the container `sea.program`:
+following 84, besides the container `sea.program`:
 
 :::table +header
 *
@@ -132,6 +134,9 @@ following 72, besides the container `sea.program`:
 *
   * Overflow tests
   * `sea.uaddo`, `sea.saddo`, `sea.usubo`, `sea.ssubo`, `sea.umulo`, `sea.smulo`
+*
+  * Floats
+  * `sea.bitcast`, and, uninterpreted, `sea.fp.add`, `sea.fp.sub`, `sea.fp.mul`, `sea.fp.fma`, `sea.fp.convert`, `sea.fp.from_si`, `sea.fp.from_ui`, `sea.fp.to_si`, `sea.fp.to_ui`, `sea.fp.cmp`, `sea.fp.class`
 *
   * Pointers
   * `sea.ptr.null`, `sea.ptr.add`, `sea.ptr.index`, `sea.ptr.base`, `sea.ptr.cmp`, `sea.ptr.dereferenceable`, `sea.ptr.nondet`, `sea.ptr.to_int`, `sea.ptr.from_int`
@@ -814,6 +819,93 @@ accepts a memory update without the `inplace` attribute, which only
 promises that the old memory is dead: the update makes a new memory from
 the old one either way, and a later read of the old memory reads it as it
 was. `sea-run` executes memory in place only and refuses such an update.
+
+## Floats
+
+sea-bed does not reason about floating-point values. A value of a float
+type is the bits of its IEEE encoding, a bit-vector of the format's width,
+and the format is erased when the program is read (the `sea.fp` ops keep
+it). Moves are moves of bits: a float `sea.const` is the bits of its
+literal (a decimal rounded to nearest, ties to even, as MLIR does, or a hex
+pattern, NaN payloads included), and `sea.nondet`, `sea.select`, block
+arguments and loop states carry the bits unchanged. `sea.bitcast` between a
+float and the integer of its width is the identity on bits; memory holds a
+float only through such a cast, as in `sea-mlir`.
+
+The `sea.fp` ops are not given a meaning. Their values are an
+*interpretation*,
+[`FPInterp`](source/SeaBed/Shallow/Float.lean.html#L182): one total
+function per op shape, indexed by the format, the rounding mode, the
+predicate or class mask, and the module's FP environment. The
+interpretation is a field of the oracle,
+[`Oracle.fp`](source/SeaBed/Shallow/Monad.lean.html#L259), and an op reads
+it as an input is read
+([`FpOp.eval`](source/SeaBed/Deep/Core.lean.html#L454)). sea-bed's
+theorems about runs quantify over every oracle, so each holds for every
+interpretation, IEEE's among them; none assumes a property of
+floating-point arithmetic, and there is no Lean `axiom` about it. A
+relation between two programs (refinement, and the agreement of oracles
+it is built on) keeps the interpretation: it relates their runs under the
+same one. Statements that only say that some oracle makes a program fail,
+or that none does (`Sea.FailsAt`, `Sea.Safe`), let the interpretation
+vary; their per-interpretation forms are `Sea.FailsAtUnder` and
+`Sea.SafeUnder`.
+
+A theorem that needs such a property states it as a hypothesis: a
+predicate on `o.fp`, for instance that a small integer converts to a float
+and back exactly. A later axiomatization is a set of such predicates,
+assumed where they are used, so that every theorem says which facts about
+floating point it rests on.
+
+The `sea.fp` ops are pure in `sea-mlir`; in sea-bed they are effect ops,
+like the inputs, because their value comes from the oracle. They need the
+module's `sea.fp_env`, and sea-bed supports the one environment
+`sea-mlir` does (`nan = "canonical"`, `denormal = "ieee"`,
+`fp_to_int = "saturate"`). A `sea.fp` op in a module without it is
+refused (`fp.env-missing`), as `sea-mlir`'s verifier refuses it:
+
+```lean
+def Dialect.fpText (env : String) : String :=
+  "\"builtin.module\"() ({
+  \"sea.program\"() <{sym_name = \"fp\"}> ({
+    %0 = \"sea.const\"() <{value = 1.500000e+00 : f32}> : () -> f32
+    %1 = \"sea.fp.add\"(%0, %0) <{roundingmode = 0 : i32}> : (f32, f32) -> f32
+    \"sea.halt\"() : () -> ()
+  }) : () -> ()
+})" ++ env ++ " : () -> ()
+"
+
+def Dialect.fpEnv : String :=
+  " {sea.fp_env = {denormal = \"ieee\", fp_to_int = \"saturate\"," ++
+  " nan = \"canonical\"}}"
+```
+```lean (name := fpProblems)
+#eval match parsePrograms (Dialect.fpText "") with
+  | .ok #[p] => (checkProgram p).problems
+  | _ => #[]
+```
+```leanOutput fpProblems
+#["sea.fp.add in a module without a valid sea.fp_env (fp.env-missing)"]
+```
+
+With the environment, the checker accepts the program, and the runner's
+scan finds its `sea.fp` op:
+
+```lean (name := fpOps)
+#eval match parsePrograms (Dialect.fpText Dialect.fpEnv) with
+  | .ok #[p] => (checkProgram p).prog.map Prog.fpOpNames
+  | _ => none
+```
+```leanOutput fpOps
+some ["sea.fp.add"]
+```
+
+`sea-bed-run` runs programs that only move float bits, and refuses one
+with a `sea.fp` op (`run: unsupported`): it would have to pick an
+interpretation, and its values would not be `sea-run`'s. The deep VC
+generator `sea_deep_vcgen` steps `sea.bitcast`, and `sea_deep_file`
+refuses a program with a `sea.fp` op, as do the certificates and
+`sea-bed-gen`.
 
 # Undefined behavior, flags and guards
 %%%

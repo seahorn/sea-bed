@@ -148,6 +148,10 @@ when `w = 1`, as the generator does where an `i1` meets a bit-vector op
   | .key k => .ok k
   | _ => .error .stuck
 
+/-- A `w`-bit result as a value: an `i1` is a `Bool` (bit 0). -/
+def ofBv (w : Nat) (x : BitVec w) : Val :=
+  if w = 1 then .bool (x.getLsbD 0) else .bv w x
+
 /-- An integer constant of width `w` as a value: `i1` is a `Bool`, and
 the literal is written as the generator writes it (`bvLit`). -/
 def ofInt (w : Nat) (v : Int) : Val :=
@@ -243,6 +247,9 @@ inductive PureOp where
   | boolCmp (ne : Bool)
   /-- `sea.select` on values of the given kind. -/
   | select (k : Kind)
+  /-- `sea.bitcast` between a float type and the integer type of the same
+  width `w`: a float is its bits, so the op is the identity. -/
+  | bitcast (w : Nat)
   /-- `sea.zext` and `sea.sext` from `src` bits to `w` bits. -/
   | zext (src w : Nat)
   | sext (src w : Nat)
@@ -331,6 +338,7 @@ def PureOp.eval (op : PureOp) (args : List Val) : Except Outcome Val :=
     let x ← a.getKey
     let y ← b.getKey
     return .key (if (← c.getBool) then x else y)
+  | .bitcast w, [a] => do return .bv w (← a.getBv w)
   | .zext src w, [a] => do return .bv w ((← a.getBv src).setWidth w)
   | .sext src w, [a] => do return .bv w ((← a.getBv src).signExtend w)
   | .truncBool src, [a] => do return .bool ((← a.getBv src).getLsbD 0)
@@ -436,6 +444,64 @@ def SetBody.fn (b : SetBody) (c : Nat) (caps : List Val) :
     | .ok v => v
     | .error _ => 0
 
+/-! ## The `sea.fp` ops -/
+
+/-- The value of a `sea.fp` op on its operands under the interpretation
+`I` and the environment `e` (`SeaBed.Shallow.Float`), or `stuck` for
+operands of the wrong kind or number (which a checked program never
+has). A float operand is the bit-vector of its format's width; an `i1`
+operand or result of a conversion is a `Bool`, as everywhere. -/
+def _root_.SeaBed.FpOp.eval (op : FpOp) (I : FPInterp) (e : FpEnv) (args : List Val) : Except Outcome Val :=
+  match op, args with
+  | .bin k rm f, [a, b] => do
+    return .bv f.width (I.bin e k rm f (← a.getBv f.width) (← b.getBv f.width))
+  | .fma rm f, [a, b, c] => do
+    return .bv f.width (I.fma e rm f (← a.getBv f.width) (← b.getBv f.width) (← c.getBv f.width))
+  | .convert rm src dst, [a] => do return .bv dst.width (I.convert e rm src dst (← a.getBv src.width))
+  | .fromInt sg rm w f, [a] => do return .bv f.width (I.fromInt e sg rm w f (← a.getBv w))
+  | .toInt sg rm f w _, [a] => do return Val.ofBv w (I.toInt e sg rm f w (← a.getBv f.width))
+  | .cmp p f, [a, b] => do return .bool (I.cmp e p f (← a.getBv f.width) (← b.getBv f.width))
+  | .classify m f, [a] => do return .bool (I.classify e m f (← a.getBv f.width))
+  | _, _ => throw .stuck
+
+/-- The kind of a `sea.fp` op's result. -/
+def _root_.SeaBed.FpOp.resultKind : FpOp → Kind
+  | .bin _ _ f | .fma _ f | .convert _ _ f | .fromInt _ _ _ f => .bv f.width
+  | .toInt _ _ _ w _ => if w = 1 then .bool else .bv w
+  | .cmp .. | .classify .. => .bool
+
+/-- Whether a `sea.fp` op's operands have the right kinds and number
+does not depend on the interpretation or the environment. -/
+theorem _root_.SeaBed.FpOp.eval_ok_iff (op : FpOp) (I I' : FPInterp) (e e' : FpEnv) (args : List Val) :
+    (op.eval I e args).map (fun _ => ()) = (op.eval I' e' args).map (fun _ => ()) := by
+  rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨d, rest⟩⟩⟩⟩ <;> cases op <;>
+    simp only [FpOp.eval, bind, Except.bind, pure, Except.pure] <;> (try rfl)
+  case cons.nil.convert _ src _ => cases a.getBv src.width <;> rfl
+  case cons.nil.fromInt _ _ w _ => cases a.getBv w <;> rfl
+  case cons.nil.toInt _ _ f _ _ => cases a.getBv f.width <;> rfl
+  case cons.nil.classify _ f => cases a.getBv f.width <;> rfl
+  case cons.cons.nil.bin _ _ f => cases a.getBv f.width <;> cases b.getBv f.width <;> rfl
+  case cons.cons.nil.cmp _ f => cases a.getBv f.width <;> cases b.getBv f.width <;> rfl
+  case cons.cons.cons.nil.fma _ f =>
+    cases a.getBv f.width <;> cases b.getBv f.width <;> cases c.getBv f.width <;> rfl
+
+/-- A `sea.fp` op makes a `Bool` or a bit-vector, never a pointer or a
+memory. -/
+theorem _root_.SeaBed.FpOp.eval_scalar {op : FpOp} {I : FPInterp} {e : FpEnv} {args : List Val}
+    {v : Val} (h : op.eval I e args = .ok v) : (∃ b, v = .bool b) ∨ (∃ w x, v = .bv w x) := by
+  rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨d, rest⟩⟩⟩⟩ <;> cases op <;>
+    simp only [FpOp.eval, bind, Except.bind, pure, Except.pure, throw, throwThe,
+      MonadExceptOf.throw, reduceCtorEq] at h
+  all_goals
+    repeat' split at h
+  all_goals
+    simp only [reduceCtorEq, Except.ok.injEq] at h
+  all_goals
+    subst h
+    try simp only [Val.ofBv]
+    try split
+  all_goals simp
+
 /-! ## Ops with an effect -/
 
 /-- An op that reads the oracle, reads or extends the object table, or
@@ -507,6 +573,11 @@ inductive EffOp where
   /-- `sea.box.set` of a memory of the form `f` of stride `2^a`
   (`Sea.kboxSet`); operands as `boxSet`. -/
   | kboxSet (f : MemForm) (a : Nat) (body : SetBody)
+  /-- A `sea.fp` op in the module's FP environment `e`. It is pure and
+  total in sea-mlir; its value is the oracle's interpretation of the op
+  (`Oracle.fp`, `Sea.fp`), which makes every theorem about runs hold for
+  every interpretation. -/
+  | fp (e : FpEnv) (op : FpOp)
   deriving Repr, BEq
 
 /-- Whether the op is a site with a context of its own (`nondetAt`, ...). -/
@@ -673,6 +744,10 @@ def EffOp.denote (op : EffOp) (args : List Val) (k : Val → Sea β) : Sea β :=
     let n ← liftE (n.getBv 64)
     let x ← Sea.kboxSet m a n lg (← liftE (b.fn f.cell caps))
     k (.kmem f.cell x)
+  | .fp e op, args => do
+    let r ← Sea.fp (op.eval · e args)
+    let x ← liftE r
+    k x
   | _, _ => throw .stuck
 
 /-- The op's computation of its result. -/
@@ -689,6 +764,19 @@ theorem EffOp.denote_eq_bind (op : EffOp) (args : List Val) (k : Val → Sea β)
     | (simp only [bind_assoc]; congr 1; funext; congr 1; funext; congr 1; funext
        split <;> simp only [bind_assoc, pure_bind, map_eq_pure_bind])
     | rfl
+
+/-- A `sea.fp` op's run: its value under the oracle's interpretation, the
+table unchanged. -/
+theorem EffOp.eval_fp (e : FpEnv) (op : FpOp) (args : List Val) (o : Oracle) (t : ObjTable) :
+    (EffOp.fp e op).eval args o t = (op.eval o.fp e args).map (·, t) := by
+  have h : (EffOp.fp e op).eval args =
+      (do let r ← Sea.fp (op.eval · e args); liftE r) := by
+    unfold EffOp.eval
+    rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨d, _ | ⟨f, rest⟩⟩⟩⟩⟩ <;>
+      simp only [EffOp.denote, bind_pure]
+  rw [h]
+  simp only [bind, ReaderT.bind, StateT.bind, Except.bind, liftE, Sea.fp, Except.map]
+  cases op.eval o.fp e args <;> rfl
 
 /-! ## Loop states
 
@@ -927,5 +1015,19 @@ structure Prog where
   slots : Nat
   blocks : Array CBlock
   deriving Repr, BEq
+
+/-- The names of the `sea.fp` ops of a program (its blocks and its box
+bodies), each once. Their values are the oracle's interpretation, which
+an executable run does not have (`FPInterp.zero` is a placeholder):
+`sea-bed-run` refuses a program with one. -/
+def Prog.fpOpNames (p : Prog) : List String :=
+  let ofInstrs (is : List Instr) : List String :=
+    is.filterMap fun
+      | .eff _ (.fp _ op) _ _ _ => some op.name
+      | _ => none
+  (p.blocks.toList.flatMap fun b =>
+    ofInstrs b.body ++ match b.term with
+      | .box _ _ bb _ _ => ofInstrs bb.ops
+      | _ => []).eraseDups
 
 end SeaBed.Deep

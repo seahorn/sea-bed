@@ -49,7 +49,7 @@ def joinText : String := "
 def joinProg : Program :=
   match parsePrograms joinText with
   | .ok #[p] => p
-  | _ => ⟨"", #[]⟩
+  | _ => { name := "", blocks := #[] }
 
 -- The parse: four blocks, the entry unlabelled, the join's argument.
 #guard joinProg.name == "join"

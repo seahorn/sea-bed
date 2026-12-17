@@ -208,6 +208,7 @@ where
     | .resetModified | .memConst => some .mem
     | .kmemConst f => some (.kmem f)
     | .shadowKey => some .key
+    | .bitcast w => some (.bv w)
 
   effDstKind : EffOp → Option Kind
     | .nondet w _ | .nondetAt _ w _ => some (.bv w)
@@ -225,6 +226,7 @@ where
     | .fillOver none _ => some .mem
     | .fillOver (some f) _ => some (.kmem f)
     | .assume | .check _ => none
+    | .fp _ op => some op.resultKind
 
   inferSlotKinds (p : Prog) : Std.HashMap Nat Kind := Id.run do
     let mut kinds : Std.HashMap Nat Kind := {}

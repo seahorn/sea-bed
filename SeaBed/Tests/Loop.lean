@@ -29,7 +29,7 @@ def ctxCode (c : Ctx) : Nat :=
 
 /-- Every scalar site reads the code of its context. -/
 def ctxOracle : Oracle :=
-  ⟨fun c _ w => BitVec.ofNat w (ctxCode c), fun _ _ _ _ => 0, fun _ _ w _ _ => 0#w⟩
+  ⟨fun c _ w => BitVec.ofNat w (ctxCode c), fun _ _ _ _ => 0, fun _ _ w _ _ => 0#w, .zero⟩
 
 /-- Read site 0 in each of `k` iterations and collect the values. -/
 def collect (k : Nat) (acc : List Nat) (i : Nat) : Sea (LoopStep (List Nat × Nat) (List Nat)) := do

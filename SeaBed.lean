@@ -1,6 +1,7 @@
 -- SPDX-FileCopyrightText: 2026 The sea-bed Authors
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+import SeaBed.Shallow.Float
 import SeaBed.Shallow.Monad
 import SeaBed.Shallow.Holds
 import SeaBed.Shallow.Memory
@@ -79,6 +80,7 @@ import SeaBed.Tests.SymDeep
 import SeaBed.Tests.SymDeepAdapter
 import SeaBed.Tests.SymRegressions
 import SeaBed.Tests.SymExact
+import SeaBed.Tests.Float
 
 /-! # SeaBed
 

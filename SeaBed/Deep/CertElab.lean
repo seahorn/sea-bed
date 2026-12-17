@@ -455,6 +455,7 @@ def pureStep2 (op : PureOp) (args : List Nat) :
     return (opE, mkApp2 (mkConst ``SeaBed.Ptr.add) sa.val sum, .ptr, lem, xs)
   | .memConst, _ | .kmemConst _, _ => throwError "sea_cert: not covered: sea.mem.const"
   | .shadowKey, _ => throwError "sea_cert: not covered: sea.shadow.key"
+  | .bitcast _, _ => throwError "sea_cert: not covered: sea.bitcast"
   | _, _ => throwError "sea_cert: not covered: {reprStr op} with {args.length} operands"
 
 /-- A pure op: its term, its value, the type of its value, and the
@@ -667,6 +668,7 @@ def effStep2 (dst : Option Nat) (op : EffOp) (args : List Nat) : B EffRes := do
     throwError "sea_cert: not covered: a keyed, shadow or key-indexed memory"
   | .memFill .., _ | .kmemFill .., _ | .fillOver .., _ => throwError "sea_cert: not covered: sea.mem.fill"
   | .boxSet .., _ | .kboxSet .., _ => throwError "sea_cert: not covered: sea.box.set"
+  | .fp _ fop, _ => throwError "sea_cert: not covered: {fop.name}"
   | _, _ => throwError "sea_cert: not covered: {reprStr op} with {args.length} operands"
 
 def effStep (dst : Option Nat) (op : EffOp) (args : List Nat) : B EffRes := do

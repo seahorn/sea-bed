@@ -840,7 +840,7 @@ private def pureOpArgAccepts (op : Expr) : List (Expr → MetaM Bool) :=
   else if op.isAppOfArity ``PureOp.trunc 2 || op.isAppOfArity ``PureOp.truncBool 1 ||
       op.isAppOfArity ``PureOp.extract 3 || op.isAppOfArity ``PureOp.extractBool 2 then
     [isValBvOf (op.getArg! 0)]
-  else if op.isAppOfArity ``PureOp.bswap 1 then
+  else if op.isAppOfArity ``PureOp.bswap 1 || op.isAppOfArity ``PureOp.bitcast 1 then
     [isValBvOf (op.getArg! 0)]
   else if op.isConstOf ``PureOp.ptrBase then
     [isValPtr]
@@ -939,6 +939,14 @@ private def stepPureInstr (mvarId : MVarId) (st : EnvState) (dstE op argsE tr lo
         let partialPf := mkAppN (mkConst ``step_truncBool)
           #[β, dstLit, sE, src, aLit, tr, loc, restIs, env, k, Q, o, t, x, haPf, hszPf, hltPf]
         return ← stepRule st mvarId partialPf (mkApp (mkConst ``Val.bool))
+      return none
+    if op.isAppOfArity ``PureOp.bitcast 1 then
+      let w := normRawNats (op.getArg! 0)
+      if va.isAppOfArity ``Val.bv 2 then
+        let x := va.getArg! 1
+        let partialPf := mkAppN (mkConst ``step_bitcast)
+          #[β, dstLit, sE, w, aLit, tr, loc, restIs, env, k, Q, o, t, x, haPf, hszPf, hltPf]
+        return ← stepRule st mvarId partialPf (fun v => mkApp2 (mkConst ``Val.bv) w v)
       return none
     if op.isAppOfArity ``PureOp.bswap 1 then
       let w := normRawNats (op.getArg! 0)

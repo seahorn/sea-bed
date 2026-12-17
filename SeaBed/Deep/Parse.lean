@@ -243,7 +243,8 @@ partial def ty : P Ty := do
     skipBalanced
     if (← accept "->") then discard ty
     return .other (← slice a (← getPos))
-  discard ident
+  let name ← ident
+  if let some f := FpFormat.ofName? name then return .float f
   if (← peek) == 60 then skipBalanced
   return .other (← slice a (← getPos))
 end
@@ -400,6 +401,24 @@ def denseBody : P Attr := do
   if outOfRange vals then fail "an integer constant out of range for its type"
   return .dense dims elem vals
 
+/-- The text of a decimal float literal, `[-]d*[.d*][(e|E)[+-]d+]`. -/
+partial def floatLit : P String := do
+  ws
+  let a ← getPos
+  discard (accept "-")
+  let rec digits : P Unit := do
+    let c ← peek
+    if c ≥ 48 && c ≤ 57 then advance; digits else pure ()
+  digits
+  if (← accept ".") then digits
+  let c ← peek
+  if c == 101 || c == 69 then
+    advance
+    let s ← peek
+    if s == 43 || s == 45 then advance
+    digits
+  slice a (← getPos)
+
 /-- An attribute value. Unknown forms are kept as text up to the next `,`
 or closing bracket at depth 0. -/
 partial def attrValue : P Attr := do
@@ -415,11 +434,25 @@ partial def attrValue : P Attr := do
     if (← peek) == 34 then return .sym (← strLit)
     return .sym (← ident)
   if c == 45 || (c ≥ 48 && c ≤ 57) then
+    let hex := (← peekAt (if c == 45 then 1 else 0)) == 48 &&
+      (← peekAt (if c == 45 then 2 else 1)) == 120
     let v ← int
-    -- a float would continue with `.`: keep it as text
-    if (← peek) == 46 then
+    -- a decimal float continues with `.` or an exponent
+    let c' ← peek
+    if !hex && (c' == 46 || c' == 101 || c' == 69) then
+      setPos a
+      let lit ← floatLit
+      if (← accept ":") then
+        if let .float f ← ty then
+          let some bits := f.ofDecimal? lit | fail s!"a float literal {lit}"
+          return .int bits (.int f.width)
+      setPos a
       return .other (← restOther a)
     let t ← if (← accept ":") then ty else pure (.int 64)
+    if let .float f := t then
+      -- a float written as an integer is its bits in hex (MLIR's form)
+      if !hex || v < 0 || v ≥ 2 ^ f.width then fail s!"a float constant {v} : {f}"
+      return .int v (.int f.width)
     return .int v t
   if (← accept "true") then return .int 1 (.int 1)
   if (← accept "false") then return .int 0 (.int 1)
@@ -525,8 +558,10 @@ partial def op : P Op := do
   expect "->"
   let outs ← tyList
   skipLoc
+  let fmts := (ins ++ outs).map Ty.format?
   return { results, name, operands, successors := succs, props, attrs, regions,
-           operandTypes := ins, resultTypes := outs, loc }
+           operandTypes := ins.map Ty.bits, resultTypes := outs.map Ty.bits, loc,
+           formats := if fmts.any Option.isSome then fmts else #[] }
 
 /-- A region `{ blocks }`. The first block may be unlabelled; it is then
 named `bb0`. -/
@@ -561,7 +596,7 @@ partial def region : P (Array Block) := do
             expect ":"
             let t ← ty
             skipLoc
-            args := args.push (n, t)
+            args := args.push (n, t.bits)
             if !(← accept ",") then break
           expect ")"
       expect ":"
@@ -591,6 +626,27 @@ def parseOps (input : String) : Except String (Array Op) :=
   match (P.file.run (Src.ofBytes input.toUTF8)).run 0 with
   | .ok ops _ => .ok ops
   | .error e _ => .error e
+
+/-- The FP environment of a module's `sea.fp_env` attribute, a dictionary
+of the three keys `nan`, `denormal` and `fp_to_int`, each with its one
+value sea-mlir supports (`canonical`, `ieee`, `saturate`); or why not, in
+sea-mlir's words (`fp.env-key`, `fp.env-missing`, `fp.env-unsupported`). -/
+def FpEnv.ofAttr (a : Attr) : Except String FpEnv := do
+  let .other text := a | throw "sea.fp_env is not a dictionary (fp.env-key)"
+  let entries ← match ((do P.ws; P.expect "{"; P.attrDict "}" : P _).run
+      (Src.ofBytes text.toUTF8)).run 0 with
+    | .ok es _ => pure es
+    | .error _ _ => throw "sea.fp_env is not a dictionary (fp.env-key)"
+  let known := [("nan", "canonical"), ("denormal", "ieee"), ("fp_to_int", "saturate")]
+  for (k, v) in entries do
+    match known.lookup k, v with
+    | none, _ => throw s!"sea.fp_env: unknown key {k} (fp.env-key)"
+    | some want, .str got =>
+      if got != want then throw s!"sea.fp_env: {k} = {got} is not supported (fp.env-unsupported)"
+    | some _, _ => throw s!"sea.fp_env: {k} is not a string (fp.env-key)"
+  for (k, _) in known do
+    unless entries.any (·.1 == k) do throw s!"sea.fp_env without {k} (fp.env-missing)"
+  return {}
 
 /-- Parse the generic form of a module and return its `sea.program` ops. -/
 def parsePrograms (input : String) : Except String (Array Program) :=

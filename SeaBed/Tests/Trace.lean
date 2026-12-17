@@ -123,7 +123,7 @@ def argsText : String := "
 def argsProg : Program :=
   match parsePrograms argsText with
   | .ok #[p] => p
-  | _ => ⟨"", #[]⟩
+  | _ => { name := "", blocks := #[] }
 
 -- The location of an op is its quoted name; of an argument, its `%`.
 #guard argsProg.blocks[0]!.ops.map (·.loc) == #[(3, 8), (4, 8), (5, 8), (6, 3)]
