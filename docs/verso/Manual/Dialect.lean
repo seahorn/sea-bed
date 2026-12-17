@@ -907,6 +907,26 @@ generator `sea_deep_vcgen` steps `sea.bitcast`, and `sea_deep_file`
 refuses a program with a `sea.fp` op, as do the certificates and
 `sea-bed-gen`.
 
+Current limitations:
+
+* The formats are `f32`, `f16` and `bf16`. A program with `f64` or any
+  other float type is refused by the checker, as any unsupported type is.
+* There are no facts about floating point yet. Nothing about the value
+  of a `sea.fp` op can be proved, only what holds for every
+  interpretation. A theorem that needs a fact must assume it about
+  `o.fp`.
+* The symbolic VC generator has no rules for the `sea.fp` ops, not even
+  opaque ones, so a program with one gets no symbolic proof
+  (`sea_deep_file`). Proofs about such a program go through the theorems
+  about runs, such as the deep loop invariants.
+* A `sea.loop` summary and a `sea.box.set` body may not contain a
+  `sea.fp` op, because sea-bed reads their ops as pure. A `sea.box.all`
+  body may.
+* `sea-bed-run`, the certificates and `sea-bed-gen` (also `--passive`)
+  refuse a program with a `sea.fp` op.
+* Only one `sea.fp_env` is supported: `nan = "canonical"`,
+  `denormal = "ieee"`, `fp_to_int = "saturate"`.
+
 # Undefined behavior, flags and guards
 %%%
 tag := "sea-dialect-ub"
